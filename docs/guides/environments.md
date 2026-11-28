@@ -173,9 +173,29 @@ the Library is added there.
 
 `make large-seed` and `make large-measure` are for measuring the explorer
 against a Library of about a hundred thousand files, the size a filter over
-the whole Library has to be designed for. Like `make local` they need Docker
-and no cloud account, and `make large-measure` needs a browser too, so neither
-is part of `make check`.
+the whole Library has to be designed for, or of about a million, the size
+that tells how the filter's cost grows. Like `make local` they need Docker
+and no cloud account, and `make large-measure` needs a browser too unless it
+is told to take the filter's measurements alone, so neither is part of
+`make check`. `make large-measure` also needs `jq` on the `PATH`, which reads
+the filter's answers and the browser token it asks them with.
+
+Two variables choose what they work on:
+
+- `LARGE_FILES` — `100000`, the default, or `1000000`. Each size is a Library
+  of its own, in a directory of its own (`.tmp/large/` and
+  `.tmp/large-million/`) with a MinIO container of its own, so the two never
+  mix and either can be kept while the other is made, measured or removed.
+  Every `large-*` target works on the one it names, so the million-file
+  Library is `make large-seed LARGE_FILES=1000000`, then
+  `make large-measure LARGE_FILES=1000000`, and so on. Any other value is
+  refused.
+- `LARGE_MEASURE` — `all`, the default, or `filter`, which takes measurements
+  1 to 3 below and leaves out 4 and 5, the browser's, so the filter's numbers
+  can be taken where no browser runs (the explorer's build is still made, for
+  the host to serve).
+
+The targets:
 
 - `make large-seed` creates the Library the way `make local` creates its own
   — MinIO in a container, a device state under `.tmp/`, the same fixed
@@ -190,22 +210,45 @@ is part of `make check`.
   seeded already, it says so and does nothing. On a 4-CPU Linux machine the
   seed took about three minutes once the binaries were built, most of it in
   the 155 freezes, and it keeps about 600 MB under `.tmp/large/`.
-- `make large-measure` takes three measurements against it and prints one
-  report, also kept in `.tmp/large/report.txt`: the entry count, and the median
-  and worst in milliseconds of
+
+  With `LARGE_FILES=1000000` it fills the Library with `--scenario
+  large-million` instead: the same layout, described in the same file, with
+  800 comic series, 800 authors, magazines over 50 years and an archive of 30
+  parts to each collection — 1,017,717 pages in 1,905 freezes — and the same
+  folder of 3,000 loose scans as its largest. It lives under
+  `.tmp/large-million/`, and `make large-reset LARGE_FILES=1000000` removes
+  it. On the same 4-CPU Linux machine, writing the pages took under half a
+  minute and 4 GB, and the freezes then ran at about six and a half seconds
+  each, steadily from the first: the whole seed took 12,477 seconds (about
+  three and a half hours) and kept 8.3 GB under `.tmp/large-million/`.
+- `make large-measure` takes five measurements against it and prints one
+  report, also kept in `report.txt` in the Library's directory: the entry
+  count, and the median and worst in milliseconds of
   1. a full scan of the Index's `entries` matching a name against every path
      segment (NFKC, case-insensitive, never across a `/`) for a name in many
      Entries, one in a few and one in none, and picking the 5 and the 50 most
      recently deposited books — timed by `coffret-measure`
      (`backend/crates/apps/coffret-measure/`) over the Index file opened
      read-only, before anything serves the Library;
-  2. the folder listing the explorer uses, `GET /api/list`, asked from the
+  2. the same names, the same counts of recent books, and each name among
+     each count, over the paths read and normalized once (NFKC, lowercased,
+     split into segments) and held in memory, with the books ordered newest
+     first, so that a query is a scan over what is held alone: the time to
+     hold them, once, then each query's median and worst. Also by
+     `coffret-measure`, with the usecase's own matching; before it times a
+     query it checks that the answer is the one `filter_library` gives, row
+     for row, and stops where it is not;
+  3. the filter the explorer asks for, `GET /api/filter`, by each of those
+     names, counts and pairs, asked through the development host with a
+     browser token of its own — taken from the launch file the way the
+     explorer's page takes one — and timed by curl to the answer's last byte;
+  4. the folder listing the explorer uses, `GET /api/list`, asked from the
      explorer's tab at the Library root and at the folder with the most rows;
-  3. the tree's `↓` with about 5,000 and then about 20,000 rows open, from the
+  5. the tree's `↓` with about 5,000 and then about 20,000 rows open, from the
      key press to the frame that paints the new focus, in Playwright's Chromium,
      headless.
 
-  For the last two it starts MinIO, the server, the explorer's build and the
+  For the last three it starts MinIO, the server, the explorer's build and the
   development host, as `make local` does, and stops all of them when it ends.
   Most of its time goes to opening the tree, one folder at a time, each
   waiting on its listing.
@@ -214,19 +257,25 @@ is part of `make check`.
   instead of the one Playwright installs.
 - `make large-down` stops anything an interrupted seed or measurement left
   running, and keeps the Library; `make large-reset` is `make large-down`,
-  then removes `.tmp/large/`, which is the whole of it.
+  then removes the Library's directory, which is the whole of it. With
+  `LARGE_FILES=1000000`, both work on the million-file Library, and
+  `make large-reset LARGE_FILES=1000000` is how it is removed.
 
-Each seed says how long it took, and `make large-measure` repeats that, and
-the machine it ran on, at the top of its report.
+Each seed says how long it took and how much it keeps, and
+`make large-measure` repeats both, and the machine it ran on, at the top of
+its report.
 
-Everything lives under `.tmp/large/`, apart from `make local`'s `.tmp/local/`:
-MinIO's data (`minio/`), the device's state directory (`state/`), the mapped
-folders (`library/`), the logs (`logs/`, the seed's own in `seed.log`), and the
-pid files and output of the three processes (`run/`). The ports are their own
-too — the server on 8807, the explorer on 5193 and MinIO on 19040, moved by
-`LARGE_PORT`, `LARGE_WEB_PORT` and `LARGE_MINIO_PORT` — so `make local` can stay
-up beside them. MinIO's port is written into the Library's settings when it is
-seeded, so `make large-measure` has to be given the same one.
+Everything lives under `.tmp/large/` (or `.tmp/large-million/`), apart from
+`make local`'s `.tmp/local/`: MinIO's data (`minio/`), the device's state
+directory (`state/`), the mapped folders (`library/`), the logs (`logs/`, the
+seed's own in `seed.log`), and the pid files and output of the three
+processes (`run/`). The ports are their own too — the server on 8807, the
+explorer on 5193 and MinIO on 19040, moved by `LARGE_PORT`, `LARGE_WEB_PORT`
+and `LARGE_MINIO_PORT` — so `make local` can stay up beside them; the two
+sizes share them, so seed and measure one size at a time: a seed holds
+MinIO's port until it is done, which for the million-file Library is hours.
+MinIO's port is written into the Library's settings when it is seeded, so
+`make large-measure` has to be given the same one.
 
 ## Production CLI operations
 
@@ -261,10 +310,10 @@ follows it to `logs` beside the Libraries. Two things first:
 | `make local` | MinIO in Docker and, on the first start, a Library on it created and seeded under `.tmp/local/`; then the three `make dev` starts, over that Library, with the explorer at `http://127.0.0.1:5183/`; run again, it stops the three and MinIO and starts them afresh, which is the restart (see [the local Library](#the-local-library)) |
 | `make local-down` | Stops the three `make local` started and the MinIO container, keeping everything under `.tmp/local/`; `make local-down local` is the same restart as a second `make local` |
 | `make local-reset` | `make local-down`, then removes `.tmp/local/`, so the next `make local` seeds a fresh Library |
-| `make large-seed` | MinIO in Docker and a Library of about 100,000 tiny files on it, created, filled and committed under `.tmp/large/`; does nothing where it is seeded already (see [the large Library](#the-large-library)) |
-| `make large-measure` | Against that Library, times the full-scan match and the n most recent books over the Index, the folder listing, and the tree's `↓` with about 5,000 and 20,000 rows open in headless Chromium, and prints the report |
-| `make large-down` | Stops anything the two above left running, keeping everything under `.tmp/large/` |
-| `make large-reset` | `make large-down`, then removes `.tmp/large/` |
+| `make large-seed` | MinIO in Docker and a Library of about 100,000 tiny files on it, created, filled and committed under `.tmp/large/`, or with `LARGE_FILES=1000000` of about a million under `.tmp/large-million/`; does nothing where it is seeded already (see [the large Library](#the-large-library)) |
+| `make large-measure` | Against that Library (`LARGE_FILES` names which), times the full-scan match and the n most recent books over the Index, the same over paths normalized once and held in memory, `GET /api/filter` through the host, the folder listing, and the tree's `↓` with about 5,000 and 20,000 rows open in headless Chromium, and prints the report; `LARGE_MEASURE=filter` takes the first three alone, with no browser |
+| `make large-down` | Stops anything the two above left running, keeping everything under `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`) |
+| `make large-reset` | `make large-down`, then removes `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`) |
 | `make desktop-build` | Builds the explorer, the Node-API addon and the Electron app, then bundles it for this host under `frontend/packages/apps/desktop/release/` (`Coffret_<version>_aarch64.dmg` on macOS, `coffret-desktop_<version>_amd64.deb` on Linux) and checks the bundle (see [building it](#building-it)) |
 | `make desktop` | `make desktop-build`, then installs the bundle: `sudo apt install --reinstall` of the newest `.deb`, or `/Applications/Coffret.app` replaced |
 | `make desktop-dev-build` | Builds the explorer, the Node-API addon and the Electron app, without bundling or starting it |

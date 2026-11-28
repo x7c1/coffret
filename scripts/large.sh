@@ -1,44 +1,67 @@
 #!/usr/bin/env bash
 #
-# A Library of about a hundred thousand files, and the measurements a filter
-# for the explorer would rest on, taken against it.
+# A Library of about a hundred thousand files, or of about a million, and the
+# measurements a filter for the explorer would rest on, taken against it.
 #
 #   scripts/large.sh seed <minio-port>
 #   scripts/large.sh measure <port> <web-port> <minio-port>
 #   scripts/large.sh down
 #   scripts/large.sh reset
 #
+# Two variables choose which Library and which measurements:
+#
+#   LARGE_FILES    100000 (the default) or 1000000: the size of the Library.
+#                  Each size is a Library of its own, in a directory of its
+#                  own (.tmp/large/ and .tmp/large-million/), with a MinIO
+#                  container of its own, so the two never mix and either can
+#                  be kept while the other is made or removed. Every command
+#                  works on the one LARGE_FILES names.
+#   LARGE_MEASURE  all (the default) or filter: `filter` takes the
+#                  measurements of the filter alone (1 to 3 below) and leaves
+#                  out the browser's (4 and 5), so it runs where no browser
+#                  does.
+#
 # `seed` creates the Library the way `make local` creates its own — MinIO in a
 # container, a device state under .tmp/, a fixed Passphrase — and fills it
 # with the `large` scenario of `coffret-fixtures`
-# (backend/crates/apps/coffret-fixtures/src/large.rs): about a hundred thousand
-# tiny pages in books and series, every one frozen into Packs and committed,
-# so that the Index and the listing are what a device holds. The freezes run
-# one series, author, magazine year or archive collection at a time (the loose
-# scans in one), in an order mixing the parts, and each commits at its own
-# moment, which is what spreads the Library's deposit times. Where the Library
+# (backend/crates/apps/coffret-fixtures/src/large.rs), or its `large-million`
+# one: about a hundred thousand, or a million, tiny pages in books and series,
+# every one frozen into Packs and committed, so that the Index and the listing
+# are what a device holds. The freezes run one series, author, magazine year
+# or archive collection at a time (the loose scans in one), in an order
+# mixing the parts, and each commits at its own moment, which is what spreads
+# the Library's deposit times. Where the Library
 # is seeded already, `seed` says so and does nothing.
 #
-# `measure` takes the three measurements and prints them as one report:
+# `measure` takes the measurements and prints them as one report:
 #
 #   1. the full-scan match and the n most recent books, timed by
 #      `coffret-measure` over the Index file read-only, before anything serves
 #      the Library;
-#   2. the folder listing the explorer uses (`GET /api/list`), at the root and
+#   2. the same names and n most recent books, and the two together, over the
+#      paths read and normalized once and held in memory — the time to hold
+#      them, once, and of each query over what is held — also by
+#      `coffret-measure`, which checks each answer against the full scan's;
+#   3. the filter the explorer asks for (`GET /api/filter`), by a name, by the
+#      n most recent books and by both, through the development host with a
+#      browser token of its own, timed by curl to the answer's last byte;
+#   4. the folder listing the explorer uses (`GET /api/list`), at the root and
 #      at the folder with the most rows, asked from the explorer's own tab;
-#   3. the tree's `↓` with about 5,000 and then about 20,000 rows open, from
+#   5. the tree's `↓` with about 5,000 and then about 20,000 rows open, from
 #      the key press to the frame that paints the new focus, in Playwright's
 #      Chromium, headless.
 #
-# For 2 and 3 it starts MinIO, the server, the explorer's build and the
+# For 3 to 5 it starts MinIO, the server, the explorer's build and the
 # development host, as `make local` does (by scripts/dev.sh), and stops all of
 # them again when it is done, however it ends. The report is also left in
-# .tmp/large/report.txt.
+# report.txt in the Library's directory.
 #
 # `down` stops whatever an interrupted `seed` or `measure` left running and
-# keeps the Library, and `reset` is `down`, then .tmp/large/ removed.
+# keeps the Library, and `reset` is `down`, then the Library's directory
+# removed.
 #
-# Everything lives under .tmp/large/, apart from `make local`'s .tmp/local/:
+# Everything lives under .tmp/large/ (or .tmp/large-million/), apart from
+# `make local`'s .tmp/local/:
 #
 #   minio/        MinIO's data, bind-mounted into the container
 #   state/        the device's state directory: the Library's catalog, its keys
@@ -53,6 +76,7 @@
 #   largest-folder  the folder with the most rows, as `coffret-measure` found
 #                 it, where `measure` times the listing besides the root
 #   playwright/   Playwright's own traces and failure shots from `measure`
+#   filter-answer.json  the last answer of `GET /api/filter` `measure` read
 #   report.txt    the last report `measure` printed
 #
 # The Passphrase is fixed and in the clear, for the reason scripts/local.sh
@@ -107,7 +131,41 @@ case "$COMMAND" in
 esac
 readonly PORT WEB_PORT MINIO_PORT
 
-readonly WORK="$ROOT/.tmp/large"
+# Which Library: its directory, the scenario that fills it, its container, and
+# what to add to a `make` command to name it again.
+FILES="${LARGE_FILES:-100000}"
+case "$FILES" in
+  100000)
+    WORK="$ROOT/.tmp/large"
+    SCENARIO="large"
+    DEFAULT_CONTAINER="coffret-minio-large"
+    SIZE="a hundred thousand files"
+    NAMED=""
+    ;;
+  1000000)
+    WORK="$ROOT/.tmp/large-million"
+    SCENARIO="large-million"
+    DEFAULT_CONTAINER="coffret-minio-large-million"
+    SIZE="a million files"
+    NAMED=" LARGE_FILES=1000000"
+    ;;
+  *)
+    fail "LARGE_FILES is $FILES; it is 100000 (the default) or 1000000, the two Libraries
+the fixture generator lays out."
+    ;;
+esac
+readonly FILES WORK SCENARIO SIZE NAMED
+
+MEASURING="${LARGE_MEASURE:-all}"
+case "$MEASURING" in
+  all | filter) ;;
+  *)
+    fail "LARGE_MEASURE is $MEASURING; it is all (the default) or filter, the filter's
+measurements alone, with no browser."
+    ;;
+esac
+readonly MEASURING
+
 readonly DATA="$WORK/minio"
 readonly STATE="$WORK/state"
 readonly FOLDERS="$WORK/library"
@@ -118,13 +176,14 @@ readonly SEED_LOG="$LOG_DIR/seed.log"
 readonly SEEDED_PORT="$WORK/minio-port"
 readonly UNITS="$WORK/freeze-units"
 readonly REPORT="$WORK/report.txt"
+readonly FILTER_ANSWER="$WORK/filter-answer.json"
 readonly LARGEST="$WORK/largest-folder"
 readonly TARGET="$ROOT/backend/target/release"
 readonly COFFRET="$TARGET/coffret"
 readonly FIXTURES="$TARGET/coffret-fixtures"
 readonly MEASURE="$TARGET/coffret-measure"
 
-CONTAINER="${COFFRET_LARGE_MINIO_CONTAINER:-coffret-minio-large}"
+CONTAINER="${COFFRET_LARGE_MINIO_CONTAINER:-$DEFAULT_CONTAINER}"
 readonly CONTAINER
 
 readonly LIBRARY="large"
@@ -136,8 +195,13 @@ readonly STARTUP_TIMEOUT_SECONDS=60
 
 # The names measured: one in a great many Entries' paths (every comic's
 # volume folder), one in a few (the one series whose name is written in
-# full-width letters, typed here in half-width ones), and one in none.
-readonly QUERIES=(--query "vol" --query "star lantern" --query "no such title")
+# full-width letters, typed here in half-width ones), and one in none. And the
+# counts of most recent books.
+readonly NAMES=("vol" "star lantern" "no such title")
+readonly RECENTS=(5 50)
+
+# How many times each `GET /api/filter` is asked.
+readonly FILTER_RUNS=7
 
 # The rows the tree is opened to before `↓` is timed, and how many presses
 # each count is timed over.
@@ -150,7 +214,7 @@ export AWS_ACCESS_KEY_ID="$ACCESS_KEY"
 export AWS_SECRET_ACCESS_KEY="$SECRET_KEY"
 export AWS_REGION="us-east-1"
 
-readonly DEV_OPTIONS=(--run-dir "$RUN_DIR" --down "make large-down")
+readonly DEV_OPTIONS=(--run-dir "$RUN_DIR" --down "make large-down$NAMED")
 
 container_state() {
   docker inspect --format '{{.State.Status}}' "$CONTAINER" 2>/dev/null || true
@@ -219,7 +283,7 @@ run_cli() {
     "$COFFRET" --json "$@" >>"$SEED_LOG" 2>&1 ||
     fail "\`coffret $1\` failed while seeding. It said:
 $(tail -n 15 "$SEED_LOG")
-The rest is in $SEED_LOG; the next \`make large-seed\` starts the seed again."
+The rest is in $SEED_LOG; the next \`make large-seed$NAMED\` starts the seed again."
 }
 
 seed() {
@@ -227,7 +291,7 @@ seed() {
   need docker curl cargo
   if [ -e "$SEEDED" ]; then
     echo "The large Library under $WORK is seeded already ($(cat "$SEEDED")s, when it was)."
-    echo "\`make large-measure\` measures it; \`make large-reset\` removes it."
+    echo "\`make large-measure$NAMED\` measures it; \`make large-reset$NAMED\` removes it."
     return 0
   fi
   if [ -e "$WORK" ]; then
@@ -259,8 +323,8 @@ seed() {
     --passphrase-stdin
   printf '%s\n' "$MINIO_PORT" >"$SEEDED_PORT"
 
-  echo "Generating what goes in it."
-  "$FIXTURES" --scenario large --out "$FOLDERS" >"$UNITS"
+  echo "Generating what goes in it: $SIZE."
+  "$FIXTURES" --scenario "$SCENARIO" --out "$FOLDERS" >"$UNITS"
 
   for dir in "$FOLDERS"/*/; do
     dir="${dir%/}"
@@ -278,7 +342,7 @@ seed() {
   echo
 
   echo "$(($(date +%s) - started))" >"$SEEDED"
-  echo "Seeded in $(cat "$SEEDED")s, not counting the build."
+  echo "Seeded in $(cat "$SEEDED")s, not counting the build; $(du -sh "$WORK" | cut -f1) under $WORK."
 }
 
 # The launch file the development host writes for the Library, which a tab
@@ -290,10 +354,104 @@ launch_dir() {
   echo "$found"
 }
 
+# A browser token for the development host, taken into TOKEN the way the
+# explorer's page takes one: the one-time ticket in the launch file exchanged
+# at `/auth/launch`. LAUNCHED is the ticket spent, which the host replaces.
+TOKEN=""
+LAUNCHED=""
+take_browser_token() {
+  local file="$1/explorer.html" ticket answer deadline
+  deadline=$(($(date +%s) + 30))
+  for (( ; ; )); do
+    ticket="$(sed -n 's/.*#launch=\([A-Za-z0-9_-]*\).*/\1/p' "$file" 2>/dev/null | head -n 1)"
+    if [ -n "$ticket" ] && answer="$(curl -sSf -X POST \
+      -H "Authorization: Launch $ticket" \
+      -H "Content-Type: application/json" \
+      -H "Origin: http://127.0.0.1:$WEB_PORT" \
+      -H "Sec-Fetch-Site: same-origin" \
+      --data '{}' "http://127.0.0.1:$WEB_PORT/auth/launch" 2>/dev/null)"; then
+      TOKEN="$(jq -r '.token // empty' <<<"$answer")"
+      [ -n "$TOKEN" ] || fail "the host exchanged the launch ticket and answered no token: $answer"
+      LAUNCHED="$ticket"
+      return 0
+    fi
+    [ "$(date +%s)" -lt "$deadline" ] ||
+      fail "no launch ticket in $file could be exchanged for a browser token within 30s.
+What the host said is in $RUN_DIR."
+    sleep 0.5
+  done
+}
+
+# Waits for the host to write a launch file with a ticket other than the one
+# spent, so the explorer's tab that opens it next is not handed a spent one.
+await_fresh_launch() {
+  local file="$1/explorer.html" ticket deadline
+  deadline=$(($(date +%s) + 30))
+  for (( ; ; )); do
+    ticket="$(sed -n 's/.*#launch=\([A-Za-z0-9_-]*\).*/\1/p' "$file" 2>/dev/null | head -n 1)"
+    [ -z "$ticket" ] || [ "$ticket" = "$LAUNCHED" ] || return 0
+    [ "$(date +%s)" -lt "$deadline" ] ||
+      fail "the host wrote no fresh launch file in $1 within 30s of its ticket being spent."
+    sleep 0.2
+  done
+}
+
+# Asks `GET /api/filter` FILTER_RUNS times with the parameters given, as curl
+# --data-urlencode arguments, and reports the median and the worst of the
+# times to the answer's last byte, with what the last answer held.
+time_filter() {
+  local what="$1" run answer code
+  local millis=()
+  shift
+  for ((run = 0; run < FILTER_RUNS; run++)); do
+    answer="$(curl -sS -G -o "$FILTER_ANSWER" -w '%{http_code} %{time_total}' "$@" \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Origin: http://127.0.0.1:$WEB_PORT" \
+      -H "Sec-Fetch-Site: same-origin" \
+      "http://127.0.0.1:$WEB_PORT/api/filter")" ||
+      fail "GET /api/filter for $what could not be asked; curl's own account of why is above."
+    code="${answer%% *}"
+    [ "$code" = 200 ] ||
+      fail "GET /api/filter for $what answered $code: $(head -c 500 "$FILTER_ANSWER")"
+    millis+=("${answer#* }")
+  done
+  printf '%s\n' "${millis[@]}" | LC_ALL=C sort -g | LC_ALL=C awk \
+    -v what="$what" \
+    -v rows="$(jq '.rows | length' "$FILTER_ANSWER")" \
+    -v total="$(jq .total "$FILTER_ANSWER")" '
+      { ms[NR] = $1 * 1000 }
+      END {
+        median = NR % 2 ? ms[(NR + 1) / 2] : (ms[NR / 2] + ms[NR / 2 + 1]) / 2
+        printf "   %-40s median %9.1f ms   worst %9.1f ms  (%d rows of %d)\n", what, median, ms[NR], rows, total
+      }'
+}
+
+# The third measurement: the server's filter, asked as the explorer asks it.
+measure_filter() {
+  local name n
+  echo
+  echo "3. The filter the explorer asks for (GET /api/filter through the host, to the answer's last byte by curl, $FILTER_RUNS runs each)"
+  for name in "${NAMES[@]}"; do
+    time_filter "match \"$name\"" --data-urlencode "name=$name"
+  done
+  for n in "${RECENTS[@]}"; do
+    time_filter "the $n most recent books" --data-urlencode "recent=$n"
+  done
+  for name in "${NAMES[@]}"; do
+    for n in "${RECENTS[@]}"; do
+      time_filter "\"$name\" in the $n most recent" \
+        --data-urlencode "name=$name" --data-urlencode "recent=$n"
+    done
+  done
+}
+
 measure() {
-  local index seeded_port
-  need docker curl cargo node pnpm
-  [ -e "$SEEDED" ] || fail "there is no seeded Library under $WORK; \`make large-seed\` makes one."
+  local index seeded_port name n launch
+  local queries=()
+  # node and pnpm for the explorer's build the host serves, which the filter's
+  # measurements need too: the host is what they are asked through.
+  need docker curl cargo node pnpm jq
+  [ -e "$SEEDED" ] || fail "there is no seeded Library under $WORK; \`make large-seed$NAMED\` makes one."
   seeded_port="$(cat "$SEEDED_PORT")"
   [ "$seeded_port" = "$MINIO_PORT" ] ||
     fail "the Library under $WORK was created against MinIO on port $seeded_port, and its settings
@@ -304,44 +462,62 @@ name that port. Pass LARGE_MINIO_PORT=$seeded_port."
   # be built a second time there with the features of each alone.
   echo "--- building the harness ---"
   (cd "$ROOT/backend" && cargo build --release -p coffret-measure)
-  if [ -z "${COFFRET_CHROMIUM:-}" ]; then
+  if [ "$MEASURING" = all ] && [ -z "${COFFRET_CHROMIUM:-}" ]; then
     (cd "$ROOT/frontend" && pnpm --filter @coffret/e2e exec playwright install chromium)
   fi
 
   index="$(find "$STATE/libraries" -mindepth 2 -maxdepth 2 -name index.sqlite | head -n 1)"
   [ -n "$index" ] || fail "no Index under $STATE/libraries."
 
+  for name in "${NAMES[@]}"; do
+    queries+=(--query "$name")
+  done
+  for n in "${RECENTS[@]}"; do
+    queries+=(--recent "$n")
+  done
+
   trap down EXIT
   {
-    echo "=== the explorer against a Library of a hundred thousand files ==="
+    echo "=== the explorer against a Library of $SIZE ==="
     echo
     echo "Machine: $(uname -sm), $(nproc 2>/dev/null || sysctl -n hw.ncpu) CPUs"
-    echo "Seeded in $(cat "$SEEDED")s, not counting the build."
+    echo "Seeded in $(cat "$SEEDED")s, not counting the build; $(du -sh "$WORK" | cut -f1) under $WORK."
+    if [ "$MEASURING" = filter ]; then
+      echo "The filter's measurements alone (LARGE_MEASURE=filter): no listing, no tree."
+    fi
     echo
   } >"$REPORT"
 
   echo
-  echo "--- 1. the full-scan match, over the Index alone ---"
-  "$MEASURE" --index "$index" "${QUERIES[@]}" --recent 5 --recent 50 \
+  echo "--- 1 and 2. the full-scan match and the filter over paths held in memory, over the Index alone ---"
+  "$MEASURE" --index "$index" "${queries[@]}" \
     --largest-folder-out "$LARGEST" | tee -a "$REPORT"
 
   echo
-  echo "--- 2 and 3. the listing and the tree, in the explorer ---"
+  echo "--- 3. the filter the explorer asks for, through the server ---"
   start_minio
   "$ROOT/scripts/dev.sh" up "$LIBRARY" "$PORT" "$WEB_PORT" "${DEV_OPTIONS[@]}" --passphrase-stdin \
     <<<"$PASSPHRASE"
+  launch="$(launch_dir)"
+  take_browser_token "$launch"
+  measure_filter | tee -a "$REPORT"
 
-  (
-    cd "$ROOT/frontend"
-    COFFRET_LARGE_WEB_URL="http://127.0.0.1:$WEB_PORT/" \
-      COFFRET_LARGE_LAUNCH_DIR="$(launch_dir)" \
-      COFFRET_LARGE_FOLDER="$(cat "$LARGEST")" \
-      COFFRET_LARGE_ROWS="$ROWS" \
-      COFFRET_LARGE_PRESSES="$PRESSES" \
-      COFFRET_LARGE_REPORT="$REPORT" \
-      COFFRET_LARGE_ARTIFACTS="$WORK/playwright" \
-      pnpm --filter @coffret/e2e exec playwright test --config scale/playwright.config.ts
-  )
+  if [ "$MEASURING" = all ]; then
+    echo
+    echo "--- 4 and 5. the listing and the tree, in the explorer ---"
+    await_fresh_launch "$launch"
+    (
+      cd "$ROOT/frontend"
+      COFFRET_LARGE_WEB_URL="http://127.0.0.1:$WEB_PORT/" \
+        COFFRET_LARGE_LAUNCH_DIR="$launch" \
+        COFFRET_LARGE_FOLDER="$(cat "$LARGEST")" \
+        COFFRET_LARGE_ROWS="$ROWS" \
+        COFFRET_LARGE_PRESSES="$PRESSES" \
+        COFFRET_LARGE_REPORT="$REPORT" \
+        COFFRET_LARGE_ARTIFACTS="$WORK/playwright" \
+        pnpm --filter @coffret/e2e exec playwright test --config scale/playwright.config.ts
+    )
+  fi
 
   echo
   echo "--- the report, also in $REPORT ---"
@@ -351,7 +527,7 @@ name that port. Pass LARGE_MINIO_PORT=$seeded_port."
 reset() {
   down
   rm -rf "$WORK"
-  echo "Removed $WORK; the next \`make large-seed\` seeds a fresh Library."
+  echo "Removed $WORK; the next \`make large-seed$NAMED\` seeds a fresh Library."
 }
 
 case "$COMMAND" in

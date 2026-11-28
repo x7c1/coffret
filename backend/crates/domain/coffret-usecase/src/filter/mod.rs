@@ -9,7 +9,7 @@
 //! reason there is no index of names in the catalog.
 
 mod name_query;
-pub use name_query::NameQuery;
+pub use name_query::{normalize as normalize_name, NameQuery};
 
 mod recent_books;
 pub use recent_books::{Books, RecentBook};

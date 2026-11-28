@@ -2,7 +2,7 @@
 //
 // Apart from the journeys, and by a script of its own (`scripts/large.sh
 // measure`, `make large-measure`): this asserts nothing about the explorer and
-// times it instead, against a Library of a hundred thousand files that the
+// times it instead, against the large Library (either size) that the
 // script seeded, served by the server and the development host the script
 // started. It needs Docker and a browser, so `make check` never runs it.
 
