@@ -176,11 +176,15 @@ where
 /// A listing addresses a private location rather than one opaque object, so
 /// what it reports missing is its kind: there is no name to report, and the
 /// prefix is what would otherwise fill the field.
-pub fn classify_listing<E>(error: SdkError<E, HttpResponse>, private: &PrivateValues) -> Error
+pub fn classify_listing<E>(
+    operation: &'static str,
+    error: SdkError<E, HttpResponse>,
+    private: &PrivateValues,
+) -> Error
 where
     E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
 {
-    classify("list", Missing::Listing, error, private)
+    classify(operation, Missing::Listing, error, private)
 }
 
 /// Turns the failure of a conditional create into the port's vocabulary.

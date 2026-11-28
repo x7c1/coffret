@@ -23,6 +23,19 @@ pub fn name_prefixes_query(folder_id: &str, prefixes: &[&str]) -> String {
     format!("{} and ({names})", live_files_query(folder_id))
 }
 
+/// The same query, narrowed to the live objects called exactly `name`.
+///
+/// Drive's `=` on a name compares the whole of it, so this asks for the name
+/// itself rather than for names like it. Names are not unique on Drive, so
+/// what answers it can still be more than one file.
+pub fn name_query(folder_id: &str, name: &str) -> String {
+    format!(
+        "{} and name = {}",
+        live_files_query(folder_id),
+        quoted(name)
+    )
+}
+
 /// A value as Drive's query language spells one.
 fn quoted(value: &str) -> String {
     // Drive's query language quotes with single quotes and escapes with a
@@ -69,6 +82,22 @@ mod tests {
         assert_eq!(
             name_prefixes_query("folder-1", &["a' or name = 'b"]),
             "'folder-1' in parents and trashed = false and (name contains 'a\\' or name = \\'b')"
+        );
+    }
+
+    #[test]
+    fn a_name_is_asked_for_whole_inside_that_same_folder() {
+        assert_eq!(
+            name_query("folder-1", "head-1.cfrt"),
+            "'folder-1' in parents and trashed = false and name = 'head-1.cfrt'"
+        );
+    }
+
+    #[test]
+    fn a_name_cannot_break_out_of_the_query_it_sits_in() {
+        assert_eq!(
+            name_query("folder-1", "a' or name contains 'b"),
+            "'folder-1' in parents and trashed = false and name = 'a\\' or name contains \\'b'"
         );
     }
 }

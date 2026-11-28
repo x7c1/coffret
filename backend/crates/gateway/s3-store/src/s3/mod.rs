@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use aws_sdk_s3::Client;
 use coffret_logging::redact::PrivateValues;
 use coffret_usecase::{
-    ByteStream, CommitSlot, Error, ObjectPage, ObjectRef, ObjectStore, PageToken, Result,
-    UploadedObject,
+    ByteStream, CommitSlot, Error, ObjectInfo, ObjectPage, ObjectRef, ObjectStore, PageToken,
+    Result, UploadedObject,
 };
 use tracing::{debug, info, warn};
 
@@ -101,6 +101,53 @@ impl S3 {
         Ok(found)
     }
 
+    /// One page of the live objects whose names start with `name_prefix` —
+    /// every live object, where it is empty — resuming from `page`.
+    ///
+    /// S3 narrows by the key prefix itself, so a page holds matching objects
+    /// only, and the token it hands back resumes the same narrowed listing.
+    async fn list_page(
+        &self,
+        operation: &'static str,
+        name_prefix: &str,
+        page: Option<&PageToken>,
+    ) -> Result<ObjectPage> {
+        let mut request = self
+            .client
+            .list_objects_v2()
+            .bucket(self.settings.bucket())
+            .prefix(self.layout.live_prefix(name_prefix))
+            // Collapse everything below a separator, which is what keeps the
+            // trash out of the listing.
+            .delimiter(DELIMITER)
+            .max_keys(self.settings.page_size());
+
+        if let Some(token) = page {
+            request = request.continuation_token(token.as_str());
+        }
+
+        let response = request
+            .customize()
+            .config_override(self.small_call())
+            .send()
+            .await
+            .map_err(|error| classify_listing(operation, error, &self.private))?;
+
+        answered_listing(operation, name_prefix);
+        // A listing that names one object this build cannot read refuses the
+        // whole page rather than reporting the rest of it: see `describe`.
+        let objects = response
+            .contents()
+            .iter()
+            .filter_map(|object| describe(&self.layout, object).transpose())
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(match response.next_continuation_token() {
+            Some(token) => ObjectPage::resumable(objects, PageToken::new(token)),
+            None => ObjectPage::last(objects),
+        })
+    }
+
     /// Deletes a key, whether or not anything is stored under it.
     async fn delete(&self, operation: &'static str, name: &str, key: &str) -> Result<()> {
         self.client
@@ -144,10 +191,15 @@ fn answered(operation: &'static str, call: &'static str, object: &str) {
 }
 
 /// Records a successful listing without its configured location.
-fn answered_listing() {
+///
+/// The name prefix a narrowed listing asks by is one the format composes
+/// (`head-`, say) rather than anything configured, so it is kept; the key
+/// prefix it was joined to is not.
+fn answered_listing(operation: &'static str, name_prefix: &str) {
     debug!(
-        operation = "list",
+        operation,
         call = "list_objects_v2",
+        name_prefix,
         "Storage answered a call"
     );
 }
@@ -329,40 +381,46 @@ impl ObjectStore for S3 {
     }
 
     async fn list(&self, page: Option<&PageToken>) -> Result<ObjectPage> {
-        let mut request = self
+        self.list_page("list", "", page).await
+    }
+
+    async fn list_by_prefix(&self, prefix: &str, page: Option<&PageToken>) -> Result<ObjectPage> {
+        self.layout.validate_prefix(prefix)?;
+        self.list_page("list_by_prefix", prefix, page).await
+    }
+
+    async fn objects_named(&self, name: &str) -> Result<Vec<ObjectInfo>> {
+        self.layout.validate(name)?;
+        let key = self.layout.live_key(name);
+
+        // The name is the key, so one `HeadObject` answers: one object or
+        // none, and the trash — a key of its own — is never the one asked.
+        let answer = match self
             .client
-            .list_objects_v2()
+            .head_object()
             .bucket(self.settings.bucket())
-            .prefix(self.layout.live_prefix())
-            // Collapse everything below a separator, which is what keeps the
-            // trash out of the listing.
-            .delimiter(DELIMITER)
-            .max_keys(self.settings.page_size());
-
-        if let Some(token) = page {
-            request = request.continuation_token(token.as_str());
-        }
-
-        let response = request
+            .key(&key)
             .customize()
             .config_override(self.small_call())
             .send()
             .await
-            .map_err(|error| classify_listing(error, &self.private))?;
+        {
+            Ok(answer) => answer,
+            Err(error) if is_not_found(&error) => {
+                answered("objects_named", "head_object", name);
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(classify_object("objects_named", name, error, &self.private)),
+        };
 
-        answered_listing();
-        // A listing that names one object this build cannot read refuses the
-        // whole page rather than reporting the rest of it: see `describe`.
-        let objects = response
-            .contents()
-            .iter()
-            .filter_map(|object| describe(&self.layout, object).transpose())
-            .collect::<Result<Vec<_>>>()?;
-
-        Ok(match response.next_continuation_token() {
-            Some(token) => ObjectPage::resumable(objects, PageToken::new(token)),
-            None => ObjectPage::last(objects),
-        })
+        answered("objects_named", "head_object", name);
+        // `HeadObject` answers with the ETag a listing reports, so it is read
+        // as the listing reads it.
+        Ok(vec![ObjectInfo {
+            object_ref: ObjectRef::new(name),
+            name: name.to_owned(),
+            hash: answer.e_tag().map(etag::provider_hash),
+        }])
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {
