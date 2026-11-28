@@ -29,7 +29,15 @@ impl NameQuery {
 
     /// Whether the query stands inside one segment, a name with no `/` in it.
     fn matches_segment(&self, segment: &str) -> bool {
-        normalize(segment).contains(&self.normalized)
+        self.matches_normalized_segment(&normalize(segment))
+    }
+
+    /// Whether the query stands inside one segment already normalized by
+    /// [`normalize`]: the comparison [`NameQuery::matches`] makes for each
+    /// segment, for a caller that holds segments normalized once rather than
+    /// normalizing them on every query.
+    pub fn matches_normalized_segment(&self, normalized: &str) -> bool {
+        normalized.contains(&self.normalized)
     }
 
     /// Whether the query stands inside any one of `path`'s segments.
@@ -58,7 +66,7 @@ impl NameQuery {
 }
 
 /// `text` as it is compared: NFKC, then lowercased.
-fn normalize(text: &str) -> String {
+pub fn normalize(text: &str) -> String {
     text.nfkc().collect::<String>().to_lowercase()
 }
 
