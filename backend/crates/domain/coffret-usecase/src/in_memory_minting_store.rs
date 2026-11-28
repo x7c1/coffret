@@ -32,7 +32,7 @@ use crate::uploaded_object::UploadedObject;
 ///   purged, as Drive refuses a create under a burned pre-minted id;
 /// - names are not unique: [`put`](ObjectStore::put) creates a new object every
 ///   time, and the listing returns every live object, two under one name
-///   included.
+///   included, as [`objects_named`](ObjectStore::objects_named) does.
 ///
 /// So the exclusion a head's commit slot stands for holds here only as far as
 /// every writer consumes the one identifier the head carries — which is the
@@ -84,6 +84,38 @@ impl InMemoryMintingStore {
         Self {
             state: Mutex::new(State::default()),
             page_size,
+        }
+    }
+
+    /// One page of the live objects whose names `keeps` accepts, resuming
+    /// after the position `page` ended on.
+    fn page_of(&self, keeps: impl Fn(&str) -> bool, page: Option<&PageToken>) -> ObjectPage {
+        let state = self.state();
+        let mut ordered: Vec<(String, &String, &Stored)> = state
+            .live
+            .iter()
+            .filter(|(_, stored)| keeps(&stored.name))
+            .map(|(id, stored)| (position(&stored.name, id), id, stored))
+            .collect();
+        ordered.sort_by(|left, right| left.0.cmp(&right.0));
+
+        let mut remaining = ordered
+            .into_iter()
+            .skip_while(|(at, _, _)| page.is_some_and(|token| at.as_str() <= token.as_str()));
+        let listed: Vec<(String, ObjectInfo)> = remaining
+            .by_ref()
+            .take(self.page_size)
+            .map(|(at, id, stored)| (at, describe(id, stored)))
+            .collect();
+
+        let next = match listed.last() {
+            Some((at, _)) if remaining.next().is_some() => Some(PageToken::new(at.clone())),
+            _ => None,
+        };
+        let objects = listed.into_iter().map(|(_, info)| info).collect();
+        match next {
+            Some(next) => ObjectPage::resumable(objects, next),
+            None => ObjectPage::last(objects),
         }
     }
 
@@ -192,41 +224,25 @@ impl ObjectStore for InMemoryMintingStore {
     }
 
     async fn list(&self, page: Option<&PageToken>) -> Result<ObjectPage> {
+        Ok(self.page_of(|_| true, page))
+    }
+
+    async fn list_by_prefix(&self, prefix: &str, page: Option<&PageToken>) -> Result<ObjectPage> {
+        Ok(self.page_of(|name| name.starts_with(prefix), page))
+    }
+
+    async fn objects_named(&self, name: &str) -> Result<Vec<ObjectInfo>> {
+        // Names are not unique here, as on Drive, so every live object under
+        // this one is an answer, in the order the listing would give them.
         let state = self.state();
-        let mut ordered: Vec<(String, &String, &Stored)> = state
+        let mut found: Vec<(String, ObjectInfo)> = state
             .live
             .iter()
-            .map(|(id, stored)| (position(&stored.name, id), id, stored))
+            .filter(|(_, stored)| stored.name == name)
+            .map(|(id, stored)| (position(&stored.name, id), describe(id, stored)))
             .collect();
-        ordered.sort_by(|left, right| left.0.cmp(&right.0));
-
-        let mut remaining = ordered
-            .into_iter()
-            .skip_while(|(at, _, _)| page.is_some_and(|token| at.as_str() <= token.as_str()));
-        let listed: Vec<(String, ObjectInfo)> = remaining
-            .by_ref()
-            .take(self.page_size)
-            .map(|(at, id, stored)| {
-                (
-                    at,
-                    ObjectInfo {
-                        object_ref: ObjectRef::new(id),
-                        name: stored.name.clone(),
-                        hash: Some(ProviderHash::new(digest(&stored.bytes))),
-                    },
-                )
-            })
-            .collect();
-
-        let next = match listed.last() {
-            Some((at, _)) if remaining.next().is_some() => Some(PageToken::new(at.clone())),
-            _ => None,
-        };
-        let objects = listed.into_iter().map(|(_, info)| info).collect();
-        Ok(match next {
-            Some(next) => ObjectPage::resumable(objects, next),
-            None => ObjectPage::last(objects),
-        })
+        found.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(found.into_iter().map(|(_, info)| info).collect())
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {
@@ -247,9 +263,43 @@ impl ObjectStore for InMemoryMintingStore {
     }
 }
 
+/// What a listing reports about one live object.
+fn describe(id: &str, stored: &Stored) -> ObjectInfo {
+    ObjectInfo {
+        object_ref: ObjectRef::new(id),
+        name: stored.name.clone(),
+        hash: Some(ProviderHash::new(digest(&stored.bytes))),
+    }
+}
+
 /// An MD5 of the stored bytes, as Drive reports one.
 fn digest(bytes: &[u8]) -> String {
     let mut state = Md5::new();
     state.update(bytes);
     lowercase_hex::encode(&state.finalize().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Names are not unique on a store that mints identifiers, so a lookup has
+    // every copy to answer with, and leaves which one counts to the caller.
+    #[tokio::test]
+    async fn a_lookup_answers_with_every_copy_under_the_name() {
+        let store = InMemoryMintingStore::new(2);
+        let first = store
+            .put("key-1-ab-r0-of-1.cfrt", ByteStream::from(b"one".to_vec()))
+            .await
+            .unwrap();
+        let second = store
+            .put("key-1-ab-r0-of-1.cfrt", ByteStream::from(b"two".to_vec()))
+            .await
+            .unwrap();
+
+        let found = store.objects_named("key-1-ab-r0-of-1.cfrt").await.unwrap();
+
+        let refs: Vec<&ObjectRef> = found.iter().map(|object| &object.object_ref).collect();
+        assert_eq!(refs, [&first.object_ref, &second.object_ref]);
+    }
 }

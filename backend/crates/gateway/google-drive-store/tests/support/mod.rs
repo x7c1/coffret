@@ -15,7 +15,7 @@ use coffret_format::{generate_library_id, Purpose, PurposeKey};
 use coffret_logging::{install, LogSettings};
 use coffret_model::{MasterKey, ObjectRef};
 use coffret_usecase::{
-    ByteStream, CommitSlot, ObjectPage, ObjectStore, PageToken, Result, UploadedObject,
+    ByteStream, CommitSlot, ObjectInfo, ObjectPage, ObjectStore, PageToken, Result, UploadedObject,
 };
 use google_drive_store::http::HttpTransport;
 use google_drive_store::{
@@ -266,6 +266,14 @@ impl ObjectStore for CaseFolder {
 
     async fn list(&self, page: Option<&PageToken>) -> Result<ObjectPage> {
         self.drive.list(page).await
+    }
+
+    async fn list_by_prefix(&self, prefix: &str, page: Option<&PageToken>) -> Result<ObjectPage> {
+        self.drive.list_by_prefix(prefix, page).await
+    }
+
+    async fn objects_named(&self, name: &str) -> Result<Vec<ObjectInfo>> {
+        self.drive.objects_named(name).await
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {

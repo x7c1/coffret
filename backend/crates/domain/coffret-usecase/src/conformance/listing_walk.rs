@@ -19,13 +19,26 @@ const MAX_PAGES: usize = 1000;
 impl ListingWalk {
     /// Reads a listing from its first page to its last.
     pub async fn read(store: &dyn ObjectStore) -> Self {
+        Self::walk(store, None).await
+    }
+
+    /// Reads a listing narrowed to `prefix` from its first page to its last.
+    pub async fn read_by_prefix(store: &dyn ObjectStore, prefix: &str) -> Self {
+        Self::walk(store, Some(prefix)).await
+    }
+
+    /// Reads [`list`](ObjectStore::list), or
+    /// [`list_by_prefix`](ObjectStore::list_by_prefix) where a prefix is given,
+    /// to its end.
+    async fn walk(store: &dyn ObjectStore, prefix: Option<&str>) -> Self {
         let mut pages: Vec<ObjectPage> = Vec::new();
         let mut token = None;
         loop {
-            let page = store
-                .list(token.as_ref())
-                .await
-                .expect("listing a store must succeed");
+            let page = match prefix {
+                None => store.list(token.as_ref()).await,
+                Some(prefix) => store.list_by_prefix(prefix, token.as_ref()).await,
+            }
+            .expect("listing a store must succeed");
 
             token = page.next.clone();
             pages.push(page);

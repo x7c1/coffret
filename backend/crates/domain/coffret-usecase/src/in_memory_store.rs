@@ -85,6 +85,42 @@ impl InMemoryStore {
         self.objects().puts.values().sum()
     }
 
+    /// One page of the live objects whose name starts with `prefix`, resuming
+    /// after the name `page` ended on.
+    ///
+    /// The empty prefix is the whole listing. The names are kept in order, so
+    /// the ones sharing a prefix are one run of them, and a page of a narrowed
+    /// listing is as full as a page of the whole one.
+    fn page_of(&self, prefix: &str, page: Option<&PageToken>) -> ObjectPage {
+        let objects = self.objects();
+        // The token is the name the previous page ended on, so a walk resumes
+        // at whatever now follows it rather than at a remembered offset.
+        let mut remaining = objects
+            .live
+            .iter()
+            .filter(|(name, _)| name.starts_with(prefix))
+            .skip_while(|(name, _)| match page {
+                Some(token) => name.as_str() <= token.as_str(),
+                None => false,
+            });
+
+        let listed: Vec<ObjectInfo> = remaining
+            .by_ref()
+            .take(self.page_size)
+            .map(|(name, bytes)| describe(name, bytes))
+            .collect();
+
+        match listed.last() {
+            // A page that filled up may still be the last one, so the token is
+            // only issued when something actually follows it.
+            Some(last) if remaining.next().is_some() => {
+                let next = PageToken::new(last.name.clone());
+                ObjectPage::resumable(listed, next)
+            }
+            _ => ObjectPage::last(listed),
+        }
+    }
+
     fn objects(&self) -> std::sync::MutexGuard<'_, Objects> {
         self.objects
             .lock()
@@ -173,33 +209,23 @@ impl ObjectStore for InMemoryStore {
     }
 
     async fn list(&self, page: Option<&PageToken>) -> Result<ObjectPage> {
-        let objects = self.objects();
-        // The token is the name the previous page ended on, so a walk resumes
-        // at whatever now follows it rather than at a remembered offset.
-        let mut remaining = objects.live.iter().skip_while(|(name, _)| match page {
-            Some(token) => name.as_str() <= token.as_str(),
-            None => false,
-        });
+        Ok(self.page_of("", page))
+    }
 
-        let listed: Vec<ObjectInfo> = remaining
-            .by_ref()
-            .take(self.page_size)
-            .map(|(name, bytes)| ObjectInfo {
-                object_ref: ObjectRef::new(name),
-                name: name.clone(),
-                hash: Some(ProviderHash::new(digest(bytes))),
-            })
-            .collect();
+    async fn list_by_prefix(&self, prefix: &str, page: Option<&PageToken>) -> Result<ObjectPage> {
+        Ok(self.page_of(prefix, page))
+    }
 
-        match listed.last() {
-            // A page that filled up may still be the last one, so the token is
-            // only issued when something actually follows it.
-            Some(last) if remaining.next().is_some() => {
-                let next = PageToken::new(last.name.clone());
-                Ok(ObjectPage::resumable(listed, next))
-            }
-            _ => Ok(ObjectPage::last(listed)),
-        }
+    async fn objects_named(&self, name: &str) -> Result<Vec<ObjectInfo>> {
+        // The name is the key, as it is on S3, so there is one object under it
+        // at most.
+        Ok(self
+            .objects()
+            .live
+            .get_key_value(name)
+            .map(|(name, bytes)| describe(name, bytes))
+            .into_iter()
+            .collect())
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {
@@ -217,6 +243,15 @@ impl ObjectStore for InMemoryStore {
         objects.live.remove(name);
         objects.trashed.remove(name);
         Ok(())
+    }
+}
+
+/// What a listing reports about one live object.
+fn describe(name: &str, bytes: &[u8]) -> ObjectInfo {
+    ObjectInfo {
+        object_ref: ObjectRef::new(name),
+        name: name.to_owned(),
+        hash: Some(ProviderHash::new(digest(bytes))),
     }
 }
 
