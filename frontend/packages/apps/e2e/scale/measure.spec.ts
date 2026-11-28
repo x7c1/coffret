@@ -1,9 +1,11 @@
 // The folder listing and the tree's `↓`, timed in the explorer over the large
 // Library.
 //
-// Two of the three measurements `make large-measure` reports; the third, the
-// full scan over the Index, is `coffret-measure`'s and was taken before the
-// server started. Each appends its lines to the report the script prints.
+// The last two of the five measurements `make large-measure` reports; the
+// first two, the full scan over the Index and the filter over paths held in
+// memory, are `coffret-measure`'s and were taken before the server started, and
+// the third, `GET /api/filter`, the script's own. Each appends its lines to the
+// report the script prints.
 //
 // The listing is asked from the explorer's own tab, through the host, with the
 // browser token the explorer itself sends: what is timed is what the explorer
@@ -57,7 +59,7 @@ interface Listed {
   folders: { path: string; files_total: number }[];
 }
 
-test('the listing and the tree over a hundred thousand files', async ({ page }) => {
+test('the listing and the tree over the large Library', async ({ page }) => {
   // The browser token, as the explorer sends it, and what each folder's
   // listing says is below each of its child folders.
   let authorization: string | undefined;
@@ -90,7 +92,7 @@ test('the listing and the tree over a hundred thousand files', async ({ page }) 
 
   report('');
   report(
-    `2. The folder listing the explorer uses (GET /api/list, read to the end and parsed in the tab, ${LISTING_RUNS} runs each)`,
+    `4. The folder listing the explorer uses (GET /api/list, read to the end and parsed in the tab, ${LISTING_RUNS} runs each)`,
   );
   for (const [what, folder] of [
     ['listing at the Library root', ''],
@@ -105,7 +107,7 @@ test('the listing and the tree over a hundred thousand files', async ({ page }) 
 
   report('');
   report(
-    `3. The tree's ↓ with many rows open (key press to the frame that paints the new focus, ${setting.presses} presses each)`,
+    `5. The tree's ↓ with many rows open (key press to the frame that paints the new focus, ${setting.presses} presses each)`,
   );
   for (const target of setting.rows) {
     const opened = await openUntil(page, target, filesBelow);

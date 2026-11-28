@@ -1,7 +1,11 @@
-//! The large Library: about a hundred thousand files, to measure against.
+//! The large Library: about a hundred thousand files, to measure against, or
+//! about a million.
 //!
 //! What `--scenario large` writes, and what `make large-seed`
-//! (scripts/large.sh) carries into a Library of its own. The seed is a little
+//! (scripts/large.sh) carries into a Library of its own; `--scenario
+//! large-million` is the same layout at about ten times the size, which
+//! `make large-seed LARGE_FILES=1000000` carries into a Library of its own
+//! beside it. The seed is a little
 //! of every shape; this is the volume a person's Library reaches after years,
 //! in shapes that Library would have: comics in series of volumes, novels
 //! under their authors, magazines by title, year and issue, an archive nested
@@ -16,7 +20,10 @@
 //! the benchmark's pages are, rather than copied from one file.
 //!
 //! The layout is drawn from a fixed pseudo-random sequence, so every run
-//! writes the same Library. [`layout`] is the one description of it.
+//! writes the same Library. [`layout_at`] is the one description of it, at
+//! either [`Scale`]: the million files are more series, more authors, more
+//! magazine years and more parts of the archive, in the same shapes, and the
+//! largest folder is the same few thousand loose scans.
 //!
 //! The folders to freeze are listed in an order shuffled across the top-level
 //! parts, so that the Library's deposit times, which are the moments the
@@ -175,15 +182,57 @@ const LONG_TAIL: &str =
     ", a title that runs on far longer than any listing has room for, so it is cut short";
 const LONG_TAIL_JA: &str = "：一覧の幅に収まりきらず途中で省略されることを確かめるための長い題名";
 
-/// The Library, described.
+/// How large the Library is laid out: how many of each part there are.
+///
+/// Only counts, and where the pseudo-random sequence starts. The shapes — how
+/// many volumes a series has, how many pages a book, how deep the archive
+/// nests — are drawn the same way at every scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scale {
+    /// What the pseudo-random sequence starts from.
+    seed: usize,
+    /// How many comic series there are.
+    series: usize,
+    /// How many authors the novels are under.
+    authors: usize,
+    /// The magazines' years: the first, and the year after the last.
+    years: (u32, u32),
+    /// How many parts each collection of the archive has.
+    archive_parts: usize,
+}
+
+/// About a hundred thousand files: the default, `--scenario large`.
+pub const HUNDRED_THOUSAND: Scale = Scale {
+    seed: 100_000,
+    series: 60,
+    authors: 60,
+    years: (2019, 2024),
+    archive_parts: 3,
+};
+
+/// About a million files: `--scenario large-million`.
+pub const MILLION: Scale = Scale {
+    seed: 1_000_000,
+    series: 800,
+    authors: 800,
+    years: (1974, 2024),
+    archive_parts: 30,
+};
+
+/// The Library of about a hundred thousand files, described.
 pub fn layout() -> Large {
+    layout_at(HUNDRED_THOUSAND)
+}
+
+/// The Library at `scale`, described.
+pub fn layout_at(scale: Scale) -> Large {
     let mut large = Large::default();
-    let mut rng = Lcg::new(100_000);
+    let mut rng = Lcg::new(scale.seed);
     let mut units: Vec<String> = Vec::new();
 
     // Comics: series of volumes, a book each.
     let mut names = Names::default();
-    for series in 0..60 {
+    for series in 0..scale.series {
         let name = if series == 0 {
             FULL_WIDTH_SERIES.to_owned()
         } else {
@@ -203,7 +252,7 @@ pub fn layout() -> Large {
 
     // Novels: titles under their authors, some of them a few hundred pages.
     let mut authors = Names::default();
-    for _ in 0..60 {
+    for _ in 0..scale.authors {
         let author = authors.fresh(person(&mut rng));
         let folder = format!("{NOVELS}/{author}");
         let mut titles = Names::default();
@@ -225,7 +274,7 @@ pub fn layout() -> Large {
 
     // Magazines: title, year, issue, three folders down.
     for magazine in MAGAZINE_TITLES {
-        for year in 2019..2024 {
+        for year in scale.years.0..scale.years.1 {
             let folder = format!("{MAGAZINES}/{magazine}/{year}");
             for issue in 1..=12 {
                 let pages = 16 + rng.next() as usize % 41;
@@ -246,7 +295,7 @@ pub fn layout() -> Large {
         "古い写真帳",
     ] {
         let folder = format!("{ARCHIVE}/{collection}");
-        for part in 1..=3 {
+        for part in 1..=scale.archive_parts {
             for section in ["A", "B", "C", "D"] {
                 for book in 1..=6 {
                     let pages = 4 + rng.next() as usize % 53;
@@ -354,15 +403,8 @@ fn pages_of(rng: &mut Lcg, count: usize) -> Vec<String> {
     pages
 }
 
-/// Writes the large Library under `out`, and answers what it wrote.
-pub fn generate(out: &Path) -> Result<Large> {
-    let large = layout();
-    write(out, &large)?;
-    Ok(large)
-}
-
 /// Writes `large` under `out`.
-fn write(out: &Path, large: &Large) -> Result<()> {
+pub fn write(out: &Path, large: &Large) -> Result<()> {
     for book in &large.books {
         let folder = out.join(&book.folder);
         std::fs::create_dir_all(&folder)
@@ -516,5 +558,108 @@ mod tests {
             std::fs::read(&other).expect("read"),
             "no page is a copy of another"
         );
+    }
+
+    #[test]
+    fn the_million_holds_about_ten_times_as_many_files() {
+        let files = layout_at(MILLION).files();
+        assert!(
+            (950_000..=1_050_000).contains(&files),
+            "about a million files, found {files}"
+        );
+    }
+
+    #[test]
+    fn the_million_is_the_same_on_every_run() {
+        let (one, two) = (layout_at(MILLION), layout_at(MILLION));
+        assert_eq!(one.files(), two.files());
+        assert_eq!(one.freeze_units, two.freeze_units);
+        assert!(one
+            .books
+            .iter()
+            .zip(&two.books)
+            .all(|(a, b)| a.folder == b.folder && a.pages == b.pages));
+    }
+
+    #[test]
+    fn the_million_has_the_shapes_of_the_hundred_thousand() {
+        let large = layout_at(MILLION);
+        let mut folders = HashSet::new();
+        for book in &large.books {
+            assert!(
+                folders.insert(book.folder.as_str()),
+                "{} is one book",
+                book.folder
+            );
+            assert!(!book.pages.is_empty(), "{} has pages", book.folder);
+        }
+        assert!(large.books.iter().any(|book| book.pages.len() >= 300));
+        assert!(large.books.iter().any(|book| book.pages.len() == 1));
+        assert!(large
+            .books
+            .iter()
+            .any(|book| book.folder.contains(LONG_TAIL) || book.folder.contains(LONG_TAIL_JA)));
+        assert!(large.books.iter().any(|book| book
+            .folder
+            .starts_with(&format!("{COMICS}/{FULL_WIDTH_SERIES}/"))));
+        assert!(large
+            .books
+            .iter()
+            .any(|book| book.folder.starts_with(ARCHIVE) && book.folder.split('/').count() == 6));
+
+        // More of every part than the hundred thousand has.
+        let small = layout();
+        let count = |large: &Large, part: &str, depth: usize| -> usize {
+            large
+                .books
+                .iter()
+                .filter(|book| book.folder.starts_with(&format!("{part}/")))
+                .map(|book| book.folder.split('/').take(depth).collect::<Vec<_>>())
+                .collect::<BTreeSet<_>>()
+                .len()
+        };
+        for (part, depth) in [(COMICS, 2), (NOVELS, 2), (MAGAZINES, 3), (ARCHIVE, 3)] {
+            assert!(
+                count(&large, part, depth) >= 10 * count(&small, part, depth),
+                "{part} grows tenfold"
+            );
+        }
+
+        // The loose scans are still the folder with the most rows, and as
+        // many as before.
+        let mut rows: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for book in &large.books {
+            let (parent, name) = book.folder.rsplit_once('/').expect("under a part");
+            rows.entry(parent).or_default().insert(name);
+        }
+        let (most, count) = rows
+            .iter()
+            .map(|(folder, children)| (*folder, children.len()))
+            .max_by_key(|(_, count)| *count)
+            .expect("folders");
+        assert_eq!((most, count), (SCANS, SCANS_COUNT));
+    }
+
+    #[test]
+    fn the_million_freezes_every_book_once_in_an_order_that_mixes_the_parts() {
+        let large = layout_at(MILLION);
+        let units: HashSet<&str> = large.freeze_units.iter().map(String::as_str).collect();
+        assert_eq!(units.len(), large.freeze_units.len(), "no unit twice");
+        for book in &large.books {
+            // Every folder above the book, one of which is to be its unit.
+            let above = book
+                .folder
+                .match_indices('/')
+                .filter(|(at, _)| units.contains(&book.folder[..*at]))
+                .count();
+            assert_eq!(above, 1, "{} is frozen once", book.folder);
+        }
+        let first: BTreeSet<&str> = large
+            .freeze_units
+            .iter()
+            .take(20)
+            .map(|unit| unit.split('/').next().expect("a part"))
+            .collect();
+        assert!(first.len() > 1, "the parts interleave: {first:?}");
     }
 }

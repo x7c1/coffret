@@ -17,7 +17,8 @@
 //! The third, `large`, is a Library to measure the explorer against: about a
 //! hundred thousand tiny pages in books and series of a realistic shape, laid
 //! out in `large.rs`. Like the seed it takes no counts or sizes, and prints the
-//! folders to freeze on standard output.
+//! folders to freeze on standard output. `large-million` is the same layout at
+//! about a million pages, for `make large-seed LARGE_FILES=1000000`.
 
 mod digits;
 mod large;
@@ -39,8 +40,9 @@ struct Args {
 
     /// What to generate: `benchmark`, the albums and the book the counts and
     /// sizes below describe; `seed`, the varied Library `make local` serves;
-    /// or `large`, the hundred thousand files `make large-seed` carries in.
-    /// The last two take none of the counts and sizes, and refuse them where
+    /// `large`, the hundred thousand files `make large-seed` carries in; or
+    /// `large-million`, the million files `make large-seed LARGE_FILES=1000000`
+    /// carries in. The last three take none of the counts and sizes, and refuse them where
     /// they are given
     #[arg(long, value_enum, default_value_t = Scenario::Benchmark)]
     scenario: Scenario,
@@ -67,6 +69,7 @@ enum Scenario {
     Benchmark,
     Seed,
     Large,
+    LargeMillion,
 }
 
 const PHOTOS_PER_ALBUM: usize = 100;
@@ -142,6 +145,7 @@ where
                     given.replace('_', "-"),
                     match args.scenario {
                         Scenario::Large => "large",
+                        Scenario::LargeMillion => "large-million",
                         _ => "seed",
                     }
                 ),
@@ -170,8 +174,13 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        Scenario::Large => {
-            let large = large::generate(&args.out)?;
+        Scenario::Large | Scenario::LargeMillion => {
+            let large = if args.scenario == Scenario::Large {
+                large::layout()
+            } else {
+                large::layout_at(large::MILLION)
+            };
+            large::write(&args.out, &large)?;
             for unit in &large.freeze_units {
                 println!("{unit}");
             }
@@ -467,7 +476,7 @@ mod tests {
 
     #[test]
     fn the_seed_and_the_large_library_refuse_the_benchmarks_counts_and_sizes() {
-        for scenario in ["seed", "large"] {
+        for scenario in ["seed", "large", "large-million"] {
             for flag in [
                 "--photos=5",
                 "--pages=5",
