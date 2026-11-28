@@ -36,12 +36,16 @@ materialization records, kept so that what a folder comes to is read from the
 folder's own totals rather than counted out of every Entry below it each time
 it is asked. Being a count of the other two parts, they say nothing those do
 not: a folder has totals exactly where a current Entry stands under it, as a
-folder exists exactly there (spec: EP-2). They are brought up to date by every
-write of the Entries or of the materialization records, in the same
-transaction as the write, so no read finds them out of step with what they
-count; an Index the cached Catalog is restored into counts them afresh. Like
-the device-local records they are this device's alone: no Index Snapshot
-carries them and nothing of them reaches Storage (spec: LA-45, CK-7).
+folder exists exactly there (spec: EP-2). Beside what a folder comes to, they
+keep when the files directly in it were last deposited, which is when the
+folder was deposited as a book, so the most recent books are read off the
+folders' own totals rather than grouped out of every Entry (spec: LA-41). They
+are brought up to date by every write of the Entries or of the materialization
+records, in the same transaction as the write, so no read finds them out of
+step with what they count; an Index the cached Catalog is restored into counts
+them afresh. Like the device-local records they are this device's alone: no
+Index Snapshot carries them and nothing of them reaches Storage (spec: LA-45,
+CK-7).
 
 A **held parcel** is a parcel of a Container's chunk sequence this device read
 and keeps on its own disk, beside the spool, so that reading a page a second

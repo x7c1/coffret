@@ -18,7 +18,8 @@ mod library_name;
 // The upgrade that gives each Entry the folder it stands directly in and lays
 // out every folder's totals from the rows the file holds, which a layout-21
 // file takes in place and a layout-19 or -20 one beside its own upgrade
-// (spec: LA-45).
+// (spec: LA-45), and the upgrade that dates each folder's own files, which a
+// layout-22 file takes in place (spec: LA-41).
 mod folder_totals;
 
 use std::ops::Range;
@@ -49,14 +50,19 @@ use crate::error::classify;
 /// row (spec: FM-15, FM-16), and version 22 the folder each Entry stands
 /// directly in, with every folder's totals and the count of current
 /// Containers kept beside the catalog, so that a listing reads a folder's own
-/// rows rather than the subtree under it (spec: LA-45).
-pub(crate) const SCHEMA_VERSION: i64 = 22;
+/// rows rather than the subtree under it (spec: LA-45), and version 23 the
+/// newest deposit time among the files directly in each folder, so that the
+/// most recent books are read off the folders' rows rather than grouped out
+/// of every Entry (spec: LA-41).
+pub(crate) const SCHEMA_VERSION: i64 = 23;
 
 /// The device-local layout floor: the oldest layout whose device-local group is
 /// the one this build writes.
 ///
 /// Layout 20 last changed the device-local group, so the floor is layout 20,
-/// and layouts 21 and 22 changed the catalog alone. A layout-21 file keeps
+/// and layouts 21 to 23 changed the catalog alone. A layout-22 file keeps
+/// every row it holds and has its folders' totals laid out afresh, each
+/// folder now dated by its own files (spec: LA-41). A layout-21 file keeps
 /// every row it holds, catalog included; each of its Entries gains the folder
 /// it stands directly in, and every folder's totals and the count of current
 /// Containers are laid out from the rows it holds (spec: LA-45). A layout-20
@@ -216,7 +222,8 @@ CREATE TABLE containers (
 );
 
 /// What each folder of the Library comes to, and the count of current
-/// Containers, which layout 22 added (spec: LA-45).
+/// Containers, which layout 22 added (spec: LA-45), with each folder's newest
+/// deposit time among its own files, which layout 23 added (spec: LA-41).
 ///
 /// A derivation of the catalog's Entries and this device's present
 /// materialization records together, and so in neither group: no Index
@@ -233,8 +240,12 @@ CREATE TABLE folder_totals (
     -- a present materialization record at their own path (spec: EP-10); the
     -- sizes are their plaintext bytes and the present ones'; `mtime` is the
     -- newest among them, in Unix seconds as `entries.mtime` holds it
-    -- (spec: FM-9). A folder with nothing under it has no row, and the
-    -- present ones are a part of all of them.
+    -- (spec: FM-9). `deposited_at` is the newest deposit time among the
+    -- Entries directly in the folder, not at any depth, in Unix seconds as
+    -- `entries.deposited_at` holds it, and NULL where none stands directly in
+    -- it: when the folder was deposited as a book (spec: LA-41). A folder with
+    -- nothing under it has no row, and the present ones are a part of all of
+    -- them.
     path          TEXT PRIMARY KEY COLLATE BINARY,
     parent        TEXT COLLATE BINARY,
     files_total   INTEGER NOT NULL CHECK (files_total > 0),
@@ -242,12 +253,18 @@ CREATE TABLE folder_totals (
     size          INTEGER NOT NULL CHECK (size >= 0),
     size_present  INTEGER NOT NULL CHECK (size_present BETWEEN 0 AND size),
     mtime         INTEGER NOT NULL,
+    deposited_at  INTEGER,
     CHECK (CASE WHEN path = '' THEN parent IS NULL
            ELSE parent IS rtrim(rtrim(path, replace(path, '/', '')), '/') END)
 ) STRICT;
 
 -- A folder's child folders, in EP-3 order (spec: LA-45).
 CREATE INDEX folder_totals_by_parent ON folder_totals (parent, path);
+
+-- The books, newest first and ties by path, the root's first: the most recent
+-- books are the first rows of it (spec: LA-41).
+CREATE INDEX folder_totals_by_deposit ON folder_totals (deposited_at DESC, path)
+    WHERE deposited_at IS NOT NULL;
 
 CREATE TABLE catalog_counts (
     -- One row: how many Containers the catalog holds.
@@ -429,8 +446,9 @@ CREATE TABLE reserved_paths (
 /// as it is. An older one is decided by how old it is: down to
 /// [`DEVICE_SCHEMA_VERSION`] its device-local group is one this build reads, so
 /// the catalog alone would be discarded and the next catch-up rebuild it from
-/// Storage (spec: RV-5); in this build that window holds layouts 20 and 21,
-/// each met first by an upgrade of its own that keeps its catalog: layout 21's
+/// Storage (spec: RV-5); in this build that window holds layouts 20 to 22,
+/// each met first by an upgrade of its own that keeps its catalog: layout 22's
+/// lays its folders' totals out afresh with each folder dated, layout 21's
 /// lays out every folder's totals from the rows the file holds, and layout
 /// 20's gives the checkpoint row the Library's name before taking layout 21's
 /// step. Below the floor, layouts 19 and 18 gain
@@ -453,6 +471,7 @@ pub(crate) fn prepare(connection: &mut Connection) -> IndexResult<()> {
     match stamp(connection)? {
         0 => create(connection),
         SCHEMA_VERSION => Ok(()),
+        22 => folder_totals::date_the_books(connection),
         21 => folder_totals::upgrade(connection),
         20 => library_name::add(connection),
         18 | 19 => reservations::add_the_received_mark(connection),
@@ -638,20 +657,20 @@ mod tests {
         );
     }
 
-    /// This build's own window holds layouts 20 and 21: layouts 21 and 22
+    /// This build's own window holds layouts 20 to 22: layouts 21 to 23
     /// changed the catalog and nothing of the device-local group, so a
-    /// layout-20 or -21 file's device group is this build's — and `prepare`
+    /// layout-20, -21 or -22 file's device group is this build's — and `prepare`
     /// meets each first with an upgrade that keeps its catalog too, while every
     /// layout from 7 to 19 takes an upgrade of its own
-    /// (spec: OC-2, EP-10, PK-17, FM-15, LA-45).
+    /// (spec: OC-2, EP-10, PK-17, FM-15, LA-45, LA-41).
     #[test]
     fn this_builds_window_holds_the_layouts_before_the_folder_totals() {
         assert_eq!(DEVICE_SCHEMA_VERSION, 20);
-        assert_eq!(SCHEMA_VERSION, 22);
+        assert_eq!(SCHEMA_VERSION, 23);
         for found in 0..=SCHEMA_VERSION + 1 {
             assert_eq!(
                 carries_a_readable_device_group(found),
-                found == 20 || found == 21,
+                (20..=22).contains(&found),
                 "layout {found}"
             );
         }

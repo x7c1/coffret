@@ -9,12 +9,13 @@
 //! beside them for comparison. It also names the folder with the most rows
 //! ([`folders`]), where the explorer's listing is timed besides the root.
 //!
-//! Then it times the shape the filter may move to ([`held`]): every path read
-//! and normalized once and held in memory, and each query a scan over what is
-//! held — the time to hold them, once, and the median and the worst of each
-//! query, a name, the n most recent books, and the two together. Each of those
-//! answers is checked against the full scan's, row for row, before it is
-//! reported, so a number is never one of a filter that answers differently.
+//! Then it times the shape the server's filter answers a name from
+//! ([`KeptNames`]): every path read and normalized once and held in memory,
+//! and each query a scan over what is held — the time to hold them, once, and
+//! the median and the worst of each query, a name, the n most recent books,
+//! and the two together. Each of those answers is checked against the full
+//! scan's, row for row, before it is reported, so a number is never one of a
+//! filter that answers differently.
 //!
 //! The Index is opened read-only, and queried only: nothing here can write to
 //! it. It is meant to be run while nothing serves the Library, so that what is
@@ -24,13 +25,13 @@
 //! It is a measurement and not a route: nothing of the server calls it.
 
 mod folders;
-mod held;
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use coffret_model::DepositedAt;
-use coffret_usecase::filter::{filter_library, Books, FilterAsk, NameQuery, MOST_FILTER_ROWS};
-use held::Held;
+use coffret_usecase::filter::{
+    filter_library, Books, FilterAsk, KeptNames, NameQuery, MOST_FILTER_ROWS,
+};
 use rusqlite::{Connection, OpenFlags};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -138,7 +139,7 @@ fn main() -> Result<()> {
     in_memory(&args, &rows, &queries, &recents)
 }
 
-/// Times the filter over what [`Held`] holds, after checking that it answers
+/// Times the filter over what [`KeptNames`] holds, after checking that it answers
 /// as the full scan does.
 fn in_memory(
     args: &Args,
@@ -158,7 +159,7 @@ fn in_memory(
         args.runs
     );
     let started = Instant::now();
-    let held = Held::of(&entries);
+    let held = KeptNames::of_entries(&entries);
     let holding = Timings {
         millis: vec![started.elapsed().as_secs_f64() * 1000.0],
         answer: entries.len(),
@@ -194,9 +195,7 @@ fn in_memory(
     for (what, name, recent) in asks {
         let ask = FilterAsk::new(name.cloned(), recent).expect("a name, a count, or both");
         let scanned = filter_library(&entries, &ask, MOST_FILTER_ROWS);
-        let answered = held
-            .filter(name, recent, MOST_FILTER_ROWS)
-            .expect("a name, a count, or both");
+        let answered = held.filter(&ask, MOST_FILTER_ROWS);
         if answered != scanned {
             bail!(
                 "{what}: what is held answers {} rows of {}, and the full scan {} of {}; \
@@ -207,11 +206,7 @@ fn in_memory(
                 scanned.total
             );
         }
-        let times = timed(args.runs, || {
-            Ok(held
-                .filter(name, recent, MOST_FILTER_ROWS)
-                .map_or(0, |filtered| filtered.total))
-        })?;
+        let times = timed(args.runs, || Ok(held.filter(&ask, MOST_FILTER_ROWS).total))?;
         report(&what, &times, Some(format!("{} rows", times.answer)));
     }
     Ok(())

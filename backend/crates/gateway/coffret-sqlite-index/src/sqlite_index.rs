@@ -11,6 +11,7 @@ use coffret_usecase::device_state::{
     AttemptedSlot, BatchId, DeviceTime, HeldParcel, LocalEntry, LocalObservation, Mapping,
     PendingRow, Reservation, ReservationId,
 };
+use coffret_usecase::filter::DepositedBook;
 use coffret_usecase::folder_figures::{FolderContents, LibrarySummary, Side};
 use coffret_usecase::{
     CommittedBatch, Index, IndexError, IndexResult, JournalRecord, SnapshotContent,
@@ -364,6 +365,13 @@ impl Index for SqliteIndex {
     async fn folders(&self) -> IndexResult<Vec<EntryPath>> {
         self.read("reading the Library's folders", folder_totals::folders)
             .await
+    }
+
+    async fn recent_books(&self, most: usize) -> IndexResult<Vec<DepositedBook>> {
+        self.read("reading the most recent books", move |connection| {
+            folder_totals::recent_books(connection, most)
+        })
+        .await
     }
 
     async fn folder_beside(

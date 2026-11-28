@@ -59,6 +59,11 @@ pub use device_state::{
     the_present_rows_outside_some_folders_are_the_remainder,
 };
 
+mod filter;
+pub use filter::{
+    the_filter_answers_as_the_full_scan_does, the_filter_keeps_its_names_until_the_catalog_changes,
+};
+
 mod fixtures;
 
 mod folder_figures;
@@ -221,6 +226,8 @@ macro_rules! index_conformance {
             a_record_of_an_entry_standing_elsewhere_waits_for_it,
             a_relocated_record_follows_its_file,
             the_folder_figures_add_up_to_what_lies_below,
+            the_filter_answers_as_the_full_scan_does,
+            the_filter_keeps_its_names_until_the_catalog_changes,
         );
     };
     (@cases $setup:expr => $($case:ident),+ $(,)?) => {

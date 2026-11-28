@@ -5,7 +5,9 @@
 //! any depth, the Library root included as the row whose path is empty: how
 //! many Entries stand below it, how many of them this device has by its
 //! present materialization records (spec: EP-10), what those Entries and the
-//! present ones come to in bytes, and the newest `mtime` among them.
+//! present ones come to in bytes, the newest `mtime` among them, and the
+//! newest deposit time among the Entries directly in it, which dates the
+//! folder as a book (spec: LA-41).
 //! `catalog_counts` holds the one count no folder has, the current
 //! Containers.
 //!
@@ -45,6 +47,9 @@ pub(crate) use library_summary::library_summary;
 
 mod folders;
 pub(crate) use folders::folders;
+
+mod recent_books;
+pub(crate) use recent_books::recent_books;
 
 mod child_beside;
 pub(crate) use child_beside::{child_beside, Children};
@@ -92,9 +97,14 @@ pub(super) struct Totals {
     pub(super) size: i64,
     pub(super) size_present: i64,
     pub(super) mtime: Option<i64>,
+    /// The newest deposit time among the Entries directly in the folder,
+    /// which [`add`](Self::add) leaves alone: a child folder's files do not
+    /// date the folder above it.
+    pub(super) deposited_at: Option<i64>,
 }
 
 impl Totals {
+    /// Adds what `other` comes to, all but its deposit time.
     pub(super) fn add(&mut self, other: Totals) {
         self.files_total += other.files_total;
         self.files_present += other.files_present;
@@ -123,14 +133,16 @@ pub(super) fn write_folder(
     connection
         .prepare_cached(
             "INSERT INTO folder_totals (
-                 path, parent, files_total, files_present, size, size_present, mtime
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 path, parent, files_total, files_present, size, size_present, mtime,
+                 deposited_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (path) DO UPDATE SET
                  files_total = excluded.files_total,
                  files_present = excluded.files_present,
                  size = excluded.size,
                  size_present = excluded.size_present,
-                 mtime = excluded.mtime",
+                 mtime = excluded.mtime,
+                 deposited_at = excluded.deposited_at",
         )
         .and_then(|mut statement| {
             statement.execute(params![
@@ -141,6 +153,7 @@ pub(super) fn write_folder(
                 totals.size,
                 totals.size_present,
                 mtime,
+                totals.deposited_at,
             ])
         })
         .map_err(classify(OPERATION))?;
@@ -152,6 +165,7 @@ mod tests {
     use super::folder_contents::{CHILD_FOLDERS, FILES};
     use super::folders::FOLDERS;
     use super::library_summary::LIBRARY;
+    use super::recent_books::RECENT_BOOKS;
     use super::recount::{COUNT_CHILD_FOLDERS, COUNT_FILES};
     use super::*;
     use crate::query::plan;
@@ -181,6 +195,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    // LA-41: the most recent books are the first rows of the index of the
+    // folders' deposit times, read in its own order off the index alone, with
+    // no sort and no read of the Entries.
+    #[test]
+    fn the_recent_books_are_read_off_the_index_in_its_order() {
+        let mut connection = Connection::open_in_memory().expect("an in-memory database opens");
+        crate::schema::prepare(&mut connection).expect("a fresh layout lays out");
+        let steps = plan(&connection, RECENT_BOOKS);
+        assert_eq!(
+            steps,
+            [
+                "SEARCH folder_totals USING COVERING INDEX folder_totals_by_deposit \
+                 (deposited_at>?)"
+            ],
+            "{RECENT_BOOKS}"
+        );
     }
 
     // The catalog's checks cut a path's folder out in SQL; they must cut the

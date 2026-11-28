@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use coffret_model::DepositedAt;
+use coffret_model::{DepositedAt, EntryPath};
+
+use crate::index::Index;
+use crate::index_error::IndexResult;
 
 /// Every book in a Library, and when each was deposited (spec: LA-41).
 ///
@@ -76,6 +79,59 @@ pub struct RecentBook<'a> {
     pub folder: Option<&'a str>,
     /// The latest deposit time among the files directly in it.
     pub deposited_at: DepositedAt,
+}
+
+/// One book as the Index answers it (spec: LA-41): the folder directly
+/// holding its files, and when the latest of them was deposited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepositedBook {
+    /// The folder; `None` is the Library root, whose own files are one book.
+    pub folder: Option<EntryPath>,
+    /// The latest deposit time among the files directly in it.
+    pub deposited_at: DepositedAt,
+}
+
+impl DepositedBook {
+    /// The book as [`Books`] names it: its folder's path, `None` for the root.
+    pub fn as_recent(&self) -> RecentBook<'_> {
+        RecentBook {
+            folder: self.folder.as_ref().map(EntryPath::as_str),
+            deposited_at: self.deposited_at,
+        }
+    }
+}
+
+/// The `most` books deposited last, the latest first and ties by folder with
+/// the root first, as [`Books::most_recent`] orders them, read off every
+/// Entry.
+///
+/// What [`Index::recent_books`] answers by default, and what an adapter that
+/// stores each folder's latest deposit time has to agree with.
+pub async fn derive_recent_books(
+    index: &(impl Index + ?Sized),
+    most: usize,
+) -> IndexResult<Vec<DepositedBook>> {
+    let mut latest: HashMap<Option<EntryPath>, DepositedAt> = HashMap::new();
+    for location in index.entries_under(None).await? {
+        latest
+            .entry(location.path().parent())
+            .and_modify(|at| *at = (*at).max(location.deposited_at))
+            .or_insert(location.deposited_at);
+    }
+    let mut books: Vec<DepositedBook> = latest
+        .into_iter()
+        .map(|(folder, deposited_at)| DepositedBook {
+            folder,
+            deposited_at,
+        })
+        .collect();
+    books.sort_unstable_by(|a, b| {
+        b.deposited_at
+            .cmp(&a.deposited_at)
+            .then_with(|| a.folder.cmp(&b.folder))
+    });
+    books.truncate(most);
+    Ok(books)
 }
 
 #[cfg(test)]

@@ -48,6 +48,7 @@ pub(crate) async fn library(planted: &[(u8, ContainerKind, &[&str])]) -> OpenLib
         grant: None,
         births: Default::default(),
         fetch_memory: Default::default(),
+        filter_memory: Default::default(),
         live: Default::default(),
     }
 }

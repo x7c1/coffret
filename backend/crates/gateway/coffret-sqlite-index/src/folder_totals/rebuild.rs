@@ -12,7 +12,8 @@ use crate::rows;
 /// rows the file holds, after a write that replaced the whole catalog — a
 /// restore — or an upgrade from a layout that kept none.
 ///
-/// One pass over every Entry, each counted into every folder above it.
+/// One pass over every Entry, each counted into every folder above it and
+/// dating the one it stands directly in.
 pub(crate) fn rebuild(connection: &Connection) -> IndexResult<()> {
     const OPERATION: &str = "laying out every folder's totals";
     connection
@@ -23,7 +24,7 @@ pub(crate) fn rebuild(connection: &Connection) -> IndexResult<()> {
         let mut statement = connection
             .prepare(
                 "SELECT entries.path, entries.size, entries.mtime,
-                     local_entries.path IS NOT NULL
+                     local_entries.path IS NOT NULL, entries.deposited_at
                  FROM entries
                  LEFT JOIN local_entries ON local_entries.path = entries.path
                      AND local_entries.state = ?1 AND local_entries.relocate_to IS NULL",
@@ -42,10 +43,20 @@ pub(crate) fn rebuild(connection: &Connection) -> IndexResult<()> {
                 size,
                 size_present: if present { size } else { 0 },
                 mtime: Some(row.get(2).map_err(classify(OPERATION))?),
+                deposited_at: None,
             };
-            for folder in ancestors(&path) {
+            let deposited_at: i64 = row.get(4).map_err(classify(OPERATION))?;
+            for (depth, folder) in ancestors(&path).enumerate() {
+                // Only the folder the Entry stands directly in is dated by it.
+                let one = Totals {
+                    deposited_at: (depth == 0).then_some(deposited_at),
+                    ..one
+                };
                 match folders.get_mut(folder) {
-                    Some(totals) => totals.add(one),
+                    Some(totals) => {
+                        totals.add(one);
+                        totals.deposited_at = totals.deposited_at.max(one.deposited_at);
+                    }
                     None => {
                         folders.insert(folder.to_owned(), one);
                     }

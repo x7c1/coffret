@@ -13,7 +13,7 @@ use crate::rows;
 pub(super) const COUNT_FILES: &str = "SELECT count(*), count(local_entries.path),
          ifnull(sum(entries.size), 0),
          ifnull(sum(CASE WHEN local_entries.path IS NULL THEN 0 ELSE entries.size END), 0),
-         max(entries.mtime)
+         max(entries.mtime), max(entries.deposited_at)
      FROM entries
      LEFT JOIN local_entries ON local_entries.path = entries.path
          AND local_entries.state = ?2 AND local_entries.relocate_to IS NULL
@@ -22,7 +22,7 @@ pub(super) const COUNT_FILES: &str = "SELECT count(*), count(local_entries.path)
 /// What one folder's child folders come to together.
 pub(super) const COUNT_CHILD_FOLDERS: &str = "SELECT ifnull(sum(files_total), 0),
          ifnull(sum(files_present), 0), ifnull(sum(size), 0), ifnull(sum(size_present), 0),
-         max(mtime)
+         max(mtime), NULL
      FROM folder_totals WHERE parent = ?1";
 
 /// Recounts every folder above each of `paths`, deepest first, after a write
@@ -64,6 +64,7 @@ fn recount_folder(connection: &Connection, folder: &str) -> IndexResult<()> {
             size: row.get(2)?,
             size_present: row.get(3)?,
             mtime: row.get(4)?,
+            deposited_at: row.get(5)?,
         })
     };
     let mut totals = connection

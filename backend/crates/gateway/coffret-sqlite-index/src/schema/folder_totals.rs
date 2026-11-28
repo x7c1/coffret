@@ -78,3 +78,36 @@ pub(super) fn add_the_totals(transaction: &Connection) -> IndexResult<()> {
         .map_err(classify("laying out the folders' totals"))?;
     rebuild(transaction)
 }
+
+/// Brings a layout-22 file to this one, keeping every row it holds: the
+/// folders' totals are laid out afresh from the rows the file holds, each
+/// folder now dated by the newest deposit time among the files directly in it
+/// (spec: LA-41).
+///
+/// Laid out afresh rather than given a column and filled: the totals are a
+/// derivation of the catalog and this device's materialization records, both
+/// of which the file holds, and laying them out again ends with the very table
+/// a fresh file is created with. One `BEGIN IMMEDIATE` covers it, for the
+/// reason [`upgrade`] is one.
+pub(super) fn date_the_books(connection: &mut Connection) -> IndexResult<()> {
+    const OPERATION: &str = "dating the books of an older layout";
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(classify(OPERATION))?;
+    match stamp(&transaction)? {
+        SCHEMA_VERSION => return Ok(()),
+        22 => {}
+        found => return Err(unsupported(found)),
+    }
+    transaction
+        .execute_batch("DROP TABLE folder_totals; DROP TABLE catalog_counts;")
+        .map_err(classify(OPERATION))?;
+    transaction
+        .execute_batch(FOLDER_TOTALS_DDL)
+        .map_err(classify("laying out the folders' totals"))?;
+    rebuild(&transaction)?;
+    transaction
+        .pragma_update(None, "user_version", SCHEMA_VERSION)
+        .map_err(classify("stamping the Index file's schema version"))?;
+    transaction.commit().map_err(classify(OPERATION))
+}
