@@ -25,7 +25,7 @@ mod generated_ids;
 pub use generated_ids::GeneratedIds;
 
 mod live_files_query;
-pub use live_files_query::{live_files_query, name_prefixes_query};
+pub use live_files_query::{live_files_query, name_prefixes_query, name_query};
 
 mod upload_session;
 pub use upload_session::UploadSession;

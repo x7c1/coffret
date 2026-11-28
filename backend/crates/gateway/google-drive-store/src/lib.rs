@@ -88,6 +88,9 @@ mod integrity_tests;
 #[cfg(test)]
 mod logging_tests;
 
+#[cfg(test)]
+mod narrowed_listing_tests;
+
 mod oauth;
 pub use oauth::{
     AccessTokens, Authorization, ClientCredentials, GrantedScopes, OAuthTokens, StoredTokens,

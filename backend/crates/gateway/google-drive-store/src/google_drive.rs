@@ -4,16 +4,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use coffret_logging::redact::{self, PrivateValues};
 use coffret_usecase::{
-    ByteStream, CommitSlot, Error, Missing, ObjectPage, ObjectRef, ObjectStore, PageToken, Result,
-    UploadedObject,
+    ByteStream, CommitSlot, Error, Missing, ObjectInfo, ObjectPage, ObjectRef, ObjectStore,
+    PageToken, Result, UploadedObject,
 };
 use serde_json::json;
 use tracing::{info, warn};
 
 use crate::answer_ceiling::{MAX_DOCUMENT_LEN, MAX_LISTING_PAGE_LEN};
 use crate::api::{
-    authorization, live_files_query, DriveApi, Endpoints, FailedResponse, FileList, FileResource,
-    GeneratedIds, LIST_FIELDS,
+    authorization, live_files_query, name_prefixes_query, name_query, DriveApi, Endpoints,
+    FailedResponse, FileList, FileResource, GeneratedIds, LIST_FIELDS,
 };
 use crate::error::UnreadableAnswer;
 use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method};
@@ -109,6 +109,66 @@ impl GoogleDrive {
         })
     }
 
+    /// One page of the files that answer `query`, resuming from `page`.
+    ///
+    /// Drive applies a query to each page it cuts, so a page can come back
+    /// empty with a token to carry on from, and a token resumes only the query
+    /// that issued it.
+    async fn list_page(
+        &self,
+        operation: &'static str,
+        query: &str,
+        page: Option<&PageToken>,
+    ) -> Result<ObjectPage> {
+        // Built and finished in one go: the query builder borrows, and holding
+        // it across the call below would tie the request's lifetime to it.
+        let url = {
+            let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+            let page_size = self.settings.page_size().to_string();
+            pairs.extend_pairs([
+                ("q", query),
+                ("fields", LIST_FIELDS),
+                ("pageSize", page_size.as_str()),
+                // Ordering is not part of the port's contract, but a stable one
+                // is what keeps a page boundary from moving under a walk.
+                ("orderBy", "name"),
+            ]);
+            if let Some(token) = page {
+                pairs.append_pair("pageToken", token.as_str());
+            }
+            format!("{}?{}", self.api.endpoints().files(), pairs.finish())
+        };
+
+        let response = self
+            .api
+            .send(|token| {
+                let (header, value) = authorization(token);
+                HttpRequest::new(Method::Get, &url)
+                    .with_header(header, value)
+                    // The one answer this gateway asks for that is not a single
+                    // document: a page holds as many files as the page size.
+                    .within(MAX_LISTING_PAGE_LEN)
+            })
+            .await?;
+
+        let listing: FileList =
+            Self::read_json(response, operation, Missing::Listing, MAX_LISTING_PAGE_LEN).await?;
+        // One entry Drive described with something the port cannot report
+        // refuses the whole page: a walk that dropped it would report a
+        // Library with one object fewer than Storage holds, which is the
+        // answer recovery reads as the object never having been written.
+        let objects = listing
+            .files
+            .iter()
+            .map(FileResource::to_object_info)
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(match listing.next_page_token {
+            Some(token) => ObjectPage::resumable(objects, PageToken::new(token)),
+            None => ObjectPage::last(objects),
+        })
+    }
+
     /// Whether a file is still there.
     async fn exists(&self, operation: &'static str, id: &str) -> Result<bool> {
         let url = format!("{}?fields=id", self.api.endpoints().file(id));
@@ -133,6 +193,15 @@ impl GoogleDrive {
         Ok(true)
     }
 }
+
+/// How many pages a lookup of one name reads before it calls the listing
+/// broken.
+///
+/// A page holds as many files as the page size, and the files under one name
+/// are the few copies a repeated write leaves, so a lookup ends on its first
+/// page; reaching the bound means a provider handing back a token that makes
+/// no progress, not a name with that many copies.
+const MAX_LOOKUP_PAGES: usize = 1_000;
 
 /// Checks a name is one Drive can store.
 fn validate(name: &str) -> Result<()> {
@@ -287,53 +356,69 @@ impl ObjectStore for GoogleDrive {
     }
 
     async fn list(&self, page: Option<&PageToken>) -> Result<ObjectPage> {
-        // Built and finished in one go: the query builder borrows, and holding
-        // it across the call below would tie the request's lifetime to it.
-        let url = {
-            let mut query = url::form_urlencoded::Serializer::new(String::new());
-            let page_size = self.settings.page_size().to_string();
-            query.extend_pairs([
-                ("q", live_files_query(self.settings.folder_id()).as_str()),
-                ("fields", LIST_FIELDS),
-                ("pageSize", page_size.as_str()),
-                // Ordering is not part of the port's contract, but a stable one
-                // is what keeps a page boundary from moving under a walk.
-                ("orderBy", "name"),
-            ]);
-            if let Some(token) = page {
-                query.append_pair("pageToken", token.as_str());
-            }
-            format!("{}?{}", self.api.endpoints().files(), query.finish())
+        let query = live_files_query(self.settings.folder_id());
+        self.list_page("list", &query, page).await
+    }
+
+    async fn list_by_prefix(&self, prefix: &str, page: Option<&PageToken>) -> Result<ObjectPage> {
+        // The empty prefix starts every name, and a clause asking for names
+        // that contain nothing is one nobody has seen Drive answer, so it asks
+        // for the whole listing instead.
+        let query = match prefix {
+            "" => live_files_query(self.settings.folder_id()),
+            _ => name_prefixes_query(self.settings.folder_id(), &[prefix]),
         };
+        let mut listed = self.list_page("list_by_prefix", &query, page).await?;
+        // Drive's `contains` on a name matches from the start of any word of
+        // it, so `head-` also answers with a name that has `head-` after some
+        // punctuation further in. The query narrows what Drive sends; this is
+        // what decides it, so a caller is handed only the names that really
+        // start with the prefix. A page this leaves empty still carries its
+        // token, which is the paging contract's own. What it cannot do is
+        // bring back a name the query left out: that the narrowed listing
+        // holds every name, one created a moment ago included, is observed for
+        // `head-`, `idx-` and `key-` (`tests/narrowed_listing_after_create.rs`),
+        // and the conformance suite holds it to a prefix ending inside a word.
+        listed
+            .objects
+            .retain(|object| object.name.starts_with(prefix));
+        Ok(listed)
+    }
 
-        let response = self
-            .api
-            .send(|token| {
-                let (header, value) = authorization(token);
-                HttpRequest::new(Method::Get, &url)
-                    .with_header(header, value)
-                    // The one answer this gateway asks for that is not a single
-                    // document: a page holds as many files as the page size.
-                    .within(MAX_LISTING_PAGE_LEN)
-            })
-            .await?;
-
-        let listing: FileList =
-            Self::read_json(response, "list", Missing::Listing, MAX_LISTING_PAGE_LEN).await?;
-        // One entry Drive described with something the port cannot report
-        // refuses the whole page: a walk that dropped it would report a
-        // Library with one object fewer than Storage holds, which is the
-        // answer recovery reads as the object never having been written.
-        let objects = listing
-            .files
-            .iter()
-            .map(FileResource::to_object_info)
-            .collect::<Result<Vec<_>>>()?;
-
-        Ok(match listing.next_page_token {
-            Some(token) => ObjectPage::resumable(objects, PageToken::new(token)),
-            None => ObjectPage::last(objects),
-        })
+    async fn objects_named(&self, name: &str) -> Result<Vec<ObjectInfo>> {
+        validate(name)?;
+        let query = name_query(self.settings.folder_id(), name);
+        let mut found = Vec::new();
+        let mut token = None;
+        let mut pages = 0;
+        loop {
+            let page = self
+                .list_page("objects_named", &query, token.as_ref())
+                .await?;
+            // `=` compares the whole name, so this keeps everything; it is here
+            // so that what this answers with is decided by the port's terms
+            // rather than by Drive's reading of a query.
+            found.extend(
+                page.objects
+                    .into_iter()
+                    .filter(|object| object.name == name),
+            );
+            pages += 1;
+            match page.next {
+                None => break,
+                Some(_) if pages >= MAX_LOOKUP_PAGES => {
+                    return Err(Error::ListingPastCap {
+                        pages,
+                        source: None,
+                    })
+                }
+                Some(next) => token = Some(next),
+            }
+        }
+        // Names are not unique here, so every live file under the name is an
+        // answer; which of several is the one that counts is the caller's to
+        // say (see the port), and so is whether several are worth a warning.
+        Ok(found)
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {

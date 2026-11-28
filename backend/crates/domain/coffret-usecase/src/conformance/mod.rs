@@ -31,6 +31,19 @@ pub use listing::{
 mod listing_walk;
 pub use listing_walk::ListingWalk;
 
+mod lookup;
+pub use lookup::{
+    objects_named_finds_a_stored_name, objects_named_misses_a_name_not_stored,
+    objects_named_skips_a_trashed_object,
+};
+
+mod narrowed_listing;
+pub use narrowed_listing::{
+    list_by_prefix_leaves_out_trashed_objects, list_by_prefix_lists_every_name_the_prefix_starts,
+    list_by_prefix_lists_nothing_when_nothing_matches,
+    list_by_prefix_lists_only_the_names_it_starts, list_by_prefix_walks_every_page_exactly_once,
+};
+
 mod removal;
 pub use removal::{
     purge_is_idempotent, purge_removes_a_live_object, purge_removes_a_trashed_object,
@@ -73,6 +86,14 @@ macro_rules! object_store_conformance {
             list_is_empty_on_a_fresh_store,
             list_reports_what_it_stored,
             list_walks_every_page_exactly_once,
+            list_by_prefix_lists_only_the_names_it_starts,
+            list_by_prefix_lists_nothing_when_nothing_matches,
+            list_by_prefix_walks_every_page_exactly_once,
+            list_by_prefix_leaves_out_trashed_objects,
+            list_by_prefix_lists_every_name_the_prefix_starts,
+            objects_named_finds_a_stored_name,
+            objects_named_misses_a_name_not_stored,
+            objects_named_skips_a_trashed_object,
             trash_hides_an_object_from_list,
             purge_removes_a_live_object,
             purge_removes_a_trashed_object,

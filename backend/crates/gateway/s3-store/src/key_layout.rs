@@ -36,9 +36,15 @@ impl KeyLayout {
         Self { prefix }
     }
 
-    /// The prefix a listing of the live objects asks for.
-    pub fn live_prefix(&self) -> &str {
-        &self.prefix
+    /// The prefix a listing of the live objects whose names start with
+    /// `name_prefix` asks for: the empty one asks for every live object.
+    ///
+    /// The configured prefix comes first, so a narrowed listing stays inside
+    /// this Library's live key space however the name prefix is spelled — and
+    /// [`validate_prefix`](Self::validate_prefix) keeps the separator out of
+    /// it, so it cannot reach into the trash.
+    pub fn live_prefix(&self, name_prefix: &str) -> String {
+        format!("{}{name_prefix}", self.prefix)
     }
 
     /// The key a live object is stored under.
@@ -77,8 +83,6 @@ impl KeyLayout {
                 source: None,
             });
         }
-        let unreserved =
-            |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
         if !name.bytes().all(unreserved) {
             return Err(Error::Unsupported {
                 detail: format!("an object name must be URL-unreserved ASCII: {name:?}"),
@@ -87,6 +91,28 @@ impl KeyLayout {
         }
         Ok(())
     }
+
+    /// Checks a name prefix is one a listing of this layout can be narrowed by.
+    ///
+    /// The empty prefix is every name. Otherwise it is held to what a name is
+    /// held to, for the same reason: a prefix carrying a separator would list
+    /// below the live key space — the trash included — rather than any name
+    /// this layout stores, and one carrying anything outside the unreserved
+    /// set starts no name this layout accepts.
+    pub fn validate_prefix(&self, name_prefix: &str) -> Result<()> {
+        if !name_prefix.bytes().all(unreserved) {
+            return Err(Error::Unsupported {
+                detail: format!("a name prefix must be URL-unreserved ASCII: {name_prefix:?}"),
+                source: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Whether a byte is in the URL-unreserved set, the only bytes a name may hold.
+fn unreserved(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
 }
 
 #[cfg(test)]
@@ -156,5 +182,27 @@ mod tests {
         assert!(layout
             .validate("0123456789abcdef0123456789abcdef.cfrt")
             .is_ok());
+    }
+
+    #[test]
+    fn a_narrowed_listing_stays_inside_the_live_key_space() {
+        let layout = KeyLayout::new("alpha");
+        assert_eq!(layout.live_prefix("head-"), "alpha/head-");
+        assert_eq!(layout.live_prefix(""), "alpha/");
+    }
+
+    #[test]
+    fn a_prefix_that_would_reach_below_the_live_names_is_refused() {
+        let layout = KeyLayout::new("alpha/");
+        assert!(layout.validate_prefix("").is_ok());
+        assert!(layout.validate_prefix("head-").is_ok());
+        assert!(matches!(
+            layout.validate_prefix("trash/"),
+            Err(Error::Unsupported { .. })
+        ));
+        assert!(matches!(
+            layout.validate_prefix("head 1"),
+            Err(Error::Unsupported { .. })
+        ));
     }
 }

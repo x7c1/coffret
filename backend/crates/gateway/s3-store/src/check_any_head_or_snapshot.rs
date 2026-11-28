@@ -124,7 +124,7 @@ async fn any_under(
     private: &PrivateValues,
     deadline: Duration,
 ) -> Result<bool> {
-    let keys = layout.live_key(name_prefix);
+    let keys = layout.live_prefix(name_prefix);
     let mut page: Option<String> = None;
     let mut pages: usize = 0;
     loop {
