@@ -17,6 +17,12 @@
 //! control objects created so far. Then it trashes one and holds the listing
 //! to the rest.
 //!
+//! Observed 2026-11-29 against a real account: the narrowed listing is current.
+//! Each of eighteen control objects was in it on the first read after its
+//! create, the trashed one was out of it on the first read after its trash, and
+//! no Container's name came back. The case pins that answer: a narrowed listing
+//! that lags would make it unfit to read a Library's control objects through.
+//!
 //! A name the query returns that no prefix starts is reported and not failed:
 //! the query narrows a listing without deciding it, and a caller reads each
 //! name for what it is. A control object the query leaves out is the failure.
