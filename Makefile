@@ -306,7 +306,7 @@ drive-authorize:
 # with `fromjson?`.
 .PHONY: drive-store-it
 drive-store-it:
-	cd backend && cargo test -p google-drive-store --test conformance --test commit_conformance --test pre_minted_id_reuse -- --nocapture
+	cd backend && cargo test -p google-drive-store --test conformance --test commit_conformance --test pre_minted_id_reuse --test narrowed_listing_after_create -- --nocapture
 
 ## drive-round-trip-it: take a folder into a Library on real Google Drive and back out of it, from one command
 #
