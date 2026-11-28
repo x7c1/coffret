@@ -19,8 +19,8 @@ use coffret_usecase::{
 };
 use google_drive_store::http::HttpTransport;
 use google_drive_store::{
-    create_app_folder, AccessTokens, ClientCredentials, DriveSettings, GoogleDrive, OAuthTokens,
-    ReqwestTransport, TokenCache, DRIVE_FILE_SCOPE,
+    create_app_folder, AccessTokens, ClientCredentials, DriveApi, DriveSettings, Endpoints,
+    GoogleDrive, OAuthTokens, ReqwestTransport, TokenCache, DRIVE_FILE_SCOPE,
 };
 use tracing::Level;
 
@@ -221,6 +221,25 @@ pub struct CaseFolder {
     /// What the removal builds a gateway of its own from.
     grant: Grant,
     settings: DriveSettings,
+}
+
+impl CaseFolder {
+    /// The call layer on the run's account, and the id of the case's folder.
+    ///
+    /// For an observation case that asks Drive a question the port has no
+    /// operation for. The calls go out through the same layer the gateway's own
+    /// do, so what the case observes is what the gateway would be answered.
+    //
+    // Every test target compiles this module for itself, and only the ones that
+    // ask Drive directly use this — to the others it is dead code.
+    #[allow(dead_code)]
+    pub fn api(&self) -> (DriveApi, &str) {
+        let (transport, tokens) = self.grant.connect();
+        (
+            DriveApi::new(transport, tokens, Endpoints::default()),
+            self.settings.folder_id(),
+        )
+    }
 }
 
 #[async_trait]

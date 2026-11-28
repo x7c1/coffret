@@ -55,7 +55,10 @@ mod api;
 // use for — which `coffret-` folders one parent holds, and put that one in the
 // trash — and a support tool that built a second HTTP client for them would be
 // answering with code the shipping one is not made of.
-pub use api::{authorization, live_files_query, DriveApi, Endpoints, FailedResponse, DRIVE_API};
+pub use api::{
+    authorization, live_files_query, name_prefixes_query, DriveApi, Endpoints, FailedResponse,
+    DRIVE_API,
+};
 
 mod check_any_head_or_snapshot;
 pub use check_any_head_or_snapshot::check_any_head_or_snapshot;
