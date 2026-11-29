@@ -11,6 +11,7 @@ use crate::device_state::{
     AttemptedSlot, BatchId, DeviceTime, HeldParcel, LocalEntry, LocalObservation, Mapping,
     PendingRow, Reservation, ReservationId,
 };
+use crate::filter::{derive_recent_books, DepositedBook};
 use crate::folder_figures::{
     derive_folder_contents, derive_folders, derive_library_summary, FolderContents, LibrarySummary,
     Side,
@@ -368,6 +369,19 @@ pub trait Index: Send + Sync {
     /// apart answers without (spec: LA-45).
     async fn folders(&self) -> IndexResult<Vec<EntryPath>> {
         derive_folders(self).await
+    }
+
+    /// The `most` books deposited last, the latest first, and of two
+    /// deposited in the same second the one whose folder sorts first, the
+    /// Library root before any (spec: LA-41).
+    ///
+    /// A book is a folder directly holding files, deposited when the latest
+    /// of them was; the files directly under the root are one book, the
+    /// root's, whose folder is `None`. The default reads every Entry
+    /// ([`derive_recent_books`]); an adapter that stores each folder's newest
+    /// deposit time reads only the rows it answers.
+    async fn recent_books(&self, most: usize) -> IndexResult<Vec<DepositedBook>> {
+        derive_recent_books(self, most).await
     }
 
     /// The nearest folder standing directly in `folder` — `None` is the

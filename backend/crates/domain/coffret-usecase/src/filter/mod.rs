@@ -4,15 +4,30 @@
 //! Out of the Entry Paths and deposit times the catalog holds and nothing
 //! else: a Library stores no folders (spec: EP-2), so a folder matched
 //! by name or taken as a book is one the paths imply, and Storage is never
-//! asked. It is a full scan of every Entry, in memory, which over a Library of
-//! a hundred thousand files is about a tenth of a second — measured, and the
-//! reason there is no index of names in the catalog.
+//! asked.
+//!
+//! [`filter_library`] is the filter stated over every Entry's path and deposit
+//! time, read afresh. What a server answers with is the same answer computed
+//! from less: the paths read and normalized once and kept ([`KeptNames`]), a
+//! scan over which is a few tens of milliseconds over a million Entries —
+//! measured, and the reason there is no index of names in the catalog — and
+//! the books read off the Index newest first ([`Index::recent_books`]), which
+//! the n most recent are the first n of. [`FilterMemory`] holds what is kept,
+//! and the last answer, for as long as the catalog stands where it stood.
+//!
+//! [`Index::recent_books`]: crate::Index::recent_books
 
 mod name_query;
 pub use name_query::{normalize as normalize_name, NameQuery};
 
 mod recent_books;
-pub use recent_books::{Books, RecentBook};
+pub use recent_books::{derive_recent_books, Books, DepositedBook, RecentBook};
+
+mod kept_names;
+pub use kept_names::{recent_filter, KeptNames};
+
+mod memory;
+pub use memory::FilterMemory;
 
 use std::num::NonZeroUsize;
 
@@ -33,6 +48,16 @@ impl FilterAsk {
     /// which would be no filter at all.
     pub fn new(name: Option<NameQuery>, recent: Option<NonZeroUsize>) -> Option<Self> {
         (name.is_some() || recent.is_some()).then_some(Self { name, recent })
+    }
+
+    /// The name asked for, if any.
+    pub fn name(&self) -> Option<&NameQuery> {
+        self.name.as_ref()
+    }
+
+    /// How many of the most recent books are asked for, if any.
+    pub fn recent(&self) -> Option<NonZeroUsize> {
+        self.recent
     }
 }
 
@@ -90,7 +115,7 @@ pub fn filter_library(
     limit: usize,
 ) -> LibraryFilter {
     let books = Books::of(entries.iter().copied());
-    let mut rows: Vec<(&str, FilterRowKind)> = match (&ask.name, ask.recent) {
+    let rows: Vec<(&str, FilterRowKind)> = match (&ask.name, ask.recent) {
         (name, Some(n)) => books
             .most_recent(n.get(), |folder| match name {
                 None => true,
@@ -116,6 +141,18 @@ pub fn filter_library(
             .collect(),
         (None, None) => unreachable!("an ask names a name, a count of books, or both"),
     };
+    answer(rows, limit, |folder| books.deposited_at(folder))
+}
+
+/// The answer out of the rows matched, in any order and with repeats: sorted
+/// into path order, deduplicated, counted and cut at `limit`, each folder
+/// given the time `deposited_at` says it was deposited as a book — asked with
+/// `None` for the Library root — and each file none.
+fn answer(
+    mut rows: Vec<(&str, FilterRowKind)>,
+    limit: usize,
+    deposited_at: impl Fn(Option<&str>) -> Option<DepositedAt>,
+) -> LibraryFilter {
     rows.sort_unstable();
     rows.dedup();
 
@@ -128,7 +165,7 @@ pub fn filter_library(
                 path: path.to_owned(),
                 kind,
                 deposited_at: match kind {
-                    FilterRowKind::Folder => books.deposited_at((!path.is_empty()).then_some(path)),
+                    FilterRowKind::Folder => deposited_at((!path.is_empty()).then_some(path)),
                     FilterRowKind::File => None,
                 },
             })

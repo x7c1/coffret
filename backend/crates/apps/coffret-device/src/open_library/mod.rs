@@ -18,6 +18,7 @@ use coffret_local_fs::UnixFs;
 use coffret_model::{LibraryId, LibraryName, MasterKeyEpoch};
 use coffret_usecase::device_state::LiveReservations;
 use coffret_usecase::fetch::FetchMemory;
+use coffret_usecase::filter::FilterMemory;
 use coffret_usecase::{Index, LibraryKeys, LocalTrash, ObjectStore, UnknownBirths};
 
 use crate::drive_grant::DriveGrant;
@@ -120,6 +121,14 @@ pub struct OpenLibrary {
     /// and an unlocked one reads the Keyring again (spec: DK-2, DK-4). A
     /// command line that fetches once never fills it.
     pub fetch_memory: FetchMemory,
+    /// What the filter keeps between requests: every Entry Path normalized
+    /// once, and the last answer it gave, for as long as the catalog stands
+    /// where it stood (see [`FilterMemory`]).
+    ///
+    /// Held here for the reason [`fetch_memory`](Self::fetch_memory) is: a
+    /// lock drops it with the open Library, and the first filter after the
+    /// unlock reads the names again.
+    pub filter_memory: FilterMemory,
     /// The reservations a drop in this process is still writing into, which
     /// no freeze decides (spec: PK-17).
     ///

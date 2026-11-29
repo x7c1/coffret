@@ -1,5 +1,4 @@
-use coffret_model::DepositedAt;
-use coffret_usecase::filter::{filter_library, FilterAsk, LibraryFilter, MOST_FILTER_ROWS};
+use coffret_usecase::filter::{FilterAsk, LibraryFilter, MOST_FILTER_ROWS};
 use tracing::debug;
 
 use crate::error::Result;
@@ -9,20 +8,20 @@ impl OpenLibrary {
     /// The rows a tree filtered by `ask` keeps, out of the catalog alone
     /// (spec: LA-40, LA-41, LA-42).
     ///
-    /// One read of every Entry, matched in memory: the Index holds no index of
-    /// names, and a full scan of a hundred thousand Entries is about a tenth
-    /// of a second. Nothing of Storage is asked.
+    /// Answered from [`filter_memory`](Self::filter_memory): a name is matched
+    /// by a scan over the Entry Paths read and normalized once, on the first
+    /// filter by a name since the catalog last changed, and the most recent
+    /// books are read off the Index, which keeps each folder's newest deposit
+    /// time. The same ask over an unchanged catalog is the answer before.
+    /// Nothing of Storage is asked.
     pub async fn filter(&self, ask: &FilterAsk) -> Result<LibraryFilter> {
-        let entries = self.index.entries_under(None).await?;
-        let scanned: Vec<(&str, DepositedAt)> = entries
-            .iter()
-            .map(|location| (location.path().as_str(), location.deposited_at))
-            .collect();
-        let filter = filter_library(&scanned, ask, MOST_FILTER_ROWS);
+        let filter = self
+            .filter_memory
+            .filter(self.index.as_ref(), ask, MOST_FILTER_ROWS)
+            .await?;
         debug!(
             operation = "filter",
             library = %self.library_id,
-            entries = entries.len(),
             total = filter.total,
             truncated = filter.truncated,
             "filtered the whole Library",

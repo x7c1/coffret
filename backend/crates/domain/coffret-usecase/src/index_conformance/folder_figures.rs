@@ -14,6 +14,7 @@ use coffret_model::{ContainerKind, EntryPath};
 
 use crate::committed_batch::CommittedBatch;
 use crate::device_state::DeviceTime;
+use crate::filter::derive_recent_books;
 use crate::folder_figures::{derive_folder_contents, derive_folders, derive_library_summary};
 use crate::index::Index;
 use crate::index_conformance::fixtures::{
@@ -26,7 +27,8 @@ use crate::index_conformance::renames::{rename, renaming};
 /// [`entries_under`](Index::entries_under),
 /// [`present_under`](Index::present_under) and
 /// [`containers_under`](Index::containers_under): the Library's totals, the
-/// list of its folders, and the contents of the root and of every folder.
+/// list of its folders, the contents of the root and of every folder, and the
+/// books newest first (spec: LA-41), all of them and the first few.
 ///
 /// `after` names the write the catalog last took, for the failure to say.
 pub async fn assert_folder_figures_recount(index: &dyn Index, after: &str) {
@@ -51,6 +53,18 @@ pub async fn assert_folder_figures_recount(index: &dyn Index, after: &str) {
             .expect("recounting the folders must succeed"),
         "the Library's folders after {after}",
     );
+    for most in [usize::MAX, 0, 1, 2] {
+        assert_eq!(
+            index
+                .recent_books(most)
+                .await
+                .expect("reading the recent books must succeed"),
+            derive_recent_books(index, most)
+                .await
+                .expect("recounting the books must succeed"),
+            "the {most} most recent books after {after}",
+        );
+    }
     for folder in iter::once(None).chain(folders.iter().map(Some)) {
         assert_eq!(
             index
