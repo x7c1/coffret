@@ -1,6 +1,9 @@
 /**
- * The payload of an Index Snapshot, ordinary and epoch-activating
- * (spec: FM-16).
+ * The whole form of an Index Snapshot, ordinary and epoch-activating: the
+ * payload of schema 4 and 5, which carries the whole catalog in one object
+ * (spec: FM-16). The manifest and its pieces replace it
+ * (`indexSnapshotManifest.ts`, `snapshotPiece.ts`); a reader still takes it, and
+ * every writer still writes it until checkpoints write manifests.
  *
  * A Snapshot is the Index of the whole Library at one committed state: the
  * checkpoint it stands at (spec: CK-1, CK-2, CK-3), every current Container, and
@@ -27,32 +30,24 @@
  * rather than Library content, and has no field here to be written into.
  */
 
-import { comparePaths, compareBytes, requireStrictlyIncreasing } from './canonicalOrder.js';
-import { decodeContainerMap, encodeContainerMap } from './wireContainer.js';
 import type { ControlPayload } from './payload.js';
+import { decodeCatalog, encodeCatalog, readActivation, writeActivation } from './snapshotParts.js';
 import {
   asCborMap,
   decodeCborExact,
   encodeCbor,
   optionalText,
   optionalUint,
-  requiredArray,
   requiredText,
   requiredUint,
+  type CborMap,
 } from '../internal/cbor.js';
-import {
-  decodeCatalogEntryMap,
-  encodeCatalogEntryMap,
-} from '../internal/catalogEntryMap.js';
 import { fail } from '../errors.js';
 import { Generation } from '../model/generation.js';
 import { requireKeyringCommitment } from '../model/indexCheckpoint.js';
-import type { ContainerSummary } from '../model/containerSummary.js';
-import type { EntryLocation } from '../model/entryLocation.js';
 import type { ControlObjectKind } from '../model/kinds.js';
 import type { SnapshotContent } from '../model/snapshotContent.js';
 import { requireLibraryName } from '../model/libraryName.js';
-import { MAX_ENTRY_NUMBER } from '../model/entryRename.js';
 import { INDEX_SNAPSHOT, fromWire, toWire } from '../internal/fieldNumbers.js';
 
 /**
@@ -81,8 +76,6 @@ export const INDEX_SNAPSHOT_LOWEST_READ_SCHEMA = 4n;
 /** What a field of the wrong shape in this schema is reported as. */
 const MALFORMED = 'malformed_index_snapshot';
 
-const BASE_HEAD_GENERATION = 'base_head_generation';
-const ACTIVATION_SLOT = 'activation_slot';
 
 /**
  * What an activation Index Snapshot carries beyond the checkpoint (spec: MR-2).
@@ -145,14 +138,6 @@ export function indexSnapshotKind(payload: IndexSnapshotPayload): ControlObjectK
  */
 export function encodeIndexSnapshot(payload: IndexSnapshotPayload): ControlPayload {
   const { checkpoint } = payload.content;
-  const containers = [...payload.content.containers].sort((left, right) =>
-    compareBytes(left.id.bytes(), right.id.bytes()),
-  );
-  const positions = new Map(containers.map((container, index) => [container.id.toHex(), index]));
-  const entries = [...payload.content.entries].sort((left, right) =>
-    comparePaths(left.entry.path, right.entry.path),
-  );
-
   const keyring = requireKeyringCommitment(checkpoint.keyring);
 
   const map = new Map<string, unknown>([
@@ -166,23 +151,7 @@ export function encodeIndexSnapshot(payload: IndexSnapshotPayload): ControlPaylo
   map.set('keyring_generation', keyring.generation.value);
   map.set('keyring_replica_count', BigInt(keyring.replicaCount));
   map.set('keyring_set_digest', keyring.setDigest);
-  map.set('containers', containers.map(encodeContainerMap));
-  map.set(
-    'entries',
-    entries.map((location, index) => {
-      const position = positions.get(location.containerId.toHex());
-      if (position === undefined) {
-        fail(
-          'snapshot_entry_without_container',
-          `entry ${index} is held by ${location.containerId.toHex()}, which this Snapshot does not list`,
-        );
-      }
-      const entry = encodeCatalogEntryMap(location.entry, location.depositedAtSeconds);
-      entry.set('container', BigInt(position));
-      entry.set('entry', BigInt(location.entryNumber));
-      return entry;
-    }),
-  );
+  encodeCatalog(map, payload.content.containers, payload.content.entries);
   // Where the records it checkpoints named the Library, so that pruning them
   // does not lose the name (spec: FM-16).
   if (payload.content.libraryName !== undefined) {
@@ -192,12 +161,7 @@ export function encodeIndexSnapshot(payload: IndexSnapshotPayload): ControlPaylo
     );
   }
 
-  if (payload.activation !== undefined) {
-    map.set(BASE_HEAD_GENERATION, payload.activation.baseHeadGeneration.value);
-    if (payload.activation.activationSlot !== undefined) {
-      map.set(ACTIVATION_SLOT, payload.activation.activationSlot);
-    }
-  }
+  writeActivation(map, payload.activation);
 
   return {
     masterKeyEpoch: checkpoint.masterKeyEpoch,
@@ -232,66 +196,41 @@ export function decodeIndexSnapshot(
   if (kind !== 'index-snapshot' && kind !== 'activation-snapshot') {
     fail('not_an_index_snapshot_kind', `a control object of kind ${kind} is no Index Snapshot`);
   }
-  const activating = kind === 'activation-snapshot';
-
   const map = asCborMap(
     fromWire(decodeCborExact(payload.body, MALFORMED), INDEX_SNAPSHOT),
     MALFORMED,
     'an Index Snapshot payload',
   );
+  return decodeWholeSnapshot(map, payload, kind);
+}
 
+/**
+ * {@link decodeIndexSnapshot} over a body already read: for the reader of both
+ * forms, which reads the body once to learn which form it holds.
+ *
+ * A body naming a `required_schema` above the schema this form implements is a
+ * manifest, or something newer still, and is refused as needing a newer build
+ * rather than read as a whole Snapshot with its catalog missing (spec: FM-9,
+ * FM-16).
+ */
+export function decodeWholeSnapshot(
+  map: CborMap,
+  payload: ControlPayload,
+  kind: ControlObjectKind,
+): IndexSnapshotPayload {
+  const activating = kind === 'activation-snapshot';
   const schema = requiredUint(map, 'schema', MALFORMED);
   if (schema < INDEX_SNAPSHOT_LOWEST_READ_SCHEMA) {
     fail('unsupported_index_snapshot_schema', `unsupported Index Snapshot payload schema ${schema}`);
   }
-
-  const containers: ContainerSummary[] = requiredArray(map, 'containers', MALFORMED).map(
-    (container, index) =>
-      decodeContainerMap(asCborMap(container, MALFORMED, `container ${index}`), MALFORMED),
-  );
-  requireStrictlyIncreasing('containers', containers, (left, right) =>
-    compareBytes(left.id.bytes(), right.id.bytes()),
-  );
-
-  const entries: EntryLocation[] = requiredArray(map, 'entries', MALFORMED).map((value, index) => {
-    const entry = asCborMap(value, MALFORMED, `entry ${index}`);
-    const container = requiredUint(entry, 'container', MALFORMED);
-    if (container >= BigInt(containers.length)) {
-      fail(
-        'dangling_container_index',
-        `entry ${index} names container ${container}, not one of the ${containers.length} this Snapshot lists`,
-      );
-    }
-    const entryNumber = requiredUint(entry, 'entry', MALFORMED);
-    if (entryNumber > BigInt(MAX_ENTRY_NUMBER)) {
-      fail(MALFORMED, `entry is an entry number below 2^32, found ${entryNumber}`);
-    }
-    // `container` and `entry` are the Snapshot's own fields and no part of the
-    // entry map, and the entry-map reader ignores what it does not know, so the
-    // whole map is handed over as it stands.
-    const decoded = decodeCatalogEntryMap(entry, MALFORMED);
-    return {
-      containerId: containers[Number(container)].id,
-      entryNumber: Number(entryNumber),
-      entry: decoded.entry,
-      depositedAtSeconds: decoded.depositedAtSeconds,
-    };
-  });
-  requireStrictlyIncreasing('entries', entries, (left, right) =>
-    comparePaths(left.entry.path, right.entry.path),
-  );
-  // `(Container ID, entry number)` names exactly one Entry (spec: FM-9).
-  const named = new Set<string>();
-  entries.forEach((location, index) => {
-    const key = `${location.containerId.toHex()}/${location.entryNumber}`;
-    if (named.has(key)) {
-      fail(
-        'snapshot_names_one_entry_twice',
-        `entry ${index} names entry number ${location.entryNumber} of ${location.containerId.toHex()}, which an earlier entry already names`,
-      );
-    }
-    named.add(key);
-  });
+  const required = optionalUint(map, 'required_schema', MALFORMED);
+  if (required !== undefined && required > INDEX_SNAPSHOT_SCHEMA) {
+    fail(
+      'index_snapshot_needs_newer_build',
+      `the Index Snapshot needs a reader of schema ${required}, and this build implements ${INDEX_SNAPSHOT_SCHEMA}`,
+    );
+  }
+  const { containers, entries } = decodeCatalog(map, MALFORMED);
 
   const content: SnapshotContent = {
     checkpoint: {
@@ -316,31 +255,6 @@ export function decodeIndexSnapshot(
     content.libraryName = requireLibraryName(libraryName, MALFORMED);
   }
 
-  if (!activating) {
-    for (const field of [BASE_HEAD_GENERATION, ACTIVATION_SLOT]) {
-      if (map.get(field) !== undefined) {
-        fail(
-          'activation_field_on_ordinary_snapshot',
-          `an ordinary Index Snapshot carries no ${field}`,
-        );
-      }
-    }
-    return { content };
-  }
-
-  const baseHeadGeneration = optionalUint(map, BASE_HEAD_GENERATION, MALFORMED);
-  if (baseHeadGeneration === undefined) {
-    fail(
-      'activation_snapshot_field_missing',
-      `an activation Index Snapshot carries ${BASE_HEAD_GENERATION}`,
-    );
-  }
-  const activation: SnapshotActivation = {
-    baseHeadGeneration: Generation.of(baseHeadGeneration),
-  };
-  const activationSlot = optionalText(map, ACTIVATION_SLOT, MALFORMED);
-  if (activationSlot !== undefined) {
-    activation.activationSlot = activationSlot;
-  }
-  return { content, activation };
+  const activation = readActivation(map, activating, MALFORMED);
+  return activation === undefined ? { content } : { content, activation };
 }

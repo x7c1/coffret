@@ -23,10 +23,15 @@ pub(super) use payload_values::{
 };
 
 /// Every kind of control object, for tests that must cover all of them.
-pub(super) const ALL_KINDS: [ControlObjectKind; 4] = ControlObjectKind::ALL;
+pub(super) const ALL_KINDS: [ControlObjectKind; 5] = ControlObjectKind::ALL;
 
 /// The digest a Keyring replica name in these tests carries.
 pub(super) const SET_DIGEST: &str = "9f0c";
+
+/// The digest a piece's name in these tests carries: 64 lowercase hex
+/// characters, as every piece digest is (spec: FM-12).
+pub(super) const PIECE_DIGEST: &str =
+    "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00";
 
 /// The generation every name these helpers build sits at.
 pub(super) const GENERATION: u64 = 6;
@@ -62,6 +67,10 @@ pub(super) fn name(kind: ControlObjectKind) -> ControlObjectName {
             ReplicaPosition::new(1, 3).expect("replica 1 of 3 is a valid position"),
         )
         .expect("the digest is lowercase hex"),
+        ControlObjectKind::IndexSnapshotPiece => {
+            ControlObjectName::index_snapshot_piece(generation, PIECE_DIGEST)
+                .expect("the digest is 64 lowercase hex characters")
+        }
     }
 }
 

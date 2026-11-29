@@ -91,6 +91,14 @@ pub enum Error {
         /// The digest as it was presented.
         digest: String,
     },
+    /// A piece's digest is not 64 lowercase hex characters (spec: FM-12).
+    ///
+    /// The digest is a BLAKE3-256 output, so one piece has exactly one
+    /// spelling of it and therefore one name.
+    InvalidPieceDigest {
+        /// The digest as it was presented.
+        digest: String,
+    },
     /// A Storage key prefix a Library's app folder was to be placed under is
     /// neither empty nor terminated by `/` (spec: FM-18).
     ///
@@ -301,6 +309,57 @@ pub enum Error {
         /// What is wrong with it.
         defect: LibraryNameDefect,
     },
+    /// A Journal record removes a Keyring segment that is not live
+    /// (spec: FM-15).
+    ///
+    /// A record removes only what the live segments before it hold, so a
+    /// removal naming anything else was written against another Library state.
+    KeyringSegmentNotLive {
+        /// The generation the record named.
+        generation: Generation,
+    },
+    /// A Journal record adds a Keyring segment whose generation is not past
+    /// every segment live before it (spec: FM-13, FM-15).
+    ///
+    /// A Keyring's generations are its own counter and every new set takes the
+    /// next number, so a segment added at or below one already live is no
+    /// segment a commit made.
+    KeyringSegmentNotNewer {
+        /// The generation the record added.
+        generation: Generation,
+        /// The newest generation live before the record.
+        newest: Generation,
+    },
+    /// One current Container is mapped by two live Keyring segments
+    /// (spec: FM-17, KL-7).
+    ///
+    /// The live segments together map every current Container exactly once, so
+    /// a second element for one is a second answer to which key opens it.
+    ///
+    /// The refusal names the Container and the later of the two segments: the
+    /// earlier is the one live segment before it that maps the Container, and
+    /// naming both would make this the widest refusal of the vocabulary, which
+    /// every `Result` of the crates above pays for.
+    ContainerInTwoKeyringSegments {
+        /// The Container both segments map.
+        container_id: ContainerId,
+        /// The generation of the second live segment found mapping it.
+        generation: Generation,
+    },
+    /// A current Container is mapped by no live Keyring segment
+    /// (spec: FM-17, KL-7).
+    CurrentContainerInNoKeyringSegment {
+        /// The Container no segment maps.
+        container_id: ContainerId,
+    },
+    /// The key tables handed over for the live Keyring segments are not one per
+    /// segment (spec: FM-17).
+    KeyringSegmentTablesDoNotMatch {
+        /// How many segments are live.
+        segments: usize,
+        /// How many key tables were handed over.
+        tables: usize,
+    },
 }
 
 impl fmt::Display for Error {
@@ -335,6 +394,9 @@ impl fmt::Display for Error {
             }
             Self::InvalidSetDigest { digest } => {
                 write!(f, "{digest:?} is not a lowercase hex Keyring digest")
+            }
+            Self::InvalidPieceDigest { digest } => {
+                write!(f, "{digest:?} is not the 64 lowercase hex characters of a piece digest")
             }
             Self::MalformedPrefixBase { base } => {
                 write!(f, "the prefix {base:?} does not end in a \"/\"")
@@ -414,6 +476,29 @@ impl fmt::Display for Error {
             Self::InvalidLibraryName { name, defect } => {
                 write!(f, "{name:?} is not a Library name: {defect}")
             }
+            Self::KeyringSegmentNotLive { generation } => write!(
+                f,
+                "the record removes the Keyring segment of generation {generation}, which is not live",
+            ),
+            Self::KeyringSegmentNotNewer { generation, newest } => write!(
+                f,
+                "the record adds a Keyring segment of generation {generation}, which is not past the newest live one, {newest}",
+            ),
+            Self::ContainerInTwoKeyringSegments {
+                container_id,
+                generation,
+            } => write!(
+                f,
+                "{container_id} is mapped by the live Keyring segment of generation {generation} and by an earlier one",
+            ),
+            Self::CurrentContainerInNoKeyringSegment { container_id } => write!(
+                f,
+                "{container_id} is current and no live Keyring segment maps it",
+            ),
+            Self::KeyringSegmentTablesDoNotMatch { segments, tables } => write!(
+                f,
+                "{tables} key tables were handed over for {segments} live Keyring segments",
+            ),
         }
     }
 }
@@ -452,6 +537,7 @@ impl Redacted for Error {
             }
             Self::MalformedObjectName { .. } => "Model::MalformedObjectName".to_owned(),
             Self::InvalidSetDigest { .. } => "Model::InvalidSetDigest".to_owned(),
+            Self::InvalidPieceDigest { .. } => "Model::InvalidPieceDigest".to_owned(),
             Self::MalformedPrefixBase { .. } => "Model::MalformedPrefixBase".to_owned(),
             Self::InvalidReplicaCount => "Model::InvalidReplicaCount".to_owned(),
             // Both values, because both are the format's own arithmetic: an
@@ -528,6 +614,25 @@ impl Redacted for Error {
             Self::InvalidLibraryName { name, defect } => format!(
                 "Model::InvalidLibraryName(defect={defect}, name_len={})",
                 name.len()
+            ),
+            // Generations and Container IDs, the format's own bookkeeping.
+            Self::KeyringSegmentNotLive { generation } => {
+                format!("Model::KeyringSegmentNotLive(generation={generation})")
+            }
+            Self::KeyringSegmentNotNewer { generation, newest } => format!(
+                "Model::KeyringSegmentNotNewer(generation={generation}, newest={newest})"
+            ),
+            Self::ContainerInTwoKeyringSegments {
+                container_id,
+                generation,
+            } => format!(
+                "Model::ContainerInTwoKeyringSegments(container_id={container_id}, generation={generation})"
+            ),
+            Self::CurrentContainerInNoKeyringSegment { container_id } => format!(
+                "Model::CurrentContainerInNoKeyringSegment(container_id={container_id})"
+            ),
+            Self::KeyringSegmentTablesDoNotMatch { segments, tables } => format!(
+                "Model::KeyringSegmentTablesDoNotMatch(segments={segments}, tables={tables})"
             ),
         }
     }

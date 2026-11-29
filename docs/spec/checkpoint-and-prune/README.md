@@ -27,7 +27,9 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
   remains the source of the slot. *(Form: test)*
 - **CK-3.** An Index Snapshot belongs to one Master Key epoch and records the
   exact committed Keyring tuple it depends on: `master_key_epoch`,
-  generation, replica count, and `set_digest` (KL-3). *(Form: test)*
+  generation, replica count, and `set_digest` (KL-3). A manifest records the
+  tuple of every live Keyring segment in its place (FM-16, KL-20).
+  *(Form: test)*
 - **CK-4.** Journal records at or before the Snapshot's last applied Journal
   generation and older than the current head become eligible for `prune`;
   the record that is the current head never does (CK-6). *(Form: test)*

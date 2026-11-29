@@ -2,6 +2,7 @@ use crate::container_summary::ContainerSummary;
 use crate::control_object_name::ControlObjectName;
 use crate::entry_location::EntryLocation;
 use crate::index_checkpoint::IndexCheckpoint;
+use crate::keyring_commitment::KeyringCommitment;
 use crate::library_name::LibraryName;
 
 mod new;
@@ -36,16 +37,20 @@ mod tests;
 /// It is a domain value here. Encoding it, encrypting it under a purpose key,
 /// and framing it as a control object is the format layer's business
 /// (spec: FM-11, RV-3).
+///
+/// `K` is what its checkpoint says about the Keyring, as on
+/// [`IndexCheckpoint`]: one whole Keyring tuple in the whole form, or the live
+/// Keyring segments a manifest names (spec: FM-16).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnapshotContent {
-    checkpoint: IndexCheckpoint,
+pub struct SnapshotContent<K = KeyringCommitment> {
+    checkpoint: IndexCheckpoint<K>,
     adopted_from: Option<ControlObjectName>,
     containers: Vec<ContainerSummary>,
     entries: Vec<EntryLocation>,
     library_name: Option<LibraryName>,
 }
 
-impl SnapshotContent {
+impl<K> SnapshotContent<K> {
     /// The same content, recorded as adopted from `object`.
     ///
     /// Provenance is the Index's own and takes part in no rule (spec: CK-7), so
@@ -59,7 +64,7 @@ impl SnapshotContent {
 
     /// The committed Library state this content stands at
     /// (spec: CK-1, CK-2, CK-3).
-    pub const fn checkpoint(&self) -> &IndexCheckpoint {
+    pub const fn checkpoint(&self) -> &IndexCheckpoint<K> {
         &self.checkpoint
     }
 
@@ -104,11 +109,23 @@ impl SnapshotContent {
         &self.entries
     }
 
+    /// The same content, its checkpoint saying what `map` makes of its Keyring
+    /// (see [`IndexCheckpoint::map_keyring`]).
+    pub fn map_keyring<L>(self, map: impl FnOnce(K) -> L) -> SnapshotContent<L> {
+        SnapshotContent {
+            checkpoint: self.checkpoint.map_keyring(map),
+            adopted_from: self.adopted_from,
+            containers: self.containers,
+            entries: self.entries,
+            library_name: self.library_name,
+        }
+    }
+
     /// The four halves, for the restore that consumes all of them.
     pub fn into_parts(
         self,
     ) -> (
-        IndexCheckpoint,
+        IndexCheckpoint<K>,
         Option<ControlObjectName>,
         Vec<ContainerSummary>,
         Vec<EntryLocation>,

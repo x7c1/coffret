@@ -23,6 +23,8 @@ export type Purpose =
   // presented as an epoch activation — or the reverse — fails on the key, not
   // only on the admission table its name is checked against (spec: FM-12).
   | 'control/activation-snapshot'
+  | 'control/index-snapshot-piece'
+  | 'index-snapshot-piece-name'
   // The two purposes whose keys protect device-local state rather than a
   // Storage Object: a Library's previous per-Library OAuth token cache (a
   // retired purpose no device opens any longer, kept so that its info string is
@@ -44,6 +46,8 @@ export const PURPOSE_INFO: Readonly<Record<Purpose, string>> = {
   'control/keyring': 'coffret/v1/control/keyring',
   'control/index-snapshot': 'coffret/v1/control/index-snapshot',
   'control/activation-snapshot': 'coffret/v1/control/activation-snapshot',
+  'control/index-snapshot-piece': 'coffret/v1/control/index-snapshot-piece',
+  'index-snapshot-piece-name': 'coffret/v1/index-snapshot-piece-name',
   'token-cache': 'coffret/v1/token-cache',
   'account-cache-wrap': 'coffret/v1/account-cache-wrap',
 };
@@ -55,6 +59,8 @@ export const PURPOSES: readonly Purpose[] = [
   'control/keyring',
   'control/index-snapshot',
   'control/activation-snapshot',
+  'control/index-snapshot-piece',
+  'index-snapshot-piece-name',
   'token-cache',
   'account-cache-wrap',
 ];
@@ -70,6 +76,8 @@ export function purposeOfControlObject(kind: ControlObjectKind): Purpose {
       return 'control/index-snapshot';
     case 'activation-snapshot':
       return 'control/activation-snapshot';
+    case 'index-snapshot-piece':
+      return 'control/index-snapshot-piece';
   }
 }
 

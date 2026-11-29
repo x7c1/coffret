@@ -30,6 +30,10 @@ pub struct ControlKeys {
     keyring: PurposeKey,
     index_snapshot: PurposeKey,
     activation_snapshot: PurposeKey,
+    // No commit reads or writes a piece of an Index Snapshot yet (spec: FM-16);
+    // the key is here so that every kind has one and none is chosen by
+    // accident.
+    index_snapshot_piece: PurposeKey,
 }
 
 impl ControlKeys {
@@ -41,6 +45,10 @@ impl ControlKeys {
             keyring: PurposeKey::derive(master_key, Purpose::ControlKeyring),
             index_snapshot: PurposeKey::derive(master_key, Purpose::ControlIndexSnapshot),
             activation_snapshot: PurposeKey::derive(master_key, Purpose::ControlActivationSnapshot),
+            index_snapshot_piece: PurposeKey::derive(
+                master_key,
+                Purpose::ControlIndexSnapshotPiece,
+            ),
         }
     }
 
@@ -56,6 +64,7 @@ impl ControlKeys {
             ControlObjectKind::Keyring => &self.keyring,
             ControlObjectKind::IndexSnapshot => &self.index_snapshot,
             ControlObjectKind::ActivationSnapshot => &self.activation_snapshot,
+            ControlObjectKind::IndexSnapshotPiece => &self.index_snapshot_piece,
         }
     }
 }

@@ -5,7 +5,8 @@ use ciborium::Value;
 use coffret_model::{Generation, MAX_FORMAT_INTEGER};
 
 use super::testing::{first_record, record, renamed_record, GENERATION};
-use super::{decode, encode, LOWEST_READ_SCHEMA, SCHEMA};
+use super::whole_keyring::SCHEMA;
+use super::{decode, encode, LOWEST_READ_SCHEMA};
 use crate::control::testing::{
     array, body_map, field, raw_body, spelled_by_name, with_body_map, with_raw_body,
 };

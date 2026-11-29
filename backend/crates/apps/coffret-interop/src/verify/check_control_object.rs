@@ -1,8 +1,10 @@
 use coffret_format::{
-    decode_control_object, decode_index_snapshot, decode_journal_record, decode_keyring,
-    keyring_set_digest, DecodedControlObject, Purpose, PurposeKey,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_index_snapshot,
+    decode_journal_record, decode_keyring, decode_segmented_journal_record, decode_snapshot_piece,
+    keyring_set_digest, snapshot_piece_digest, DecodedCheckpoint, DecodedControlObject,
+    IndexSnapshotManifest, Purpose, PurposeKey,
 };
-use coffret_model::{ControlObjectKind, ControlObjectName, KeyTable, MasterKey};
+use coffret_model::{ControlObjectKind, ControlObjectName, KeyTable, KeyringSelection, MasterKey};
 
 use crate::fixture_set::FixtureReader;
 use crate::manifest::{check_cbor_map, ControlObjectFixture};
@@ -10,11 +12,14 @@ use crate::{Error, Result, Step};
 
 use super::same;
 
+/// Opens one control object and checks it against what the manifest states,
+/// returning the manifest of an Index Snapshot it held, for the check across
+/// fixtures that reads its pieces ([`check_pieces`]).
 pub(super) fn check_control_object(
     reader: &FixtureReader,
     master_key: &MasterKey,
     fixture: &ControlObjectFixture,
-) -> Result<()> {
+) -> Result<Option<IndexSnapshotManifest>> {
     let kind = ControlObjectKind::from(fixture.kind);
     let key = PurposeKey::derive(master_key, Purpose::of_control_object(kind));
 
@@ -45,7 +50,7 @@ pub(super) fn check_control_object(
         &fixture.body,
         coffret_format::field_numbers::payload_map(kind),
     )?;
-    check_payload_schema(&opened, &fixture.object_name)
+    check_payload_schema(master_key, &opened, &fixture.object_name)
 }
 
 /// Reads the payload again through the schema its kind owns.
@@ -67,23 +72,111 @@ pub(super) fn check_control_object(
 /// (spec: FM-17, FM-12, KL-1). That is the only expectation in the exchange the
 /// manifest states outside the body — and it has to be, since a payload
 /// carrying its own digest would have the digest cover itself.
-fn check_payload_schema(opened: &DecodedControlObject, object_name: &str) -> Result<()> {
+///
+/// A record and a Snapshot are read through the reader of both their forms,
+/// and one of the whole form through that form's own reader as well, so the exchange
+/// holds both readers to the forms each takes (spec: FM-15, FM-16). A piece's
+/// digest is not in its payload either: it is recomputed under the piece-name
+/// key and held against the name, as a replica's `set_digest` is
+/// (spec: FM-12, FM-16). What a piece holds against the range its manifest
+/// gives it is [`check_pieces`]'s, since that needs the manifest.
+fn check_payload_schema(
+    master_key: &MasterKey,
+    opened: &DecodedControlObject,
+    object_name: &str,
+) -> Result<Option<IndexSnapshotManifest>> {
     match opened.kind {
         ControlObjectKind::Journal => {
-            decode_journal_record(&opened.payload, opened.generation)
+            let record = decode_segmented_journal_record(&opened.payload, opened.generation)
                 .map_err(Error::format(Step::ReadingJournalRecord))?;
+            if let KeyringSelection::Whole(_) = record.keyring() {
+                decode_journal_record(&opened.payload, opened.generation)
+                    .map_err(Error::format(Step::ReadingJournalRecord))?;
+            }
         }
         ControlObjectKind::IndexSnapshot | ControlObjectKind::ActivationSnapshot => {
-            decode_index_snapshot(&opened.payload, opened.kind, opened.generation)
-                .map_err(Error::format(Step::ReadingIndexSnapshot))?;
+            match decode_checkpoint(&opened.payload, opened.kind, opened.generation)
+                .map_err(Error::format(Step::ReadingIndexSnapshot))?
+            {
+                DecodedCheckpoint::Whole(_) => {
+                    decode_index_snapshot(&opened.payload, opened.kind, opened.generation)
+                        .map_err(Error::format(Step::ReadingIndexSnapshot))?;
+                }
+                DecodedCheckpoint::Manifest(manifest) => return Ok(Some(manifest)),
+            }
         }
         ControlObjectKind::Keyring => {
             let key_table =
                 decode_keyring(&opened.payload).map_err(Error::format(Step::ReadingKeyring))?;
             check_set_digest(&key_table, object_name)?;
         }
+        ControlObjectKind::IndexSnapshotPiece => {
+            let stated = ControlObjectName::parse(object_name)
+                .map_err(Error::model(Step::ParsingPieceName))?
+                .piece_digest()
+                .map(str::to_owned)
+                .ok_or(Error::NoPieceDigest)?;
+            let computed = snapshot_piece_digest(&name_key(master_key), &opened.payload)
+                .map_err(Error::format(Step::DigestingSnapshotPiece))?;
+            if computed != stated {
+                return Err(Error::Format {
+                    step: Step::DigestingSnapshotPiece,
+                    cause: coffret_format::Error::PieceDigestMismatch {
+                        stated: stated.into(),
+                        computed: computed.into(),
+                    },
+                });
+            }
+        }
     }
+    Ok(None)
+}
+
+/// Reads the pieces a manifest lists out of the set, each against the range
+/// the manifest gives it, and assembles them into the Snapshot they hold
+/// (spec: FM-16).
+///
+/// This is where a piece is held to its range, its Entry count, and its
+/// agreement with the other pieces on the Containers they share — none of
+/// which one piece's payload says alone.
+pub(super) fn check_pieces(
+    reader: &FixtureReader,
+    master_key: &MasterKey,
+    fixtures: &[ControlObjectFixture],
+    manifest: &IndexSnapshotManifest,
+) -> Result<()> {
+    let key = PurposeKey::derive(
+        master_key,
+        Purpose::of_control_object(ControlObjectKind::IndexSnapshotPiece),
+    );
+    let name_key = name_key(master_key);
+    let mut pieces = Vec::new();
+    for (index, reference) in manifest.pieces().iter().enumerate() {
+        let name = reference.object_name().to_string();
+        let fixture = fixtures
+            .iter()
+            .find(|fixture| fixture.object_name == name)
+            .ok_or_else(|| Error::PieceUnlisted { name: name.clone() })?;
+        let bytes = reader.read(&fixture.file)?;
+        let opened = decode_control_object(&bytes, &name, &key)
+            .map_err(Error::format(Step::OpeningControlObject))?;
+        pieces.push(
+            decode_snapshot_piece(
+                &opened.payload,
+                &name_key,
+                reference,
+                manifest.range_end(index),
+            )
+            .map_err(Error::format(Step::ReadingSnapshotPiece))?,
+        );
+    }
+    assemble_snapshot(manifest, pieces).map_err(Error::format(Step::AssemblingSnapshot))?;
     Ok(())
+}
+
+/// The key a piece's digest is taken under (spec: KD-4).
+fn name_key(master_key: &MasterKey) -> PurposeKey {
+    PurposeKey::derive(master_key, Purpose::IndexSnapshotPieceName)
 }
 
 /// Holds the digest of a decoded key table against the one its name states.

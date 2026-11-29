@@ -143,11 +143,14 @@ pub use container_writer::ContainerWriter;
 
 mod control;
 pub use control::{
-    decode_control_object, decode_index_snapshot, decode_journal_record, decode_keyring,
-    encode_control_object, encode_index_snapshot, encode_journal_record, encode_keyring,
-    keyring_set_digest, max_control_object_len, max_control_object_len_at, ControlEncodeRequest,
-    ControlHeader, ControlPayload, DecodedControlObject, EncodedControlObject,
-    IndexSnapshotPayload, SnapshotActivation,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_index_snapshot,
+    decode_journal_record, decode_keyring, decode_segmented_journal_record, decode_snapshot_piece,
+    encode_control_object, encode_index_snapshot, encode_index_snapshot_manifest,
+    encode_journal_record, encode_keyring, encode_segmented_journal_record, encode_snapshot_piece,
+    keyring_set_digest, max_control_object_len, max_control_object_len_at, snapshot_piece_digest,
+    ControlEncodeRequest, ControlHeader, ControlPayload, DecodedCheckpoint, DecodedControlObject,
+    EncodedControlObject, IndexSnapshotManifest, IndexSnapshotPayload, PieceReference,
+    SnapshotActivation, SnapshotPiece,
 };
 
 mod decode;

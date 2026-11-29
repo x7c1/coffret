@@ -265,7 +265,7 @@ fields until a coordinated implementation changes the format.
   at least one Entry. A Container exists only to hold user data: no
   operation writes an empty Container, and control state never travels in
   one (Journal records, Keyrings, and Index Snapshots — ordinary and
-  activation — are control objects, FM-11). This holds for every Container,
+  activation, and their pieces — are control objects, FM-11). This holds for every Container,
   not only for Packs (PK-3's no-empty-Pack clause). *(Form: test)*
 - **FM-11.** A control object is one object laid out as:
 
@@ -275,7 +275,8 @@ fields until a coordinated implementation changes the format.
   0       5     magic = "CFCTL"
   5       1     format version = 0x01
   6       1     kind (0x01 Journal / 0x02 Keyring / 0x03 Index Snapshot
-                      / 0x04 activation Index Snapshot)
+                      / 0x04 activation Index Snapshot
+                      / 0x05 Index Snapshot piece)
   7       1     reserved = 0x00
   8       8     generation
   16      2     replica position (0-based)
@@ -305,9 +306,15 @@ fields until a coordinated implementation changes the format.
     admission table and by the key, before any payload is read, and so that
     recovery and old-epoch cleanup (MR-3) can classify an object from its
     plaintext header without opening it.
+  - An Index Snapshot piece (0x05) is one piece of an Index Snapshot: a
+    contiguous range of its Entries (FM-16). It is a kind of its own, with the
+    info string of its own every kind has (KD-4), so that a piece presented as
+    a checkpoint, or a checkpoint as a piece, is refused by FM-12's admission
+    table and by the key before any payload is read, and so that old-epoch
+    cleanup classifies a piece from its plaintext header alone (FM-13, MR-3).
   - How long a control object may be is bounded by its kind: a Journal record
-    256 MiB, an Index Snapshot 512 MiB — ordinary or activation — and a
-    Keyring 64 MiB. A control object is one AEAD message, so there is no
+    256 MiB, an Index Snapshot 512 MiB — ordinary or activation — a Keyring
+    64 MiB, and an Index Snapshot piece 16 MiB. A control object is one AEAD message, so there is no
     opening part of one to read first: how many bytes taking it in costs is
     decided by a length nothing has authenticated — the one Storage reports
     for the object, or the one of whatever actually arrives — and a reader
@@ -323,9 +330,17 @@ fields until a coordinated implementation changes the format.
     for the schema to grow. None of them is a promise that an object of that
     size is workable: they are the point past which a declared length is not a
     Library at all, and is refused before anything is spent on it. Raising one
-    is a decision its payload schema's own rule makes: a Library whose
-    checkpoint no longer fits needs a checkpoint that can be read in pieces,
-    which is a change to FM-16 rather than a larger number.
+    is a decision its payload schema's own rule makes. A Library whose whole
+    checkpoint would not fit is checkpointed in pieces (FM-16), which is why
+    the Snapshot kinds' ceiling is not raised.
+  - An Index Snapshot manifest (FM-16) is held to 16 MiB: a writer refuses
+    one past it, so every manifest it writes is one the Snapshot kinds will
+    take. The kinds' own ceiling stays the whole form's 512 MiB while a reader
+    still takes the whole form, because the kind byte does not say which of
+    the two forms an object of those kinds is, and a reader holds a declared
+    length to the larger of the ceilings the kind leads to. A piece's 16 MiB is
+    some seventy times what a writer cuts a piece at (FM-16), and leaves room
+    for a range whose Containers are many.
 - **FM-12.** Control objects carry recognizable object names, because
   recovery discovers them by name before any index exists (RV-1, RV-2, RV-3). A
   name states the object's **role** — its place in the Library's control
@@ -336,11 +351,13 @@ fields until a coordinated implementation changes the format.
   | `head-<generation>.cfrt` | a link in the control-head chain | Journal, activation Index Snapshot |
   | `idx-<generation>.cfrt` | the ordinary checkpoint of one head (CK-10) | Index Snapshot |
   | `key-<generation>-<set_digest>-r<position>-of-<count>.cfrt` | one Keyring replica (KL-14) | Keyring |
+  | `piece-<generation>-<digest>.cfrt` | one piece of an Index Snapshot (FM-16) | Index Snapshot piece |
 
   An object whose header declares a kind the name it is presented under does
   not admit is rejected before decryption, as is one whose generation or
-  replica position disagrees with that name. Heads and Index Snapshots use
-  replica position 0, count 1. *(Form: test)*
+  replica position disagrees with that name. Heads, Index Snapshots, and
+  pieces use replica position 0, count 1. *(Form: test; not yet implemented:
+  reading a piece listed twice, since no device lists or reads pieces yet)*
   - The head chain is named without regard to kind because both its kinds
     compete for one position: a head's successor is created by conditional
     create against a single slot (CP-2, CP-3), and naming the two kinds
@@ -354,6 +371,12 @@ fields until a coordinated implementation changes the format.
     digest is computed over is the Keyring's business (FM-17, KL-1); the name
     only needs a single spelling per digest and a token that cannot swallow
     the `-` separators the rest of the name is parsed on.
+  - A piece's `<generation>` is the generation of the checkpoint that first
+    wrote it (FM-13), and its `<digest>` the keyed digest of its content
+    (FM-16), spelled as exactly 64 lowercase hex digits. One content therefore
+    has one name, and a listing says which pieces exist without opening any. A
+    name shaped like a piece's whose digest is not 64 lowercase hex digits is
+    refused for its digest, as a replica's name is for its `<set_digest>`.
   - A `head-*` or `idx-*` name stands for one object. On a Storage that
     mints identifiers names are not unique, so two control objects can be
     listed under one such name, and that happens only where an exclusion did
@@ -364,12 +387,17 @@ fields until a coordinated implementation changes the format.
     reader that discovers by name. Nothing is read from, committed to, or
     synced with such a Library. A Keyring replica listed twice is not that:
     its name fixes the one content it may hold, so either copy that reads
-    back valid is the replica (KL-14).
+    back valid is the replica (KL-14). A piece listed twice under one name is
+    not that either, for the same reason: its name fixes its content, so
+    either copy that reads back valid — that opens, and whose content has the
+    digest the name carries — is the piece.
   - Discovery follows the roles: recovery lists `head-*` for the newest head
     and `idx-*` for the newest ordinary checkpoint. A `head-`-named object
     whose header says activation Index Snapshot is a checkpoint candidate
     alongside the `idx-*` objects (CK-9, RV-1); one whose header says Journal
-    record is not.
+    record is not. That holds whichever form the Snapshot is in: a manifest
+    under `head-` is a candidate as a whole Snapshot is (FM-16). A piece is
+    not discovered by listing but read by the name a manifest gives it.
 - **FM-13.** Every control-object payload carries `master_key_epoch`, the
   number of the Master Key epoch that encrypted it: 1 for the Library's
   first epoch, incremented by 1 at each rotation. The epoch is distinct
@@ -378,7 +406,8 @@ fields until a coordinated implementation changes the format.
   (FM-12) is never reused across epochs (CP-13, KL-10). The registry gives
   `master_key_epoch` the same field number in every payload map kind, so a
   reader finds the epoch before it knows which kind's map it holds.
-  *(Form: test)*
+  *(Form: test; not yet implemented: the rotation that writes the new epoch's
+  pieces)*
   - Journal records and activation Index Snapshots form one control-head
     chain: the Library's first head is written as generation 0 when the
     Library is created (CP-2), and every successor — whichever kind wins the
@@ -392,7 +421,21 @@ fields until a coordinated implementation changes the format.
     represents (CK-10), so `idx-<generation>` names that head's checkpoint
     and nothing else.
   - A Keyring's generation is the Keyring's own counter: its first set is
-    generation 0, and each later set increments it by 1 (KL-10).
+    generation 0, and each later set increments it by 1 (KL-10). A Keyring
+    segment is such a set, so each segment has a generation of its own
+    (FM-17).
+  - An Index Snapshot piece carries, in its header and its name, the
+    generation of the checkpoint that first wrote it: the head generation of
+    the manifest it was written for (FM-16). A piece is never rewritten, so a
+    later manifest lists it under that same generation, and a manifest lists
+    no piece of a generation past its own head.
+    - A Master Key rotation rewrites every piece under the new epoch's keys,
+      for the activation Snapshot that takes the new epoch's first head
+      (FM-16, MR-2), so every piece of the new epoch carries that head's
+      generation or a later one, and every piece of an earlier epoch an earlier
+      one. Old-epoch cleanup (MR-3) therefore tells a piece's epoch from its
+      plaintext header alone, as it does for every other control object, by
+      holding its generation against the activation's.
 - **FM-14.** A Key Envelope is nonce(24) ‖ ciphertext(32) ‖ tag(16) — 72
   bytes: the Container Key encrypted under the container-wrap purpose key
   (KD-4) with a fresh random nonce, with the 16-byte Container ID as
@@ -400,30 +443,70 @@ fields until a coordinated implementation changes the format.
   to unwrap, so envelopes cannot be swapped between Containers.
   *(Form: test)*
 - **FM-15.** A Journal record's payload (kind `0x01`) is a CBOR map with:
-  `schema` (= 5); `prev`, the generation of the control head this record
+  `schema` (= 6); `prev`, the generation of the control head this record
   succeeds, omitted at generation 0 where there is none; `next_commit_slot`
   and `snapshot_slot`, each the Storage's own opaque token for the slot the
   record reserves — the successor's slot (CP-2) and this head's ordinary
   Index Snapshot slot (CK-10) — present as a text string where the Storage
   mints identifiers and absent where the name is the slot (CP-15);
-  `keyring_generation`, `keyring_replica_count`, and `keyring_set_digest`,
-  the committed Keyring tuple this commit selects (CP-10, KL-3) — the digest
-  as the lowercase hex text a replica's name carries it in (FM-12) rather
-  than as the bytes that text spells, so one digest has one spelling wherever
-  it travels; `additions`, an array of the Containers the batch added;
+  `keyring_added`, an array of the adoption tuples of the Keyring segments
+  this commit adds (FM-17, KL-20), each a map of `generation`,
+  `replica_count`, and `set_digest` — the digest as the lowercase hex text a
+  replica's name carries it in (FM-12) rather than as the bytes that text
+  spells, so one digest has one spelling wherever it travels;
+  `keyring_removed`, an array of the generations of the Keyring segments this
+  commit removes; `additions`, an array of the Containers the batch added;
   `removals`, an array of 16-byte Container IDs the batch removed (CP-14);
   `renames`, an array of the Entries the batch gave a new current Entry Path,
   absent where it renames nothing; `required_schema`, the lowest schema a
   reader has to implement to apply the record faithfully (FM-9), which every
   record of this schema carries (below); and `library_name`, the name the
   record gives the Library, absent where it gives none (below). Beside the
-  Keyring commitment, `required_schema`, which says how the rest is to be
+  Keyring segments, `required_schema`, which says how the rest is to be
   read, and `library_name`, which is the Library's own, those are the record's
   four vocabularies.
   The header carries the record's own generation and the payload carries
   `master_key_epoch` (FM-11, FM-13), so neither is repeated here. Every
   field, at every level, is carried under the field number the registry gives
-  it in its map kind, on FM-9's terms. *(Form: test)*
+  it in its map kind, on FM-9's terms. *(Form: test; not yet implemented:
+  commits writing schema 6, which still write the whole-Keyring form below)*
+  - `keyring_added` is ordered by generation and `keyring_removed` likewise,
+    each strictly, and both are carried, empty where the commit adds or removes
+    no segment. A reader verifies both orders and rejects a payload that is not
+    in them, for the reason given below for the other arrays.
+  - A removed segment is named by its generation alone. A Keyring generation
+    names one set for the Library's whole life (KL-10), so it names one live
+    segment, and the segment's full tuple is already in the live list it is
+    removed from; carrying it again would be a second statement that could
+    disagree, as the path a rename leaves would be.
+  - What the lists do to the live segments depends on the segments live
+    before the record, and is held where the record is applied (KL-20): every
+    removed generation names a live segment, and every added segment's
+    generation is past the newest live one, since a Keyring's generations are a
+    counter every new set takes the next number of (FM-13). A record that
+    breaks either is refused there whole.
+  - A commit adds a segment holding the elements of the Containers it adds,
+    and a commit that adds no Container adds no segment — except the record at
+    generation 0, which adds the Library's first segment, mapping nothing
+    (CP-2).
+  - One record may add and remove segments in one commit, and that is how a
+    segment is replaced. A Container is mapped by one live segment only
+    (KL-20), so turning its envelope into a key-lost marker (KL-7) is a commit
+    that adds a replacement for the segment holding it — the same elements,
+    the marker in place of that envelope — and removes the one replaced. A
+    segment that lost every replica is replaced the same way: the commit adds
+    a segment with the current elements it can recover and removes the lost
+    one. Which such commits a device may make while the Keyring is short of a
+    complete set is the commit's gate, not this rule's (KL-16).
+  - **The whole-Keyring form.** A record of schema 4 or 5 carries, in place of the two
+    lists, `keyring_generation`, `keyring_replica_count`, and
+    `keyring_set_digest`: the one committed Keyring tuple the commit selects
+    (CP-10, KL-3), spelled as a segment's tuple is. A reader takes such a
+    record as saying that the live segments are exactly that one (KL-20), so a
+    Library written before segments is read without a rewrite of its Keyring.
+    A record of schema 6 or above is read by its lists alone, whatever else it
+    carries. This is the form every commit still writes until commits write
+    schema 6, naming 4 in `required_schema` as below.
   - `prev` is the record's own statement of the head it was built on, so a
     replay can confirm that record *g* follows head *g − 1* from the
     authenticated payload rather than from the name the object was fetched
@@ -590,54 +673,121 @@ fields until a coordinated implementation changes the format.
     may make up, so a Library holding such records is refused rather than read
     and is recreated rather than migrated. Schema 5 adds `library_name`; a
     record of schema 4 carries none and reads as a record that names nothing.
+    Schema 6 replaces the single Keyring tuple with the two segment lists.
   - `renames` and `deposited_at` are must-understand on FM-9's terms. A reader
     that ignored `renames` would take the record's removals and additions and
     keep the renamed Entries at their old paths; one that ignored
     `deposited_at` would hold a catalog without deposit times and could commit
-    records no reader of this schema accepts. So every record carries
-    `required_schema` of 4, whatever it adds or renames — the record at
+    records no reader of this schema accepts. So every record of the whole-Keyring form
+    carries `required_schema` of 4, whatever it adds or renames — the record at
     generation 0 included, since a reader that applies it may commit next.
+    The segment lists are must-understand too: a reader that ignored them
+    would hold no Keyring for the commit, and one of schema 5 reads a tuple the
+    record does not carry. So every record of schema 6 carries
+    `required_schema` of 6, and a reader of schema 5 stops at it as needing a
+    newer build rather than refusing it as malformed.
     Absent, `required_schema` stands for 2, the floor every reader that knows
     the field shares. A reader reads `required_schema` before anything else the
     record holds and refuses a record naming a schema above the one it
     implements, as needing a newer build; a replay or a catch-up that meets it
     stops there, with every record before it applied and none of it. A reader
     also refuses, as malformed, a record of schema 4 or above whose
-    `required_schema` is absent or below 4.
+    `required_schema` is absent or below 4, and one of schema 6 or above whose
+    `required_schema` is below 6.
   - `library_name` is not must-understand: a reader that ignored it would apply
-    every record faithfully and lose only the Library's name. So it raises
-    `schema` and not `required_schema`, which stays 4 on every record, the ones
-    carrying a name included.
-- **FM-16.** An Index Snapshot's payload is a CBOR map with: `schema` (= 5); the
+    every record faithfully and lose only the Library's name. So it raised
+    `schema` and not `required_schema`, which stays 4 on every record of
+    the whole-Keyring form, the ones carrying a name included.
+- **FM-16.** An Index Snapshot — ordinary (`0x03`) or activation (`0x04`) — is
+  a **manifest** and the **pieces** it lists. The manifest is the object at
+  the Snapshot's own name (`idx-<generation>`, or `head-<generation>` for an
+  activation, FM-12), and its payload is a CBOR map with: `schema` (= 6); the
   checkpoint the Snapshot stands at — `head_generation`, `journal_generation`,
   `next_commit_slot` (the same opaque token FM-15 spells, absent where the name
-  is the slot), `keyring_generation`, `keyring_replica_count`, and
-  `keyring_set_digest`, spelled as FM-15 spells them (CK-1, CK-2, CK-3);
-  `containers`, an array of the current Containers, each element `id`, `kind`,
-  `ciphertext_hash`, `ciphertext_len`, and optional `object_ref`, as FM-15's
-  additions spell those fields; `entries`, an array of every current Entry,
-  each element the entry map an addition carries — `path`, `mtime`, optional
-  `btime`, FM-9's optional `captured_path`, `offset`, `size`, `hash`, optional
-  `mime`, optional `derived_from`, and `deposited_at` — plus `container`, the
-  0-based index of the owning element of `containers`, and `entry`, the Entry's
-  entry number in that Container (FM-9); and `library_name`, the Library name
-  the records the checkpoint stands on left (FM-15), absent where none of them
-  carried one. A Snapshot is a checkpoint of the catalog, so it spells those
-  three the catalog's way, carries `captured_path` where it differs from
-  `path`, and carries each Entry's deposit time as the records left it, for
-  the reasons FM-15 gives. The fourth member of the Keyring
-  tuple the checkpoint names, `master_key_epoch` (CK-3), is the field FM-13
-  gives every payload, so it is not repeated inside. The ordinary kind (`0x03`)
-  and the activation kind (`0x04`) share this schema. Every field, at every
-  level, is carried under the field number the registry gives it in its map
-  kind, on FM-9's terms. *(Form: test)*
-  - An Entry names its Container by index rather than by ID because a Library
-    holds far more Entries than Containers, and the 16-byte ID would
-    otherwise be repeated once per Entry.
+  is the slot), and `keyring_segments`, the live Keyring segments (KL-20), each
+  element the adoption tuple FM-15's `keyring_added` spells (CK-1, CK-2, CK-3);
+  `pieces`, an array naming every piece, each element a map of `first_path`,
+  the Entry Path the piece's range starts at, `generation` and `digest`, the
+  two variable parts of the piece's name (FM-12), and `entry_count`, how many
+  Entries the piece holds; `library_name`, the Library name the records the
+  checkpoint stands on left (FM-15), absent where none of them carried one;
+  and `required_schema` (= 6). A piece (`0x05`) is a CBOR map with: `schema`
+  (= 1); `containers`, an array of the Containers its Entries belong to, each
+  element `id`, `kind`, `ciphertext_hash`, `ciphertext_len`, and optional
+  `object_ref`, as FM-15's additions spell those fields; and `entries`, an
+  array of its Entries, each element the entry map an addition carries —
+  `path`, `mtime`, optional `btime`, FM-9's optional `captured_path`,
+  `offset`, `size`, `hash`, optional `mime`, optional `derived_from`, and
+  `deposited_at` — plus `container`, the 0-based index of the owning element
+  of the piece's own `containers`, and `entry`, the Entry's entry number in
+  that Container (FM-9). A Snapshot is a checkpoint of the catalog, so it
+  spells those three the catalog's way, carries `captured_path` where it
+  differs from `path`, and carries each Entry's deposit time as the records
+  left it, for the reasons FM-15 gives. The Master Key epoch of the
+  checkpoint (CK-3) is the field FM-13 gives every payload, so it is not
+  repeated inside. The ordinary and the activation kind share the manifest's
+  schema. Every field, at every level, is carried under the field number the
+  registry gives it in its map kind, on FM-9's terms. *(Form: test; not yet
+  implemented: checkpoints writing manifests and pieces, which still write
+  the whole form below)*
+  - The pieces together hold every current Entry, each in exactly one piece.
+    A piece holds a contiguous range of Entries in Entry Path order (EP-3):
+    from the Entry at its `first_path`, which is its first Entry's path, up to
+    and not including the `first_path` of the next element of `pieces`. A
+    reader verifies that `pieces` is in `first_path` order, strictly — which is
+    what makes the ranges not overlap — that every element names a piece of at
+    least one Entry and a `generation` no later than the manifest's
+    `head_generation` — in an activation Snapshot, equal to it, since the
+    rotation writes every piece the activation lists (FM-13) — and, for each
+    piece it reads, that the piece
+    holds `entry_count` Entries, that its first Entry is at `first_path`, and
+    that none is at or past the next piece's `first_path`. It refuses a
+    manifest or a piece that breaks any of these rather than repairing it, for
+    the reason FM-15 gives. A Library of no Entries has a manifest of no
+    pieces.
+  - Where a writer cuts the Library into pieces, and how many Entries it puts
+    in one, are the writer's parameters and no part of this format: a reader
+    checks only the order and the ranges above. The parameter this version is
+    built around is some two thousand Entries a piece, cut where it keeps a
+    piece unchanged across checkpoints that do not touch its range.
+  - A piece is self-contained: it carries its own table of the Containers its
+    Entries belong to and no others, and no index into a table of the whole
+    Library, so a piece is read without anything but the piece. A reader
+    rejects a piece listing a Container none of its Entries belongs to, so one
+    range has one encoding. A Container whose Entries span two pieces is
+    listed in each, with identical content, and a reader refuses two pieces of
+    one Snapshot that record one Container differently: they are two
+    statements about one Container, and neither is chosen.
+  - A piece is never rewritten once made. A checkpoint that leaves a range as
+    an earlier checkpoint wrote it lists that earlier piece, under the name it
+    was written under, so a checkpoint uploads only the ranges that changed.
+    The pieces are written before the manifest, and the manifest last, by the
+    conditional create that decides the checkpoint (CK-10, CK-11), so a
+    manifest names pieces that are there.
+  - A piece's **digest** is the BLAKE3-256 keyed hash, under the piece-name
+    key (KD-4), of the piece's payload map without `master_key_epoch`, in the
+    deterministic CBOR encoding RFC 8949 §4.2.1 defines — definite lengths,
+    shortest-form arguments, and every map's keys ordered by their encoded
+    bytes — spelled as 64 lowercase hex characters. It is taken over the map as
+    the payload carries it, fields a reader does not know included, and
+    re-encoded deterministically, so one content has one digest however a
+    writer spelled it and whichever schema wrote it. A reader recomputes it
+    from the piece it opened and refuses a piece whose digest is not the one
+    its manifest names it by. The digest is keyed so that the Storage
+    provider, which sees every name, cannot confirm a guess at a piece's
+    content by digesting the guess. A Master Key rotation draws a new Master
+    Key (KD-1), so the pieces of a new epoch have new digests and new names,
+    and no name says that two epochs' pieces hold the same content.
+  - A Snapshot's Keyring is the live segments, not one tuple, and their union
+    is the key table (KL-20). `keyring_segments` is ordered by generation,
+    strictly, and a reader verifies that order.
+  - An Entry names its Container by index rather than by ID because a piece
+    holds far more Entries than Containers, and the 16-byte ID would otherwise
+    be repeated once per Entry.
   - `entry` is carried because `entries` is in Entry Path order, which loses
-    the position an addition carried implicitly (FM-15). No two elements name
-    the same `(Container ID, entry number)`, and a reader rejects a Snapshot
-    whose element lacks `entry`.
+    the position an addition carried implicitly (FM-15). No two Entries of a
+    Snapshot — in one piece or across pieces — name the same `(Container ID,
+    entry number)`, and a reader rejects an element that lacks `entry`.
   - `deposited_at` is required in every element, as in an addition's entry
     map, and a reader rejects an element without it rather than restoring an
     Entry with no deposit time (FM-15).
@@ -658,6 +808,11 @@ fields until a coordinated implementation changes the format.
     the two kinds apart, because a name-keyed Storage persists no token at
     all (CP-2); the kind rides in the authenticated header (FM-11), and
     `base_head_generation` is the payload field that must agree with it.
+  - The activation Snapshot is a manifest too, and the rotation it activates
+    writes its pieces under the new epoch's keys (FM-13). Kept whole, it would
+    hold the Library to the whole form's ceiling at every rotation (FM-11),
+    and its catalog has to be rewritten under the new epoch in any case. It is
+    a checkpoint candidate under `head-` as before (FM-12, CK-9).
   - `activation_slot` is the Snapshot's evidence that it consumed the base
     head's slot: on a Storage that mints identifiers a reader compares it with
     that head's `next_commit_slot` and rejects a mismatch, which is what makes
@@ -677,18 +832,42 @@ fields until a coordinated implementation changes the format.
     that adopts the Snapshot takes the name it carries — and none, where it
     carries none — so a device that catches up from a checkpoint alone, the
     records before it pruned, still reads the Library's name.
+  - The pieces and the live segments are must-understand on FM-9's terms: a
+    reader that ignored them would hold a checkpoint with no catalog and no
+    Keyring. So every manifest carries `required_schema` of 6; a reader refuses
+    a manifest naming a schema above the one it implements as needing a newer
+    build, and refuses as malformed one of schema 6 or above whose
+    `required_schema` is absent or below 6.
+  - **The whole form.** A Snapshot of schema 4 or 5 is **whole**: one object at
+    the Snapshot's name carrying, beside the checkpoint, `containers` and
+    `entries` for the whole Library, spelled as a piece's are, and in place of
+    `keyring_segments` the one committed Keyring tuple — `keyring_generation`,
+    `keyring_replica_count`, and `keyring_set_digest`, spelled as FM-15's
+    whole-Keyring form spells them. A reader takes a whole Snapshot as the Snapshot a
+    manifest and its pieces would assemble into, its one tuple the one live
+    segment (KL-20), so a Library checkpointed before pieces is read without a
+    rewrite. A reader of the whole form alone refuses a payload naming a
+    `required_schema` above 5 as needing a newer build. This is the form every
+    checkpoint still writes until checkpoints write manifests.
   - The maps are forward-open on FM-9's terms, as FM-15's are, and a reader
     adopts a Snapshot of `schema` 4 or above and rejects anything lower. A
     Snapshot of an earlier schema lacks the deposit time of every Entry it
     lists, and so do the records it checkpoints, so nothing could supply one:
     the Library holding it is refused, as one holding such records is
     (FM-15). Schema 5 adds `library_name`; a Snapshot of schema 4 carries none
-    and reads as one naming nothing.
+    and reads as one naming nothing. Schema 6 is the manifest. A piece of
+    `schema` 1 or above is read, and of 0 is refused.
 - **FM-17.** A Keyring replica's payload (kind `0x02`) is a CBOR map with:
-  `schema` (= 1); and `mapping`, the generation's complete **key table** from
-  every current Container to the key status the committed control state records
+  `schema` (= 1); and `mapping`, the generation's **key table**: from each
+  Container it covers to the key status the committed control state records
   for it (KL-7). The key table is serialized as the field `mapping`, a name
-  that predates the term. Each element of `mapping` is a map of `id` — the
+  that predates the term. A Keyring generation is one **segment** of the
+  Library's Keyring, and what it covers is its range: a segment holds the
+  elements of the Containers one commit added (FM-15), or of the segment it
+  replaces, rather than of every current Container, and the Library's key
+  table is the union of the live segments (KL-20). A generation written before
+  segments holds every current Container, and is read as the one live segment
+  it is. Each element of `mapping` is a map of `id` — the
   16-byte Container ID as a byte string — and exactly one of `envelope`, that
   Container's 72-byte Key Envelope (FM-14) as a byte string, or `key_lost`
   (= `true`), the explicit key-lost marker recording that the committed control
@@ -698,7 +877,9 @@ fields until a coordinated implementation changes the format.
   which is why every replica of one generation carries an identical payload
   (KL-6) and two of them differ only in their header and their nonce. Every
   field, at every level, is carried under the field number the registry gives
-  it in its map kind, on FM-9's terms. *(Form: test)*
+  it in its map kind, on FM-9's terms. *(Form: test; not yet implemented:
+  commits writing segments; a commit still writes a generation holding every
+  current Container)*
   - A reader rejects an element carrying both `envelope` and `key_lost`, and one
     carrying neither. A Container is mapped to exactly one of the two: the marker
     records that no envelope is reachable, so an element carrying one beside an
@@ -740,10 +921,17 @@ fields until a coordinated implementation changes the format.
     objects they store still differ, each sealed with a random nonce of its own
     (FM-11). A commitment thereby names an exact content rather than a
     particular writer's spelling of it (KL-1, KL-3).
-  - That `mapping` covers every current Container and no other is KL-7's
-    obligation and not a shape this rule can check: a reader of one replica sees
-    a key table, not the Library the key table is supposed to cover. What this
-    rule checks is what makes those bytes a key table at all.
+  - That the live segments together cover every current Container exactly
+    once is KL-7's obligation and KL-20's, and not a shape this rule can check:
+    a reader of one replica sees a key table, not the Library the key table is
+    supposed to cover. What this rule checks is what makes those bytes a key
+    table at all. An element of a Container that is no longer current may stay
+    in a segment, which is never rewritten to drop it, and is ignored
+    (KL-20).
+  - How many elements a writer puts in one segment, and when it coalesces
+    small segments into one, are the writer's parameters and no part of this
+    format. The parameters this version is built around are 4,096 elements a
+    segment and at most 16 small segments live at once.
   - The maps are forward-open on FM-9's terms, as FM-15's are.
 - **FM-18.** A Library's Storage Objects live flat in one **app folder**, whose
   name is `coffret-` followed by the **Library ID**: 64 bits drawn from a
@@ -788,8 +976,9 @@ fields until a coordinated implementation changes the format.
   a control header's `generation` (FM-11), and every CBOR unsigned integer of a
   meta section (FM-9) or a control payload — `schema`, `pad_len`, `offset`,
   `size`, `prev`, `head_generation`, `journal_generation`, `keyring_generation`,
-  `base_head_generation`, `master_key_epoch`, `ciphertext_len`, and `container`
-  (FM-13, FM-15, FM-16, FM-17). A writer never produces a larger one, and a
+  `base_head_generation`, `master_key_epoch`, `ciphertext_len`, `container`,
+  a Keyring segment's and a piece reference's `generation`, each element of
+  `keyring_removed`, and `entry_count` (FM-13, FM-15, FM-16, FM-17). A writer never produces a larger one, and a
   reader rejects an object carrying one as malformed. A map key is not such a
   value: a field number the registry does not give its map is ignored whatever
   its size (FM-9). *(Form: test)*
@@ -815,6 +1004,7 @@ fields until a coordinated implementation changes the format.
     that numbers no epoch. An epoch is one number, and it does not change range
     with the thing carrying it.
   - Fields this format already spells in fewer bits — the header's replica
-    position and replica count (FM-11), and the `keyring_replica_count` a payload
-    states that same count in (FM-15, FM-16) — are bounded by their own width
+    position and replica count (FM-11), and the `keyring_replica_count` and
+    `replica_count` a payload states that same count in (FM-15, FM-16) — are
+    bounded by their own width
     and need nothing from this rule, which is about the 64-bit ones.

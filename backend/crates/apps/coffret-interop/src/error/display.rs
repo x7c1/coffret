@@ -48,6 +48,13 @@ impl fmt::Display for Error {
                 "set_digest: the key table digests to {computed:?}, the name states {stated:?}"
             ),
             Self::NoSetDigest => f.write_str("the Keyring replica's name carries no set_digest"),
+            Self::NoPieceDigest => f.write_str("the piece's name carries no digest"),
+            Self::PieceUnlisted { name } => {
+                write!(
+                    f,
+                    "the manifest lists {name}, which no fixture in the set is"
+                )
+            }
             Self::EpochDiffers { payload, set } => write!(
                 f,
                 "the payload names epoch {payload}, the set is written under epoch {set}"

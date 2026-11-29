@@ -16,6 +16,7 @@ impl error::Error for Error {
             | Self::MalformedControlPayload { detail }
             | Self::MalformedJournalRecord { detail }
             | Self::MalformedIndexSnapshot { detail }
+            | Self::MalformedSnapshotPiece { detail }
             | Self::MalformedKeyringReplica { detail } => detail
                 .cause()
                 .map(|cause| cause as &(dyn error::Error + 'static)),

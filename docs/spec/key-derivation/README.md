@@ -36,16 +36,22 @@ Concept background: [Master Key](../../concepts/master-key/),
   *(Form: test)*
 - **KD-4.** The v1 purpose registry:
 
-  | info string | derived key encrypts |
+  | info string | derived key is used for |
   | --- | --- |
   | `coffret/v1/container-wrap` | Container Keys, into Key Envelopes (FM-14) |
   | `coffret/v1/control/journal` | Journal record payloads (FM-11) |
   | `coffret/v1/control/keyring` | Keyring replica payloads (FM-11) |
   | `coffret/v1/control/index-snapshot` | ordinary Index Snapshot payloads (FM-11) |
   | `coffret/v1/control/activation-snapshot` | activation Index Snapshot payloads (FM-11) |
+  | `coffret/v1/control/index-snapshot-piece` | Index Snapshot piece payloads (FM-11, FM-16) |
+  | `coffret/v1/index-snapshot-piece-name` | the keyed digest a piece's name carries and its manifest names it by (FM-12, FM-16) |
   | `coffret/v1/token-cache` | retired for Libraries: a Library's previous per-Library OAuth token cache on this device (KD-10), which no device opens any longer; the label is never reused, and only the manual Drive tools still seal their own cache under it |
   | `coffret/v1/account-cache-wrap` | an account's account-cache key, into this Library's account-cache key envelope on this device (KD-12) |
 
+  Every key but the piece-name key encrypts what its row names, with
+  XChaCha20-Poly1305 (FM-1). The piece-name key encrypts nothing: it is the
+  key of a BLAKE3 keyed hash, so that a piece's name commits to its content
+  without letting anyone who lacks the Master Key confirm a guess at it.
   A key derived for one purpose is used for no other, and every future
   purpose — metadata keys, search-index keys, a new control-object kind —
   is assigned its own info string (RV-3). What a purpose key protects need

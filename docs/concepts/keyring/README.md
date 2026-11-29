@@ -13,13 +13,33 @@ persisted Storage state, the Keyring is stored as several replicas.
 
 ## Mental Model
 
+### Segments
+
+The Keyring is a set of **segments** (spec: FM-17, KL-20). A segment is one
+Keyring generation — stored, named and replicated as every generation is —
+that holds the elements of the Containers one commit added, rather than of
+every current Container. The segments the committed control state names are
+the **live** segments, and the Library's key table is their union: every
+current Container is mapped by exactly one live segment. A segment is never
+rewritten to drop a Container that left the current set; that element simply
+stops mattering. A commit therefore writes and reads back only what it added,
+not the whole key table (spec: FM-15).
+
+A [Journal](../journal/) record says which segments its commit **added** and
+which it **removed**, and an [Index Snapshot](../index-snapshot/) lists the
+live ones. A commit replaces a segment by adding one and removing the other in
+the same record: that is how a Container's envelope becomes a key-lost marker,
+and how a segment that lost every replica is written again (spec: FM-15). A
+Keyring written before segments is one whole generation, and reads as one live
+segment; nothing has to split it.
+
 ### Generations and replicas
 
 One logical Keyring **generation** is stored as a **replica set** of several
 independently encrypted objects. Every replica carries the generation's
-complete key table: every current Container to its Key Envelope, or to an
-explicit key-lost marker when the committed control state has no reachable
-envelope for it (spec: KL-7). Reading therefore needs just one valid committed
+complete key table — for a segment, its own elements: each Container it
+covers to its Key Envelope, or to an explicit key-lost marker when the
+committed control state has no reachable envelope for it (spec: KL-7). Reading therefore needs just one valid committed
 replica — the count adds redundancy, never a quorum (spec: KL-6). Every
 generation belongs to one Master Key epoch; its number runs across epochs
 without restarting. A Library's first generation is written when the Library
@@ -171,7 +191,9 @@ candidate rather than a degraded Keyring.
   one writes the Keyring afresh for a new Master Key epoch, while this one puts
   back the committed generation as it already was, inventing nothing and
   deleting nothing (spec: KL-13, KL-14, KL-15)
-- prepare (a Keyring for the post-commit Container set)
+- prepare (a Keyring for the post-commit Container set — a segment for the
+  Containers the commit adds)
+- add, remove (a segment, in the record of the commit that does so)
 - replicate (a Keyring generation before the Journal commit that selects it)
 - examine (the committed replica set, on every commit, to learn which
   positions a valid replica no longer stands at)
@@ -187,7 +209,10 @@ candidate rather than a degraded Keyring.
 
 - The committed Keyring maps every current Container and no other, so every
   current Container either opens through its envelope or is visibly recorded
-  as key-lost — never silently unreadable (spec: KL-7).
+  as key-lost — never silently unreadable (spec: KL-7). Across live segments
+  that means exactly once: two segments mapping one current Container are
+  refused, and an element a segment keeps for a Container no longer current is
+  no part of the key table (spec: KL-20).
 - A Library whose committed Keyring cannot be made complete again accepts no
   further writes until it can: a device about to write repairs the set first,
   and a repair it cannot finish refuses that write outright, while reads and

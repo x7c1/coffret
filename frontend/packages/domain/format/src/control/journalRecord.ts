@@ -47,7 +47,7 @@ import { CONTAINER_ID_LENGTH, ContainerId } from '../model/containerId.js';
 import { MAX_ENTRY_NUMBER, isDerivedPath, type EntryRename } from '../model/entryRename.js';
 import { storedPath } from '../internal/entryFields.js';
 import { Generation } from '../model/generation.js';
-import { requireKeyringCommitment } from '../model/indexCheckpoint.js';
+import { requireKeyringCommitment, type KeyringCommitment } from '../model/indexCheckpoint.js';
 import type { ContainerAddition, JournalRecord } from '../model/journalRecord.js';
 import { requireLibraryName } from '../model/libraryName.js';
 import { JOURNAL_RECORD, fromWire, toWire } from '../internal/fieldNumbers.js';
@@ -89,7 +89,7 @@ export const JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN = 4n;
 export const JOURNAL_RECORD_LOWEST_READ_SCHEMA = 4n;
 
 /** What a field of the wrong shape in this schema is reported as. */
-const MALFORMED = 'malformed_journal_record';
+export const MALFORMED = 'malformed_journal_record';
 
 /**
  * Serializes a Journal record to the payload a control object carries
@@ -100,15 +100,46 @@ const MALFORMED = 'malformed_journal_record';
  * (spec: FM-13).
  */
 export function encodeJournalRecord(record: JournalRecord): ControlPayload {
+  const keyring = requireKeyringCommitment(record.keyring);
+
+  const map = new Map<string, unknown>([['schema', JOURNAL_RECORD_SCHEMA]]);
+  map.set('keyring_generation', keyring.generation.value);
+  map.set('keyring_replica_count', BigInt(keyring.replicaCount));
+  map.set('keyring_set_digest', keyring.setDigest);
+  writeRecordBody(map, record);
+  // Every record names the schema its deposit times need, so a reader of an
+  // earlier schema stops at it rather than holding a catalog without them
+  // (spec: FM-9, FM-15).
+  map.set('required_schema', JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN);
+  return sealRecord(map, record);
+}
+
+/** A Journal record without what it says about the Keyring: the part both forms spell alike. */
+export type JournalRecordBody = Omit<JournalRecord, 'keyring'>;
+
+/** The record's map serialized under the field numbers, epoch beside it. */
+export function sealRecord(map: Map<string, unknown>, record: JournalRecordBody): ControlPayload {
+  return {
+    masterKeyEpoch: record.masterKeyEpoch,
+    body: encodeCbor(
+      toWire(map, JOURNAL_RECORD, 'control_payload_encode_failed'),
+      'control_payload_encode_failed',
+    ),
+  };
+}
+
+/**
+ * Writes the fields both forms of a record spell alike — everything but
+ * `schema`, `required_schema`, and what the record says about the Keyring
+ * (spec: FM-15).
+ */
+export function writeRecordBody(map: Map<string, unknown>, record: JournalRecordBody): void {
   const additions = [...record.additions].sort((left, right) =>
     compareBytes(left.container.id.bytes(), right.container.id.bytes()),
   );
   const removals = [...record.removals].sort((left, right) =>
     compareBytes(left.bytes(), right.bytes()),
   );
-  const keyring = requireKeyringCommitment(record.keyring);
-
-  const map = new Map<string, unknown>([['schema', JOURNAL_RECORD_SCHEMA]]);
   if (record.prev !== undefined) {
     map.set('prev', record.prev.value);
   }
@@ -118,9 +149,6 @@ export function encodeJournalRecord(record: JournalRecord): ControlPayload {
   if (record.snapshotSlot !== undefined) {
     map.set('snapshot_slot', record.snapshotSlot);
   }
-  map.set('keyring_generation', keyring.generation.value);
-  map.set('keyring_replica_count', BigInt(keyring.replicaCount));
-  map.set('keyring_set_digest', keyring.setDigest);
   map.set('additions', additions.map(encodeAddition));
   map.set(
     'removals',
@@ -131,22 +159,10 @@ export function encodeJournalRecord(record: JournalRecord): ControlPayload {
   if (record.renames.length > 0) {
     map.set('renames', [...record.renames].sort(compareRenames).map(encodeRename));
   }
-  // Every record names the schema its deposit times need, so a reader of an
-  // earlier schema stops at it rather than holding a catalog without them
-  // (spec: FM-9, FM-15).
-  map.set('required_schema', JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN);
   // Left out where the record gives the Library no name (spec: FM-15).
   if (record.libraryName !== undefined) {
     map.set('library_name', requireLibraryName(record.libraryName, 'control_payload_encode_failed'));
   }
-
-  return {
-    masterKeyEpoch: record.masterKeyEpoch,
-    body: encodeCbor(
-      toWire(map, JOURNAL_RECORD, 'control_payload_encode_failed'),
-      'control_payload_encode_failed',
-    ),
-  };
 }
 
 /**
@@ -220,6 +236,30 @@ export function decodeJournalRecord(
   payload: ControlPayload,
   generation: Generation,
 ): JournalRecord {
+  return readRecord(payload, generation, JOURNAL_RECORD_SCHEMA, (map) => readKeyringTuple(map));
+}
+
+/** The one Keyring tuple a record of the whole-Keyring form selects (spec: CP-10, KL-3). */
+export function readKeyringTuple(map: CborMap): KeyringCommitment {
+  return requireKeyringCommitment({
+    generation: Generation.of(requiredUint(map, 'keyring_generation', MALFORMED)),
+    replicaCount: Number(requiredUint(map, 'keyring_replica_count', MALFORMED)),
+    setDigest: requiredText(map, 'keyring_set_digest', MALFORMED),
+  });
+}
+
+/**
+ * Reads a Journal record of either form, what it says about the Keyring read
+ * by `readKeyring` — told the record's `schema` and `required_schema` — and the
+ * rest as both forms spell it (spec: FM-15). `implemented` is the schema the
+ * caller's reading implements, which `required_schema` is held against.
+ */
+export function readRecord<K>(
+  payload: ControlPayload,
+  generation: Generation,
+  implemented: bigint,
+  readKeyring: (map: CborMap, schema: bigint, required: bigint) => K,
+): JournalRecordBody & { keyring: K } {
   const map = asCborMap(
     fromWire(decodeCborExact(payload.body, MALFORMED), JOURNAL_RECORD),
     MALFORMED,
@@ -230,7 +270,7 @@ export function decodeJournalRecord(
   if (schema < JOURNAL_RECORD_LOWEST_READ_SCHEMA) {
     fail('unsupported_journal_record_schema', `unsupported Journal record payload schema ${schema}`);
   }
-  requireSchemaNamed(map, generation);
+  const required = requireSchemaNamed(map, generation, implemented);
 
   const additions = requiredArray(map, 'additions', MALFORMED).map((addition, index) =>
     decodeAddition(asCborMap(addition, MALFORMED, `addition ${index}`)),
@@ -257,14 +297,10 @@ export function decodeJournalRecord(
     : [];
   requireStrictlyIncreasing('renames', renames, compareRenames);
 
-  const record: JournalRecord = {
+  const record: JournalRecordBody & { keyring: K } = {
     generation,
     masterKeyEpoch: payload.masterKeyEpoch,
-    keyring: requireKeyringCommitment({
-      generation: Generation.of(requiredUint(map, 'keyring_generation', MALFORMED)),
-      replicaCount: Number(requiredUint(map, 'keyring_replica_count', MALFORMED)),
-      setDigest: requiredText(map, 'keyring_set_digest', MALFORMED),
-    }),
+    keyring: readKeyring(map, schema, required),
     additions,
     removals,
     renames,
@@ -300,13 +336,13 @@ export function decodeJournalRecord(
  * accepts, or absent, the record is malformed: every record a reader accepts
  * names one at least that high, so a lower value is no state a writer produces.
  */
-function requireSchemaNamed(map: CborMap, generation: Generation): void {
+function requireSchemaNamed(map: CborMap, generation: Generation, implemented: bigint): bigint {
   const required = optionalUint(map, 'required_schema', MALFORMED);
-  if (required !== undefined && required > JOURNAL_RECORD_SCHEMA) {
+  if (required !== undefined && required > implemented) {
     fail(
       'journal_record_needs_newer_build',
       `the Journal record at generation ${generation} needs a reader of schema ${required}, ` +
-        `and this build implements schema ${JOURNAL_RECORD_SCHEMA}; a newer build of coffret ` +
+        `and this build implements schema ${implemented}; a newer build of coffret ` +
         'is needed to read the Library past it',
     );
   }
@@ -316,6 +352,7 @@ function requireSchemaNamed(map: CborMap, generation: Generation): void {
       `a record names ${JOURNAL_RECORD_LOWEST_READ_SCHEMA} or above as its required_schema, found ${required ?? 'none'}`,
     );
   }
+  return required;
 }
 
 /**

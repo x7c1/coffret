@@ -2,7 +2,17 @@
 
 Rule prefix: `KL`. When a Keyring replica is valid, when a replica set is
 complete, committed, or degraded, what each state permits, and how a
-degraded set is repaired.
+degraded set is repaired — and what the Library's Keyring and its key table
+are: the live segments and their union (KL-20).
+
+A **Keyring generation** is one replica set, its payload one key table
+(FM-17). The Library's **Keyring** is the set of generations its committed
+control state names as **live segments** (FM-15, FM-16), and its **key
+table** is their union, restricted to the current Containers. A Library
+written before segments has one live segment, the one generation its
+commitment names, holding every current Container. The rules below that
+speak of "the committed set" or "the committed generation" speak of each live
+segment's replica set alike.
 
 Concept background: [Keyring](../../concepts/keyring/),
 [Key Envelope](../../concepts/key-envelope/).
@@ -12,8 +22,10 @@ Concept background: [Keyring](../../concepts/keyring/),
 - **KL-1.** A replica is **valid** when it decrypts and authenticates
   successfully, its epoch, generation, replica position and count are internally
   consistent, and the `set_digest` its name carries (FM-12) is the digest of
-  the canonical complete key table from Container IDs to Key Envelopes and
-  key-lost markers (KL-7) in its payload (FM-17). *(Form: test)*
+  the canonical key table from Container IDs to Key Envelopes and key-lost
+  markers (KL-7) in its payload (FM-17) — the whole key table of a generation
+  written before segments, and its segment's elements otherwise (KL-20).
+  *(Form: test)*
 - **KL-2.** A replica set is **complete** when its valid replicas agree on
   one epoch, generation, replica count, and `set_digest`, and every replica
   position declared by that count is present exactly once. A candidate set can
@@ -22,20 +34,25 @@ Concept background: [Keyring](../../concepts/keyring/),
   Journal commit or Master Key epoch activation selects its exact commitment
   tuple — `master_key_epoch`, generation, replica count, and `set_digest`
   (CP-10). A valid replica matching that tuple is a committed valid replica.
-  *(Form: test)*
+  A commit selects the tuples of the segments it adds (FM-15); a segment stays
+  committed while it is live. *(Form: test)*
 - **KL-4.** An ordinary Index Snapshot records a tuple that was already
-  committed; after covered Journal records are pruned, the Snapshot preserves
+  committed — a manifest, the tuples of the live segments (FM-16); after covered Journal records are pruned, the Snapshot preserves
   the evidence of that earlier selection. Placing a reference to a candidate
   set in a Snapshot leaves the candidate uncommitted. *(Form: test)*
 - **KL-5.** A committed replica set with at least one valid replica but fewer
   than the count its commitment selected is **degraded**. Zero committed valid
   replicas is **Keyring loss** (RV-7), not degraded. An incomplete uncommitted
   set is a **partial candidate**, also distinct from degraded. *(Form: test)*
-- **KL-6.** One committed valid replica contains the complete logical Keyring
-  payload; the replica count provides redundancy against individual object
-  loss and carries no quorum semantics. *(Form: test)*
+- **KL-6.** One committed valid replica contains the complete logical payload
+  of its generation — of its segment, where the Keyring is segments (KL-20);
+  the replica count provides redundancy against individual object loss and
+  carries no quorum semantics. *(Form: test)*
 - **KL-7.** At every successful commit or `prune` boundary, the committed
-  Keyring maps every current Container and no non-current one. Each is
+  Keyring maps every current Container and no non-current one — where the
+  Keyring is segments, the live segments together map every current Container
+  exactly once, and an element of a Container that is no longer current is no
+  part of the key table (KL-20). Each is
   mapped either to its Key Envelope or to an explicit **key-lost marker**
   recording that the committed control state has no reachable envelope for
   it. The marker makes no claim about authenticated local key material outside
@@ -194,3 +211,18 @@ Concept background: [Keyring](../../concepts/keyring/),
     of them reaches Storage (CK-7). An envelope is sealed under a key derived
     from the Master Key (FM-14), so keeping it on the device keeps no key
     material in the clear.
+- **KL-20.** The Library's key table is the union of the key tables of its
+  live Keyring segments — the generations the committed control state names
+  as live (FM-15, FM-16) — restricted to the Containers that are current. The
+  live segments together map every current Container exactly once (KL-7). A
+  reader refuses a live set in which one current Container is mapped by two
+  segments, since that is two answers to which key opens it, and one in which
+  a current Container is mapped by none. An element of a Container that is no
+  longer current may remain in a segment, which is never rewritten to drop it,
+  and is ignored. A Journal record changes the live set by the segments it
+  adds and removes (FM-15): every removed segment is live before it, and every
+  added one is newer than every segment live before it. A record of the
+  whole-Keyring form, naming one Keyring tuple, makes the live set exactly that one; an
+  existing Keyring generation is so inherited as one live segment, and is not
+  split. *(Form: test; not yet implemented: commits, catch-ups and restores
+  reading the live segments, which still read the one tuple of the whole-Keyring form)*

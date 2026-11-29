@@ -17,12 +17,16 @@
 //! build is a mistake in this module: each unwrap says so, the way the `entry`
 //! helper below does.
 
-use coffret_format::{keyring_set_digest, IndexSnapshotPayload, SnapshotActivation};
+use coffret_format::{
+    keyring_set_digest, IndexSnapshotManifest, IndexSnapshotPayload, PieceReference,
+    SnapshotActivation, SnapshotPiece,
+};
 use coffret_model::{
     Btime, CiphertextLenClaim, ContainerAddition, ContainerId, ContainerKind, ContainerSummary,
     ContentHash, DepositedAt, DerivedFrom, EntryExtent, EntryLocation, EntryMetadata, EntryNumber,
     EntryRename, IndexCheckpoint, JournalRecord, KeyEnvelope, KeyTable, KeyringCommitment,
-    KeyringElement, LibraryName, MasterKeyEpoch, Mtime, ObjectRef, SnapshotContent,
+    KeyringElement, KeyringSegmentChange, LibraryName, LiveKeyringSegments, MasterKeyEpoch, Mtime,
+    ObjectRef, SnapshotContent,
 };
 
 use super::{entry_path, generation, EPOCH, KEYRING_REPLICA_GENERATION};
@@ -35,6 +39,21 @@ pub(super) const SNAPSHOT_GENERATION: u64 = 4;
 
 /// The head the fixture activation Snapshot took (spec: MR-2).
 pub(super) const ACTIVATION_GENERATION: u64 = 2;
+
+/// The head the fixture record of the segment form commits at.
+pub(super) const SEGMENTED_JOURNAL_GENERATION: u64 = 10;
+
+/// The head the fixture manifest checkpoints (spec: CK-10).
+pub(super) const MANIFEST_GENERATION: u64 = 9;
+
+/// The checkpoint that first wrote the manifest's first piece, an earlier one
+/// than the manifest's own: a piece is never rewritten, so a later checkpoint
+/// lists it as it stands (spec: FM-16).
+pub(super) const FIRST_PIECE_GENERATION: u64 = 6;
+
+/// The generation of the second live Keyring segment the manifest names, beside
+/// the replica set's own (spec: FM-16).
+const SECOND_SEGMENT_GENERATION: u64 = 14;
 
 /// The key table the `keyring-replica` fixture carries (spec: FM-17).
 ///
@@ -144,6 +163,90 @@ pub(super) fn activation_snapshot() -> IndexSnapshotPayload {
             activation_slot: None,
         },
     )
+}
+
+/// The record the `journal-segmented` fixture carries (spec: FM-15).
+///
+/// It adds two Keyring segments and removes the two the manifest names as
+/// live, in one commit — the shape a commit replacing a segment takes.
+pub(super) fn segmented_journal_record() -> JournalRecord<KeyringSegmentChange> {
+    let change = KeyringSegmentChange::new(
+        vec![segment(15, 0x15), segment(16, 0x16)],
+        vec![
+            generation(KEYRING_REPLICA_GENERATION),
+            generation(SECOND_SEGMENT_GENERATION),
+        ],
+    )
+    .expect("the generator's own segments are in generation order");
+    JournalRecord::canonical(
+        generation(SEGMENTED_JOURNAL_GENERATION),
+        Some(generation(SEGMENTED_JOURNAL_GENERATION - 1)),
+        epoch(),
+        change,
+        Some("minted-head-11".to_owned()),
+        Some("minted-idx-10".to_owned()),
+        vec![addition(0x50, ContainerKind::Pack)],
+        vec![container_id(0x21)],
+    )
+    .expect("the generator's own record is one a commit could have written")
+}
+
+/// A Keyring segment at `number`, whose digest is `seed` spelled out.
+fn segment(number: u64, seed: u8) -> KeyringCommitment {
+    KeyringCommitment::new(generation(number), 2, &format!("{seed:02x}").repeat(32))
+        .expect("the digest is lowercase hex and the count is non-zero")
+}
+
+/// The two pieces the `index-snapshot-piece-*` fixtures carry (spec: FM-16):
+/// the Library [`library`] holds, cut in two.
+///
+/// The Pack `0x40` holds an Entry in each, so both pieces list it, identically
+/// — and the first Entry records a birth time and a captured path of its own,
+/// so the optional fields travel in a piece as they do in a whole Snapshot.
+pub(super) fn snapshot_pieces() -> [SnapshotPiece; 2] {
+    let mut born = located(0x40, 0, "albums/spring/a.jpg", 0, 100);
+    born.entry.btime = Some(Btime::from_unix_seconds(1_600_000_000));
+    born.entry.captured_path = entry_path("imports/a.jpg");
+    let first = SnapshotPiece::new(
+        vec![
+            summary(0x21, ContainerKind::OneFile),
+            summary(0x40, ContainerKind::Pack),
+        ],
+        vec![born, located(0x21, 0, "books/atlas/page-001.png", 0, 200)],
+    )
+    .expect("the generator's own piece is one");
+    let second = SnapshotPiece::new(
+        vec![
+            summary(0x33, ContainerKind::Pack),
+            summary(0x40, ContainerKind::Pack),
+        ],
+        vec![
+            located(0x40, 1, "photos/2019/a.jpg", 100, 80),
+            located(0x33, 0, "photos/2019/b.jpg", 0, 90),
+        ],
+    )
+    .expect("the generator's own piece is one");
+    [first, second]
+}
+
+/// The manifest the `index-snapshot-manifest` fixture carries, listing the two
+/// pieces by `references` (spec: FM-16).
+///
+/// Two live Keyring segments: the replica set's own and one beside it.
+pub(super) fn snapshot_manifest(references: Vec<PieceReference>) -> IndexSnapshotManifest {
+    IndexSnapshotManifest::new(
+        IndexCheckpoint::at_head(
+            epoch(),
+            generation(MANIFEST_GENERATION),
+            Some(format!("minted-head-{}", MANIFEST_GENERATION + 1)),
+            LiveKeyringSegments::new(vec![keyring(), segment(SECOND_SEGMENT_GENERATION, 0x14)])
+                .expect("the generator's own segments are in generation order"),
+        ),
+        references,
+        None,
+    )
+    .expect("the generator's own pieces are in path order")
+    .with_library_name(Some(library_name()))
 }
 
 /// A Library of three Containers whose Entries interleave across them.

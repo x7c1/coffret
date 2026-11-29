@@ -1,23 +1,31 @@
+//! What both forms of a Journal record spell alike (spec: FM-15): everything
+//! but the record's two schema numbers and what it says about the Keyring,
+//! which the whole-Keyring form spells as one Keyring tuple ([`super::whole_keyring`])
+//! and the segment form as the segments a commit added and removed
+//! ([`super::segments`]).
+
 use ciborium::Value;
 use coffret_model::{
     ContainerAddition, ContainerId, DepositedAt, EntryMetadata, Generation, JournalRecord,
-    KeyringCommitment, LibraryName,
+    LibraryName,
 };
 
 use super::rename;
 use super::{
-    ADDITIONS, ENTRIES, KEYRING_GENERATION, KEYRING_REPLICA_COUNT, KEYRING_SET_DIGEST,
-    LIBRARY_NAME, LOWEST_READ_SCHEMA, NEXT_COMMIT_SLOT, PREV, REMOVALS, RENAMES, REQUIRED_SCHEMA,
-    SCHEMA, SNAPSHOT_SLOT,
+    ADDITIONS, ENTRIES, LIBRARY_NAME, LOWEST_READ_SCHEMA, NEXT_COMMIT_SLOT, PREV, REMOVALS,
+    RENAMES, REQUIRED_SCHEMA, SNAPSHOT_SLOT,
 };
-use crate::control::cbor::{deserialization_failed, read_body, Fields, SCHEMA_FIELD};
+use crate::control::cbor::{
+    deserialization_failed, read_body, serialization_failed, Fields, MapBuilder, SCHEMA_FIELD,
+};
 use crate::control::wire_catalog_entry::WireCatalogEntry;
 use crate::control::{wire_container, ControlPayload};
 use crate::error::{Error, MalformedDetail, Result};
 use crate::field_numbers;
 
 /// Parses a Journal record out of the payload a control object carried
-/// (spec: FM-15).
+/// (spec: FM-15), reading what the record says about the Keyring with
+/// `keyring` — the one part of the payload its two forms spell differently.
 ///
 /// The generation is the one the object's own header declared: a record does
 /// not repeat it, so the caller passes what the framing authenticated
@@ -36,14 +44,20 @@ use crate::field_numbers;
 /// applied to to the Index that applies it.
 ///
 /// `required_schema` is read before anything else the record holds, and a
-/// record naming a schema above the one this build implements is refused
-/// there with [`Error::JournalRecordNeedsNewerBuild`]: never skipped, and never
-/// applied in part with the fields this build does not know ignored
-/// (spec: FM-9, FM-15). A record that names none there, or one below the lowest
-/// schema a reader accepts, is malformed, since every writer of a record this
-/// build reads names one at least that high. A record whose `schema` is below
-/// that lowest one is refused as one this build does not read.
-pub fn decode(payload: &ControlPayload, generation: Generation) -> Result<JournalRecord> {
+/// record naming a schema above `implemented` is refused there with
+/// [`Error::JournalRecordNeedsNewerBuild`]: never skipped, and never applied in
+/// part with the fields this build does not know ignored (spec: FM-9, FM-15). A
+/// record that names none there, or one below the lowest schema a reader
+/// accepts, is malformed, since every writer of a record this build reads names
+/// one at least that high. A record whose `schema` is below that lowest one is
+/// refused as one this build does not read. `keyring` is told the record's
+/// `schema` and `required_schema`, which decide which form the record is.
+pub(super) fn read<K>(
+    payload: &ControlPayload,
+    generation: Generation,
+    implemented: u64,
+    keyring: impl FnOnce(&Fields<'_>, Schemas) -> Result<K>,
+) -> Result<JournalRecord<K>> {
     let value = read_body(
         &payload.body,
         malformed_detail,
@@ -55,7 +69,7 @@ pub fn decode(payload: &ControlPayload, generation: Generation) -> Result<Journa
     if schema < LOWEST_READ_SCHEMA {
         return Err(Error::UnsupportedJournalRecordSchema { schema });
     }
-    required_schema(&fields, generation)?;
+    let required = required_schema(&fields, generation, implemented)?;
 
     let additions = fields
         .array(ADDITIONS)?
@@ -88,15 +102,13 @@ pub fn decode(payload: &ControlPayload, generation: Generation) -> Result<Journa
         .map(LibraryName::parse)
         .transpose()?;
 
+    let prev = fields.optional_generation(PREV)?;
+    let keyring = keyring(&fields, Schemas { schema, required })?;
     JournalRecord::new(
         generation,
-        fields.optional_generation(PREV)?,
+        prev,
         payload.master_key_epoch,
-        KeyringCommitment::new(
-            fields.generation(KEYRING_GENERATION)?,
-            fields.u16(KEYRING_REPLICA_COUNT)?,
-            &fields.text(KEYRING_SET_DIGEST)?,
-        )?,
+        keyring,
         fields.optional_text(NEXT_COMMIT_SLOT)?,
         fields.optional_text(SNAPSHOT_SLOT)?,
         additions,
@@ -107,21 +119,100 @@ pub fn decode(payload: &ControlPayload, generation: Generation) -> Result<Journa
     .map_err(refused_record)
 }
 
+/// The two schema numbers a record states, which say which form it is.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Schemas {
+    /// The record's `schema`.
+    pub(super) schema: u64,
+    /// The record's `required_schema`.
+    pub(super) required: u64,
+}
+
+/// Serializes the fields both forms of a record spell alike — everything but
+/// `schema`, `required_schema`, and what the record says about the Keyring —
+/// into `map` (spec: FM-15).
+///
+/// `additions`, `removals`, and `renames` are written in the order the record
+/// holds them, which is the order FM-15 fixes: putting them in it is
+/// [`JournalRecord`]'s own business, and a writer whose collections arrive in
+/// spool order sorts through its `canonical` rather than here. Sorting again
+/// here would make this a second statement of that rule. `renames` is left out
+/// where the record renames nothing, so a record without renames costs nothing
+/// for them, and `library_name` where the record names nothing.
+pub(super) fn write<K>(map: &mut MapBuilder, record: &JournalRecord<K>) -> Result<()> {
+    map.optional_uint(PREV, record.prev().map(|generation| generation.get()))
+        .optional_text(NEXT_COMMIT_SLOT, record.next_commit_slot())
+        .optional_text(SNAPSHOT_SLOT, record.snapshot_slot())
+        .value(
+            ADDITIONS,
+            Value::Array(
+                record
+                    .additions()
+                    .iter()
+                    .map(addition_value)
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+        )
+        .value(
+            REMOVALS,
+            Value::Array(
+                record
+                    .removals()
+                    .iter()
+                    .map(|id| Value::Bytes(id.as_bytes().to_vec()))
+                    .collect(),
+            ),
+        )
+        .optional_text(
+            LIBRARY_NAME,
+            record.library_name().map(|name| name.as_str()),
+        );
+    if !record.renames().is_empty() {
+        map.value(
+            RENAMES,
+            Value::Array(record.renames().iter().map(rename::to_value).collect()),
+        );
+    }
+    Ok(())
+}
+
+/// One addition: the Container's five fields, then its entry table
+/// (spec: CP-11).
+///
+/// The entry table keeps the order the Container's own meta section gives it,
+/// which is the plaintext stream order FM-9 fixes — a copy of that table is
+/// exactly what the record carries, so re-ordering it here would make the copy
+/// disagree with the original. Each Entry carries its deposit time, which no
+/// meta section holds (spec: FM-15).
+fn addition_value(addition: &ContainerAddition) -> Result<Value> {
+    let mut map = wire_container::to_map(addition.container());
+    let entries = addition
+        .entries()
+        .iter()
+        .zip(addition.deposit_times())
+        .map(|(entry, deposited_at)| {
+            Value::serialized(&WireCatalogEntry::new(entry, *deposited_at))
+                .map_err(serialization_failed)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(map.value(ENTRIES, Value::Array(entries)).build())
+}
+
 /// The schema the record says its reader must implement, held against the one
-/// this build does (spec: FM-9, FM-15).
+/// this reading implements (spec: FM-9, FM-15).
 ///
 /// Above it, the record needs a newer build. Below the lowest schema a reader
 /// accepts, or absent, the record is malformed: every record a reader accepts
 /// names one at least that high, so a lower value is no state a writer
 /// produces.
-fn required_schema(fields: &Fields<'_>, generation: Generation) -> Result<()> {
+fn required_schema(fields: &Fields<'_>, generation: Generation, implemented: u64) -> Result<u64> {
     match fields.optional_uint(REQUIRED_SCHEMA)? {
-        Some(required) if required > SCHEMA => Err(Error::JournalRecordNeedsNewerBuild {
+        Some(required) if required > implemented => Err(Error::JournalRecordNeedsNewerBuild {
             generation,
             required,
-            implemented: SCHEMA,
+            implemented,
         }),
-        Some(required) if required >= LOWEST_READ_SCHEMA => Ok(()),
+        Some(required) if required >= LOWEST_READ_SCHEMA => Ok(required),
         found => Err(malformed(format!(
             "a record names {LOWEST_READ_SCHEMA} or above as its required_schema, found {}",
             found.map_or_else(|| "none".to_owned(), |required| required.to_string())
@@ -212,7 +303,7 @@ fn container_id(value: &Value) -> Result<ContainerId> {
 }
 
 /// What a field of the wrong shape in this schema is reported as.
-fn malformed(detail: String) -> Error {
+pub(super) fn malformed(detail: String) -> Error {
     malformed_detail(MalformedDetail::Written(detail))
 }
 

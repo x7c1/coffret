@@ -41,7 +41,8 @@ export type ControlObjectKind =
   | 'journal'
   | 'keyring'
   | 'index-snapshot'
-  | 'activation-snapshot';
+  | 'activation-snapshot'
+  | 'index-snapshot-piece';
 
 /** Every control-object kind, for callers that must cover them all. */
 export const CONTROL_OBJECT_KINDS: readonly ControlObjectKind[] = [
@@ -49,4 +50,5 @@ export const CONTROL_OBJECT_KINDS: readonly ControlObjectKind[] = [
   'keyring',
   'index-snapshot',
   'activation-snapshot',
+  'index-snapshot-piece',
 ];

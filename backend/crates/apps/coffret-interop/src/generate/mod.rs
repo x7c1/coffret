@@ -13,7 +13,10 @@
 //! Every control object carries the payload its own schema defines: a Journal
 //! record with additions, their entry tables, and a removal (spec: FM-15), both
 //! Index Snapshot kinds (spec: FM-16), and a Keyring replica whose key table
-//! holds envelopes and a key-lost marker (spec: FM-17). Their arrays are built
+//! holds envelopes and a key-lost marker (spec: FM-17). Beside the whole forms of
+//! the record and the Snapshot travel the forms that replace them: a record
+//! adding and removing Keyring segments, and a manifest with its two pieces
+//! (spec: FM-15, FM-16). Their arrays are built
 //! out of the canonical order on purpose, so a set whose writer left the order
 //! alone fails the exchange.
 //!
@@ -25,7 +28,9 @@
 use std::path::Path;
 
 use coffret_format::{
-    encode_index_snapshot, encode_journal_record, encode_keyring, generate_master_key, ChunkSize,
+    encode_index_snapshot, encode_index_snapshot_manifest, encode_journal_record, encode_keyring,
+    encode_segmented_journal_record, encode_snapshot_piece, generate_master_key,
+    snapshot_piece_digest, ChunkSize, PieceReference, Purpose, PurposeKey,
 };
 use coffret_model::{
     ContainerKind, ControlObjectKind, ControlObjectName, MasterKeyEpoch, ReplicaPosition,
@@ -33,7 +38,8 @@ use coffret_model::{
 
 use crate::fixture_set::FixtureWriter;
 use crate::manifest::{
-    index_snapshot_fields, journal_record_fields, keyring_fields, Manifest, SCHEMA,
+    index_snapshot_fields, journal_record_fields, keyring_fields, segmented_journal_record_fields,
+    snapshot_manifest_fields, snapshot_piece_fields, Manifest, SCHEMA,
 };
 use crate::{hex, Error, FixtureKind, Result, Step};
 
@@ -45,8 +51,9 @@ use generations::generation;
 
 mod control_payloads;
 use control_payloads::{
-    activation_snapshot, journal_record, key_table, ordinary_snapshot, set_digest,
-    ACTIVATION_GENERATION, JOURNAL_GENERATION, SNAPSHOT_GENERATION,
+    activation_snapshot, journal_record, key_table, ordinary_snapshot, segmented_journal_record,
+    set_digest, snapshot_manifest, snapshot_pieces, ACTIVATION_GENERATION, FIRST_PIECE_GENERATION,
+    JOURNAL_GENERATION, MANIFEST_GENERATION, SEGMENTED_JOURNAL_GENERATION, SNAPSHOT_GENERATION,
 };
 
 mod entry_plan;
@@ -240,6 +247,83 @@ pub fn generate(out: &Path) -> Result<()> {
         index_snapshot_fields(&ordinary),
     )?;
 
+    // The forms that replace the two above (spec: FM-15, FM-16). A record of
+    // the segment form, adding two Keyring segments and removing two in one
+    // commit, under the head chain's name like any record.
+    let segmented = segmented_journal_record();
+    let journal_segmented = write_control_object(
+        &writer,
+        "journal-segmented",
+        &master_key,
+        &ControlObjectName::head(generation(SEGMENTED_JOURNAL_GENERATION)),
+        ControlObjectKind::Journal,
+        &payload(
+            "journal-segmented",
+            encode_segmented_journal_record(&segmented),
+        )?,
+        segmented_journal_record_fields(&segmented),
+    )?;
+    // The two pieces of a Snapshot, written before the manifest that lists
+    // them, each under the name its first checkpoint's generation and the
+    // keyed digest of its content spell (spec: FM-12, FM-16). The first was
+    // written by an earlier checkpoint than the manifest's, as a piece a later
+    // checkpoint lists unchanged would have been.
+    let name_key = PurposeKey::derive(&master_key, Purpose::IndexSnapshotPieceName);
+    let epoch = MasterKeyEpoch::new(EPOCH).map_err(Error::model(Step::StatingGeneratorValue))?;
+    let [first_piece, second_piece] = snapshot_pieces();
+    let mut references = Vec::new();
+    let mut pieces = Vec::new();
+    for (fixture, piece, written_at) in [
+        (
+            "index-snapshot-piece-first",
+            &first_piece,
+            FIRST_PIECE_GENERATION,
+        ),
+        (
+            "index-snapshot-piece-second",
+            &second_piece,
+            MANIFEST_GENERATION,
+        ),
+    ] {
+        let encoded = payload(fixture, encode_snapshot_piece(piece, epoch))?;
+        let reference = payload(
+            fixture,
+            snapshot_piece_digest(&name_key, &encoded).and_then(|digest| {
+                PieceReference::new(
+                    piece.entries()[0].path().clone(),
+                    generation(written_at),
+                    &digest,
+                    piece.entries().len() as u64,
+                )
+            }),
+        )?;
+        pieces.push(write_control_object(
+            &writer,
+            fixture,
+            &master_key,
+            reference.object_name(),
+            ControlObjectKind::IndexSnapshotPiece,
+            &encoded,
+            snapshot_piece_fields(piece),
+        )?);
+        references.push(reference);
+    }
+    // The manifest that lists them, under the `idx-` name of the head it
+    // checkpoints, with two live Keyring segments in place of one tuple.
+    let manifest = snapshot_manifest(references);
+    let index_snapshot_manifest = write_control_object(
+        &writer,
+        "index-snapshot-manifest",
+        &master_key,
+        &ControlObjectName::index_snapshot(generation(MANIFEST_GENERATION)),
+        ControlObjectKind::IndexSnapshot,
+        &payload(
+            "index-snapshot-manifest",
+            encode_index_snapshot_manifest(&manifest),
+        )?,
+        snapshot_manifest_fields(&manifest),
+    )?;
+
     let (stored_master_key, stored) = write_stored_master_key(&writer, &master_key)?;
     let refused_stored_master_key = write_refused_stored_master_key(&writer, &stored)?;
     let recovery_codes = write_recovery_codes(&writer, &master_key)?;
@@ -250,12 +334,17 @@ pub fn generate(out: &Path) -> Result<()> {
         master_key: hex::encode(master_key.as_bytes()),
         passphrase: PASSPHRASE.to_owned(),
         containers: vec![one_file, multi_entry, singleton_pack, empty_entries],
-        control_objects: vec![
+        control_objects: [
             journal,
             activation_snapshot,
             keyring_replica,
             index_snapshot,
-        ],
+            journal_segmented,
+            index_snapshot_manifest,
+        ]
+        .into_iter()
+        .chain(pieces)
+        .collect(),
         key_envelopes: vec![key_envelope],
         stored_master_keys: vec![stored_master_key],
         refused_stored_master_keys: vec![refused_stored_master_key],

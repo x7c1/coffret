@@ -32,12 +32,19 @@ mod tests;
 /// This is the record's content as a domain value. How it is encoded, encrypted
 /// under a purpose key, and framed as a control object is the format layer's
 /// business (spec: CP-12, FM-11).
+///
+/// `K` is what the record says about the Keyring. The whole-Keyring form names the one
+/// [`KeyringCommitment`] that holds the whole key table; a record that may be
+/// of either form holds a [`KeyringSelection`](crate::KeyringSelection), which
+/// is that tuple or the Keyring segments the commit added and removed
+/// (spec: FM-15). [`map_keyring`](Self::map_keyring) reads the first as the
+/// second.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JournalRecord {
+pub struct JournalRecord<K = KeyringCommitment> {
     generation: Generation,
     prev: Option<Generation>,
     master_key_epoch: MasterKeyEpoch,
-    keyring: KeyringCommitment,
+    keyring: K,
     next_commit_slot: Option<String>,
     snapshot_slot: Option<String>,
     additions: Vec<ContainerAddition>,
@@ -61,7 +68,9 @@ impl JournalRecord {
             self.keyring.clone(),
         )
     }
+}
 
+impl<K> JournalRecord<K> {
     /// The head-chain generation this record becomes on committing
     /// (spec: CP-2, FM-13).
     pub const fn generation(&self) -> Generation {
@@ -84,9 +93,29 @@ impl JournalRecord {
         self.master_key_epoch
     }
 
-    /// The exact Keyring replica set this commit selects (spec: CP-10, KL-3).
-    pub const fn keyring(&self) -> &KeyringCommitment {
+    /// The exact Keyring replica set this commit selects (spec: CP-10, KL-3),
+    /// or what it did to the live Keyring segments (spec: FM-15).
+    pub const fn keyring(&self) -> &K {
         &self.keyring
+    }
+
+    /// The same record, saying what `map` makes of its Keyring.
+    ///
+    /// For reading the whole-Keyring form as a record that may be of either:
+    /// `record.map_keyring(KeyringSelection::from)` (spec: FM-15).
+    pub fn map_keyring<L>(self, map: impl FnOnce(K) -> L) -> JournalRecord<L> {
+        JournalRecord {
+            generation: self.generation,
+            prev: self.prev,
+            master_key_epoch: self.master_key_epoch,
+            keyring: map(self.keyring),
+            next_commit_slot: self.next_commit_slot,
+            snapshot_slot: self.snapshot_slot,
+            additions: self.additions,
+            removals: self.removals,
+            renames: self.renames,
+            library_name: self.library_name,
+        }
     }
 
     /// The slot this record's own successor is committed into, as Storage's
