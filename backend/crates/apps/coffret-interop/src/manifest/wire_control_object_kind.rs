@@ -13,6 +13,8 @@ pub enum WireControlObjectKind {
     IndexSnapshot,
     /// An Index Snapshot that activates a Master Key epoch.
     ActivationSnapshot,
+    /// A piece of an Index Snapshot.
+    IndexSnapshotPiece,
 }
 
 impl From<ControlObjectKind> for WireControlObjectKind {
@@ -22,6 +24,7 @@ impl From<ControlObjectKind> for WireControlObjectKind {
             ControlObjectKind::Keyring => Self::Keyring,
             ControlObjectKind::IndexSnapshot => Self::IndexSnapshot,
             ControlObjectKind::ActivationSnapshot => Self::ActivationSnapshot,
+            ControlObjectKind::IndexSnapshotPiece => Self::IndexSnapshotPiece,
         }
     }
 }
@@ -33,6 +36,7 @@ impl From<WireControlObjectKind> for ControlObjectKind {
             WireControlObjectKind::Keyring => Self::Keyring,
             WireControlObjectKind::IndexSnapshot => Self::IndexSnapshot,
             WireControlObjectKind::ActivationSnapshot => Self::ActivationSnapshot,
+            WireControlObjectKind::IndexSnapshotPiece => Self::IndexSnapshotPiece,
         }
     }
 }
@@ -58,6 +62,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&WireControlObjectKind::ActivationSnapshot).unwrap(),
             r#""activation-snapshot""#
+        );
+        assert_eq!(
+            serde_json::to_string(&WireControlObjectKind::IndexSnapshotPiece).unwrap(),
+            r#""index-snapshot-piece""#
         );
     }
 }

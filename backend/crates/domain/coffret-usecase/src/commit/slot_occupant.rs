@@ -187,7 +187,9 @@ async fn read_back(
         ControlObjectKind::ActivationSnapshot => ReadBack::Activation,
         // The framing admits neither under a head's name (spec: FM-12), so the
         // read above has already refused them; nothing here proves anything.
-        ControlObjectKind::IndexSnapshot | ControlObjectKind::Keyring => ReadBack::Unproven,
+        ControlObjectKind::IndexSnapshot
+        | ControlObjectKind::Keyring
+        | ControlObjectKind::IndexSnapshotPiece => ReadBack::Unproven,
     })
 }
 

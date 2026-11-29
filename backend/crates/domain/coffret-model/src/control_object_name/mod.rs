@@ -21,6 +21,7 @@ mod tests;
 /// head-<generation>.cfrt                                 a link in the control-head chain
 /// idx-<generation>.cfrt                                  an ordinary Index Snapshot
 /// key-<generation>-<set_digest>-r<index>-of-<count>.cfrt  a Keyring replica
+/// piece-<generation>-<digest>.cfrt                       one piece of an Index Snapshot
 /// ```
 ///
 /// A name says what an object is **for**, not what it **is**: the head chain,
@@ -32,8 +33,8 @@ mod tests;
 /// needs one (spec: CP-2, CP-3). [`admits`](Self::admits) is the whole of that
 /// relation, and parsing a name therefore yields no kind at all.
 ///
-/// A link in the head chain and an Index Snapshot are written once each, so
-/// their names carry no replica position and they report
+/// A link in the head chain, an Index Snapshot, and a piece of one are written
+/// once each, so their names carry no replica position and they report
 /// [`ReplicaPosition::SINGLE`].
 ///
 /// Numbers are spelled in decimal without leading zeros, so one object has
@@ -65,6 +66,18 @@ pub enum ControlObjectName {
         /// Which replica this is, out of how many.
         replica: ReplicaPosition,
     },
+    /// One piece of an Index Snapshot (spec: FM-12, FM-16).
+    IndexSnapshotPiece {
+        /// The generation of the checkpoint that first wrote the piece
+        /// (spec: FM-13).
+        generation: Generation,
+        /// The keyed digest of the piece's content, as 64 lowercase hex
+        /// characters (spec: FM-16).
+        ///
+        /// One content has one digest, so one piece has one name, and a
+        /// listing says which pieces exist without opening any of them.
+        digest: String,
+    },
 }
 
 /// The name prefix of a link in the control-head chain.
@@ -73,6 +86,11 @@ const HEAD_PREFIX: &str = "head-";
 const INDEX_SNAPSHOT_PREFIX: &str = "idx-";
 /// The name prefix of a Keyring replica.
 const KEYRING_PREFIX: &str = "key-";
+/// The name prefix of a piece of an Index Snapshot.
+const PIECE_PREFIX: &str = "piece-";
+/// How many lowercase hex characters a piece's digest is spelled in: the 32
+/// bytes of a BLAKE3-256 output (spec: FM-12, FM-16).
+const PIECE_DIGEST_HEX_LEN: usize = 64;
 
 impl ControlObjectName {
     /// What the name of every link in the control-head chain starts with, and
@@ -102,16 +120,27 @@ impl ControlObjectName {
     /// names [`keyring_replica`](Self::keyring_replica) spells.
     pub const KEYRING_REPLICA_NAME_PREFIX: &'static str = KEYRING_PREFIX;
 
-    /// The prefix of every kind of control object name, in the byte order of
-    /// the prefixes.
+    /// What the name of every piece of an Index Snapshot starts with, and the
+    /// name of no other object a Library stores does.
     ///
-    /// For a caller that wants every control object and nothing else from a
+    /// The counterpart of [`HEAD_NAME_PREFIX`](Self::HEAD_NAME_PREFIX) for the
+    /// names [`index_snapshot_piece`](Self::index_snapshot_piece) spells. It is
+    /// not among [`NAME_PREFIXES`](Self::NAME_PREFIXES): those are the roles a
+    /// commit and a catch-up list, and no device reads a piece yet.
+    pub const INDEX_SNAPSHOT_PIECE_NAME_PREFIX: &'static str = PIECE_PREFIX;
+
+    /// The prefix of every role a commit and a catch-up list control objects
+    /// by, in the byte order of the prefixes.
+    ///
+    /// For a caller that wants those control objects and nothing else from a
     /// listing: one walk per prefix leaves the Containers out, whose names are
     /// 32 lowercase hex digits (spec: FM-3) and so start with none of these.
     /// Every name [`Display`](fmt::Display) spells starts with the
-    /// [`name_prefix`](Self::name_prefix) of its kind, and every kind's prefix
-    /// is here, so a new kind of control object is listed once it has a
-    /// prefix of its own in this array.
+    /// [`name_prefix`](Self::name_prefix) of its role, and every role a commit
+    /// or a catch-up reads has its prefix here. A piece of an Index Snapshot
+    /// (spec: FM-16) is the one role left out, under
+    /// [`INDEX_SNAPSHOT_PIECE_NAME_PREFIX`](Self::INDEX_SNAPSHOT_PIECE_NAME_PREFIX),
+    /// until a reader that reads pieces lists them.
     ///
     /// The order is the one a listing sorted by name walks them in — heads,
     /// then Snapshots, then Keyring replicas — which matters to a reader that
@@ -180,6 +209,26 @@ impl ControlObjectName {
         })
     }
 
+    /// The name of one piece of an Index Snapshot: the generation of the
+    /// checkpoint that first wrote it, and the keyed digest of its content
+    /// (spec: FM-12, FM-16).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPieceDigest`] where `digest` is not 64 lowercase hex
+    /// characters.
+    pub fn index_snapshot_piece(generation: Generation, digest: &str) -> Result<Self> {
+        if digest.len() != PIECE_DIGEST_HEX_LEN || !is_nonempty_lowercase_hex(digest) {
+            return Err(Error::InvalidPieceDigest {
+                digest: digest.to_owned(),
+            });
+        }
+        Ok(Self::IndexSnapshotPiece {
+            generation,
+            digest: digest.to_owned(),
+        })
+    }
+
     /// Whether an object of `kind` may be stored under this name (spec: FM-12).
     ///
     /// Every pairing outside this table is refused before decryption.
@@ -191,6 +240,10 @@ impl ControlObjectName {
                 ControlObjectKind::Journal | ControlObjectKind::ActivationSnapshot
             ) | (Self::IndexSnapshot { .. }, ControlObjectKind::IndexSnapshot)
                 | (Self::KeyringReplica { .. }, ControlObjectKind::Keyring)
+                | (
+                    Self::IndexSnapshotPiece { .. },
+                    ControlObjectKind::IndexSnapshotPiece
+                )
         )
     }
 
@@ -200,6 +253,7 @@ impl ControlObjectName {
             Self::Head { .. } => HEAD_PREFIX,
             Self::IndexSnapshot { .. } => INDEX_SNAPSHOT_PREFIX,
             Self::KeyringReplica { .. } => KEYRING_PREFIX,
+            Self::IndexSnapshotPiece { .. } => PIECE_PREFIX,
         }
     }
 
@@ -208,14 +262,17 @@ impl ControlObjectName {
         match self {
             Self::Head { generation }
             | Self::IndexSnapshot { generation }
-            | Self::KeyringReplica { generation, .. } => *generation,
+            | Self::KeyringReplica { generation, .. }
+            | Self::IndexSnapshotPiece { generation, .. } => *generation,
         }
     }
 
     /// The replica position the name encodes.
     pub const fn replica(&self) -> ReplicaPosition {
         match self {
-            Self::Head { .. } | Self::IndexSnapshot { .. } => ReplicaPosition::SINGLE,
+            Self::Head { .. } | Self::IndexSnapshot { .. } | Self::IndexSnapshotPiece { .. } => {
+                ReplicaPosition::SINGLE
+            }
             Self::KeyringReplica { replica, .. } => *replica,
         }
     }
@@ -224,6 +281,14 @@ impl ControlObjectName {
     pub fn set_digest(&self) -> Option<&str> {
         match self {
             Self::KeyringReplica { set_digest, .. } => Some(set_digest),
+            _ => None,
+        }
+    }
+
+    /// The digest a piece's name carries, if this is one (spec: FM-12).
+    pub fn piece_digest(&self) -> Option<&str> {
+        match self {
+            Self::IndexSnapshotPiece { digest, .. } => Some(digest),
             _ => None,
         }
     }
@@ -249,6 +314,9 @@ impl fmt::Display for ControlObjectName {
                 replica.index(),
                 replica.count()
             ),
+            Self::IndexSnapshotPiece { generation, digest } => {
+                write!(f, "{PIECE_PREFIX}{generation}-{digest}{extension}")
+            }
         }
     }
 }

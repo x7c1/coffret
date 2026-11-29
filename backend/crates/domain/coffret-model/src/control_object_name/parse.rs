@@ -1,4 +1,4 @@
-use super::{ControlObjectName, HEAD_PREFIX, INDEX_SNAPSHOT_PREFIX, KEYRING_PREFIX};
+use super::{ControlObjectName, HEAD_PREFIX, INDEX_SNAPSHOT_PREFIX, KEYRING_PREFIX, PIECE_PREFIX};
 use crate::container_id::ContainerId;
 use crate::error::{Error, Result};
 use crate::generation::Generation;
@@ -12,7 +12,9 @@ impl ControlObjectName {
     /// [`Error::InvalidSetDigest`] rather than as a malformed name: a reader
     /// scanning Storage can then tell a replica whose digest field is corrupt
     /// from an object that is no control object at all, which are two
-    /// different verdicts about the Library.
+    /// different verdicts about the Library. A piece's name whose digest field
+    /// is not one is reported as [`Error::InvalidPieceDigest`] for the same
+    /// reason.
     pub fn parse(name: &str) -> Result<Self> {
         let malformed = || Error::MalformedObjectName {
             name: name.to_owned(),
@@ -28,6 +30,13 @@ impl ControlObjectName {
             return Ok(Self::index_snapshot(
                 parse_generation(rest).ok_or_else(malformed)?,
             ));
+        }
+        if let Some(rest) = body.strip_prefix(PIECE_PREFIX) {
+            // The digest is hex, so it holds no `-` and the two fields always
+            // land in the same places.
+            let (generation, digest) = rest.split_once('-').ok_or_else(malformed)?;
+            let generation = parse_generation(generation).ok_or_else(malformed)?;
+            return Self::index_snapshot_piece(generation, digest);
         }
         let rest = body.strip_prefix(KEYRING_PREFIX).ok_or_else(malformed)?;
 

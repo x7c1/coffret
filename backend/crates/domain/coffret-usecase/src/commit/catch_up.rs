@@ -320,7 +320,9 @@ async fn adoptable(
             ControlObjectKind::Journal => {
                 fetched.keep(generation, decoded);
             }
-            ControlObjectKind::Keyring => {
+            // The framing admits neither under a checkpoint's or a head's name
+            // (spec: FM-12).
+            ControlObjectKind::Keyring | ControlObjectKind::IndexSnapshotPiece => {
                 return Err(CommitError::CorruptControlObject {
                     object: name.clone(),
                     fault: ControlObjectFault::KindNotAdmitted {
@@ -440,7 +442,9 @@ async fn replay(
             ControlObjectKind::ActivationSnapshot => {
                 return Err(CommitError::EpochActivated { generation })
             }
-            ControlObjectKind::IndexSnapshot | ControlObjectKind::Keyring => {
+            ControlObjectKind::IndexSnapshot
+            | ControlObjectKind::Keyring
+            | ControlObjectKind::IndexSnapshotPiece => {
                 return Err(CommitError::CorruptControlObject {
                     object: ControlObjectName::head(generation),
                     fault: ControlObjectFault::KindNotAdmitted {
@@ -506,7 +510,9 @@ pub(crate) async fn read_records(
             ControlObjectKind::ActivationSnapshot => {
                 return Err(CommitError::EpochActivated { generation })
             }
-            ControlObjectKind::IndexSnapshot | ControlObjectKind::Keyring => {
+            ControlObjectKind::IndexSnapshot
+            | ControlObjectKind::Keyring
+            | ControlObjectKind::IndexSnapshotPiece => {
                 return Err(CommitError::CorruptControlObject {
                     object: name,
                     fault: ControlObjectFault::KindNotAdmitted {

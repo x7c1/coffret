@@ -40,9 +40,15 @@ const HEAD_PREFIX = 'head-';
 const INDEX_SNAPSHOT_PREFIX = 'idx-';
 /** The name prefix of a Keyring replica. */
 const KEYRING_PREFIX = 'key-';
+/** The name prefix of a piece of an Index Snapshot. */
+const PIECE_PREFIX = 'piece-';
 
 /** What an object's name says it is stored for. */
-export type ControlObjectRole = 'head' | 'index-snapshot' | 'keyring-replica';
+export type ControlObjectRole =
+  | 'head'
+  | 'index-snapshot'
+  | 'keyring-replica'
+  | 'index-snapshot-piece';
 
 /** The name a control object is stored under. */
 export interface ControlObjectName {
@@ -60,6 +66,11 @@ export interface ControlObjectName {
    * the name is parsed on.
    */
   setDigest?: string;
+  /**
+   * The keyed digest of a piece's content, on a piece of an Index Snapshot:
+   * 64 lowercase hex characters (spec: FM-12, FM-16).
+   */
+  pieceDigest?: string;
 }
 
 /** The name of one generation of the control-head chain. */
@@ -97,11 +108,28 @@ export function keyringReplicaName(
   };
 }
 
+/**
+ * The name of one piece of an Index Snapshot: the generation of the checkpoint
+ * that first wrote it, and the keyed digest of its content (spec: FM-12, FM-16).
+ */
+export function indexSnapshotPieceName(
+  generation: Generation,
+  pieceDigest: string,
+): ControlObjectName {
+  return {
+    role: 'index-snapshot-piece',
+    generation,
+    replica: ReplicaPosition.SINGLE,
+    pieceDigest: requirePieceDigest(pieceDigest),
+  };
+}
+
 /** Which kinds each name form may carry (spec: FM-12). */
 const ADMITTED: Readonly<Record<ControlObjectRole, readonly ControlObjectKind[]>> = {
   head: ['journal', 'activation-snapshot'],
   'index-snapshot': ['index-snapshot'],
   'keyring-replica': ['keyring'],
+  'index-snapshot-piece': ['index-snapshot-piece'],
 };
 
 /**
@@ -125,6 +153,8 @@ export function formatControlObjectName(name: ControlObjectName): string {
       const position = `r${name.replica.index}-of-${name.replica.count}`;
       return `${KEYRING_PREFIX}${name.generation}-${digest}-${position}${STORAGE_EXTENSION}`;
     }
+    case 'index-snapshot-piece':
+      return `${PIECE_PREFIX}${name.generation}-${requirePieceDigest(name.pieceDigest)}${STORAGE_EXTENSION}`;
   }
 }
 
@@ -151,6 +181,20 @@ export function parseControlObjectName(name: string): ControlObjectName {
   }
   if (body.startsWith(INDEX_SNAPSHOT_PREFIX)) {
     return indexSnapshotName(parseGeneration(body.slice(INDEX_SNAPSHOT_PREFIX.length), malformed));
+  }
+  if (body.startsWith(PIECE_PREFIX)) {
+    // The digest is hex, so it holds no `-` and the two fields always land in
+    // the same places; a digest refused here is a corrupt field of a piece's
+    // name, and that refusal stands.
+    const rest = body.slice(PIECE_PREFIX.length);
+    const separator = rest.indexOf('-');
+    if (separator < 0) {
+      malformed();
+    }
+    return indexSnapshotPieceName(
+      parseGeneration(rest.slice(0, separator), malformed),
+      rest.slice(separator + 1),
+    );
   }
   if (!body.startsWith(KEYRING_PREFIX)) {
     malformed();
@@ -182,7 +226,8 @@ export function controlObjectNamesEqual(left: ControlObjectName, right: ControlO
     left.role === right.role &&
     left.generation.equals(right.generation) &&
     left.replica.equals(right.replica) &&
-    left.setDigest === right.setDigest
+    left.setDigest === right.setDigest &&
+    left.pieceDigest === right.pieceDigest
   );
 }
 
@@ -198,6 +243,18 @@ function requireSetDigest(setDigest: string | undefined): string {
     );
   }
   return setDigest;
+}
+
+function requirePieceDigest(pieceDigest: string | undefined): string {
+  // A BLAKE3-256 output, so exactly 64 lowercase hex characters: one piece has
+  // one spelling of its digest, and so one name.
+  if (pieceDigest === undefined || pieceDigest.length !== 64 || !isLowercaseHex(pieceDigest)) {
+    fail(
+      'invalid_piece_digest',
+      `a piece's name carries 64 lowercase hex characters, found ${JSON.stringify(pieceDigest)}`,
+    );
+  }
+  return pieceDigest;
 }
 
 function isLowercaseHex(text: string): boolean {

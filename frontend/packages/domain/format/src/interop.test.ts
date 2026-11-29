@@ -23,16 +23,24 @@ import {
   PurposeKey,
   StoredMasterKey,
   decodeContainer,
+  decodeCheckpoint,
   decodeControlObject,
   decodeIndexSnapshot,
   decodeJournalRecord,
   decodeKeyring,
   decodeRecoveryCode,
+  decodeSegmentedJournalRecord,
+  decodeSnapshotPiece,
   encodeContainer,
   encodeControlObject,
   encodeIndexSnapshot,
+  encodeIndexSnapshotManifest,
   encodeJournalRecord,
   encodeKeyring,
+  encodeSegmentedJournalRecord,
+  encodeSnapshotPiece,
+  formatControlObjectName,
+  indexSnapshotPieceName,
   encodeRecoveryCode,
   generateContainerId,
   generateContainerKey,
@@ -40,14 +48,19 @@ import {
   groupRecoveryCode,
   keyringSetDigest,
   parseControlObjectName,
+  pieceObjectName,
   purposeOfControlObject,
+  requirePieceRange,
+  snapshotPieceDigest,
   unwrapContainerKey,
   wrapContainerKey,
   type ContainerId,
   type ContainerKey,
   type ControlPayload,
   type EntrySource,
+  type IndexSnapshotManifest,
   type MasterKey,
+  type SnapshotPiece,
 } from './index.js';
 import {
   BLOBS_DIR,
@@ -62,6 +75,8 @@ import {
   REQUIRED_STORED_MASTER_KEYS,
   decodeBodyFields,
   sortBodyFields,
+  type BodyField,
+  type BodyValue,
   type ContainerFixture,
   type ControlObjectFixture,
   type Manifest,
@@ -71,7 +86,13 @@ import {
 } from './interop.testing.js';
 import { errorCode } from './errors.testing.js';
 import { concatBytes, writeU32BE } from './internal/bytes.js';
-import { INDEX_SNAPSHOT, JOURNAL_RECORD, KEYRING, type MapFields } from './internal/fieldNumbers.js';
+import {
+  INDEX_SNAPSHOT,
+  INDEX_SNAPSHOT_PIECE,
+  JOURNAL_RECORD,
+  KEYRING,
+  type MapFields,
+} from './internal/fieldNumbers.js';
 import type { ControlObjectKind } from './model/kinds.js';
 
 /** The fixture set to read, written by the other implementation. */
@@ -192,7 +213,24 @@ describe.skipIf(INPUT === undefined || OUTPUT === undefined)('format interoperab
       // the `container` indexes, and the activation fields' agreement with the
       // header are what make a map an Index Snapshot rather than a map with the
       // right field names in it (spec: FM-15, FM-16).
-      expect(() => readPayloadSchema(fixture, opened.payload), where).not.toThrow();
+      expect(() => readPayloadSchema(manifest, fixture, opened.payload), where).not.toThrow();
+    }
+  });
+
+  // FM-16: a piece is held to the range its manifest gives it, and two pieces
+  // sharing a Container record it identically — which no one piece shows alone.
+  it('reads every manifest\'s pieces against the ranges it gives them', () => {
+    for (const fixture of manifest.controlObjects) {
+      if (fixture.kind !== 'index-snapshot' && fixture.kind !== 'activation-snapshot') {
+        continue;
+      }
+      const where = `${manifest.producer}/${fixture.fixture}`;
+      const opened = openControlObject(reader, manifest.masterKey, fixture);
+      const decoded = decodeCheckpoint(opened.payload, fixture.kind);
+      if (decoded.form !== 'manifest') {
+        continue;
+      }
+      expect(() => readPieces(reader, manifest, decoded.manifest), where).not.toThrow();
     }
   });
 
@@ -308,20 +346,49 @@ async function writeReverseSet(reader: FixtureReader, root: string): Promise<voi
     };
   });
 
+  // A piece's name carries the digest of its content under a key derived from
+  // the Master Key (spec: FM-12, FM-16), so under this side's Master Key every
+  // piece is named afresh, and a manifest listing it names it afresh too: the
+  // pieces are rewritten first, and the digests they were known by are
+  // mapped to the ones this side computed.
+  const nameKey = PurposeKey.derive(masterKey, 'index-snapshot-piece-name');
+  const pieceDigests = new Map<string, string>();
+  const rewritten = new Map<string, { payload: ControlPayload; objectName: string }>();
+  for (const fixture of source.controlObjects) {
+    if (fixture.kind !== 'index-snapshot-piece') {
+      continue;
+    }
+    const payload = rewritePayload(fixture, reader.read(fixture.file), source.masterKey, pieceDigests);
+    const digest = snapshotPieceDigest(nameKey, payload);
+    const stated = parseControlObjectName(fixture.objectName).pieceDigest;
+    if (stated === undefined) {
+      throw new Error(`${fixture.fixture}: a piece's name carries a digest`);
+    }
+    pieceDigests.set(stated, digest);
+    rewritten.set(fixture.fixture, {
+      payload,
+      objectName: formatControlObjectName(indexSnapshotPieceName(fixture.generation, digest)),
+    });
+  }
+
   const controlObjects = source.controlObjects.map((fixture) => {
+    const piece = rewritten.get(fixture.fixture);
     const encoded = encodeControlObject({
       // The name is parsed, not rebuilt: what a name says is the object's role,
       // and the kind travels beside it because one role admits two of them
-      // (spec: FM-12).
-      name: parseControlObjectName(fixture.objectName),
+      // (spec: FM-12). A piece's alone is spelled afresh, from its digest.
+      name: parseControlObjectName(piece?.objectName ?? fixture.objectName),
       kind: fixture.kind,
       key: PurposeKey.derive(masterKey, purposeOfControlObject(fixture.kind)),
       // The incoming object is opened under the key the *other* side wrote
       // it with, and re-sealed under this side's; only the content travels.
-      payload: rewritePayload(fixture, reader.read(fixture.file), source.masterKey),
+      payload:
+        piece?.payload ??
+        rewritePayload(fixture, reader.read(fixture.file), source.masterKey, pieceDigests),
     });
     return {
       ...fixture,
+      body: renamePieces(fixture.body, pieceDigests),
       file: writer.write(OBJECTS_DIR, encoded.objectName, encoded.bytes),
       objectName: encoded.objectName,
     };
@@ -416,6 +483,8 @@ function payloadMap(kind: ControlObjectKind): MapFields {
       return INDEX_SNAPSHOT;
     case 'keyring':
       return KEYRING;
+    case 'index-snapshot-piece':
+      return INDEX_SNAPSHOT_PIECE;
   }
 }
 
@@ -429,14 +498,26 @@ function payloadMap(kind: ControlObjectKind): MapFields {
  * manifest states outside the body — and it has to be, since a payload
  * carrying its own digest would have the digest cover itself.
  */
-function readPayloadSchema(fixture: ControlObjectFixture, payload: ControlPayload): void {
+function readPayloadSchema(
+  manifest: Manifest,
+  fixture: ControlObjectFixture,
+  payload: ControlPayload,
+): void {
   switch (fixture.kind) {
-    case 'journal':
-      decodeJournalRecord(payload, fixture.generation);
+    case 'journal': {
+      // Through the reader of both forms, and one of the whole-Keyring form
+      // through that form's own reader too (spec: FM-15).
+      const record = decodeSegmentedJournalRecord(payload, fixture.generation);
+      if (record.keyring.form === 'whole') {
+        decodeJournalRecord(payload, fixture.generation);
+      }
       break;
+    }
     case 'index-snapshot':
     case 'activation-snapshot':
-      decodeIndexSnapshot(payload, fixture.kind);
+      if (decodeCheckpoint(payload, fixture.kind).form === 'whole') {
+        decodeIndexSnapshot(payload, fixture.kind);
+      }
       break;
     case 'keyring': {
       const stated = parseControlObjectName(fixture.objectName).setDigest;
@@ -448,7 +529,100 @@ function readPayloadSchema(fixture: ControlObjectFixture, payload: ControlPayloa
       }
       break;
     }
+    case 'index-snapshot-piece': {
+      // A piece's digest is not in its payload either: it is recomputed under
+      // the piece-name key and held against the name (spec: FM-12, FM-16).
+      decodeSnapshotPiece(payload);
+      const stated = parseControlObjectName(fixture.objectName).pieceDigest;
+      const computed = snapshotPieceDigest(
+        PurposeKey.derive(manifest.masterKey, 'index-snapshot-piece-name'),
+        payload,
+      );
+      if (computed !== stated) {
+        throw new Error(`digest: the piece digests to ${computed}, the name states ${stated}`);
+      }
+      break;
+    }
   }
+}
+
+/** Opens one control object of the set under the key of its kind. */
+function openControlObject(
+  reader: FixtureReader,
+  masterKey: MasterKey,
+  fixture: ControlObjectFixture,
+): { payload: ControlPayload } {
+  return decodeControlObject(
+    reader.read(fixture.file),
+    fixture.objectName,
+    PurposeKey.derive(masterKey, purposeOfControlObject(fixture.kind)),
+  );
+}
+
+/**
+ * Reads the pieces `snapshot` lists out of the set, each against the range the
+ * manifest gives it, and holds the Containers two pieces share to one record
+ * (spec: FM-16).
+ */
+function readPieces(
+  reader: FixtureReader,
+  manifest: Manifest,
+  snapshot: IndexSnapshotManifest,
+): void {
+  const shared = new Map<string, unknown>();
+  snapshot.pieces.forEach((reference, index) => {
+    const name = formatControlObjectName(pieceObjectName(reference));
+    const fixture = manifest.controlObjects.find((candidate) => candidate.objectName === name);
+    if (fixture === undefined) {
+      throw new Error(`the manifest lists ${name}, which no fixture in the set is`);
+    }
+    const opened = openControlObject(reader, manifest.masterKey, fixture);
+    const digest = snapshotPieceDigest(
+      PurposeKey.derive(manifest.masterKey, 'index-snapshot-piece-name'),
+      opened.payload,
+    );
+    if (digest !== reference.digest) {
+      throw new Error(`${name} digests to ${digest}, and its manifest names it ${reference.digest}`);
+    }
+    const piece: SnapshotPiece = decodeSnapshotPiece(opened.payload);
+    requirePieceRange(piece, reference, snapshot.pieces[index + 1]?.firstPath);
+    for (const container of piece.containers) {
+      const recorded = JSON.stringify(container, (_, value: unknown) =>
+        typeof value === 'bigint' ? value.toString() : value,
+      );
+      const earlier = shared.get(container.id.toHex());
+      if (earlier !== undefined && earlier !== recorded) {
+        throw new Error(`two pieces record ${container.id.toHex()} differently`);
+      }
+      shared.set(container.id.toHex(), recorded);
+    }
+  });
+}
+
+/**
+ * The fields the manifest states for one control object, with every piece
+ * digest a manifest's `pieces` names replaced by the one this side computed.
+ */
+function renamePieces(body: BodyField[], digests: ReadonlyMap<string, string>): BodyField[] {
+  return body.map((field) =>
+    field.key === 'pieces' && field.type === 'array'
+      ? { ...field, value: field.value.map((piece) => renamePiece(piece, digests)) }
+      : field,
+  );
+}
+
+function renamePiece(piece: BodyValue, digests: ReadonlyMap<string, string>): BodyValue {
+  if (piece.type !== 'map') {
+    return piece;
+  }
+  return {
+    type: 'map',
+    value: piece.value.map((field) =>
+      field.key === 'digest' && field.type === 'text'
+        ? { ...field, value: digests.get(field.value) ?? field.value }
+        : field,
+    ),
+  };
 }
 
 /**
@@ -463,6 +637,7 @@ function rewritePayload(
   fixture: ControlObjectFixture,
   object: Uint8Array,
   masterKey: MasterKey,
+  pieceDigests: ReadonlyMap<string, string>,
 ): ControlPayload {
   const opened = decodeControlObject(
     object,
@@ -470,11 +645,31 @@ function rewritePayload(
     PurposeKey.derive(masterKey, purposeOfControlObject(fixture.kind)),
   );
   switch (fixture.kind) {
-    case 'journal':
-      return encodeJournalRecord(decodeJournalRecord(opened.payload, fixture.generation));
+    case 'journal': {
+      // Each form travels back in the form it came in (spec: FM-15).
+      const record = decodeSegmentedJournalRecord(opened.payload, fixture.generation);
+      return record.keyring.form === 'whole'
+        ? encodeJournalRecord({ ...record, keyring: record.keyring.commitment })
+        : encodeSegmentedJournalRecord({ ...record, keyring: record.keyring.change });
+    }
     case 'index-snapshot':
-    case 'activation-snapshot':
-      return encodeIndexSnapshot(decodeIndexSnapshot(opened.payload, fixture.kind));
+    case 'activation-snapshot': {
+      const decoded = decodeCheckpoint(opened.payload, fixture.kind);
+      if (decoded.form === 'whole') {
+        return encodeIndexSnapshot(decoded.snapshot);
+      }
+      // The pieces it lists were named afresh under this side's key, so it
+      // lists them by their new names (spec: FM-12, FM-16).
+      return encodeIndexSnapshotManifest({
+        ...decoded.manifest,
+        pieces: decoded.manifest.pieces.map((piece) => ({
+          ...piece,
+          digest: pieceDigests.get(piece.digest) ?? piece.digest,
+        })),
+      });
+    }
+    case 'index-snapshot-piece':
+      return encodeSnapshotPiece(decodeSnapshotPiece(opened.payload), fixture.masterKeyEpoch);
     case 'keyring':
       // The key table travels unchanged, so the digest does too — which is what
       // lets the name below stay the one the incoming set used (spec: FM-17).

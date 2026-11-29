@@ -67,6 +67,22 @@ export const MAX_INDEX_SNAPSHOT_LENGTH = 512 * 1024 * 1024;
  */
 export const MAX_KEYRING_LENGTH = 64 * 1024 * 1024;
 
+/**
+ * The longest Index Snapshot manifest this package writes, ordinary or
+ * activation (spec: FM-11, FM-16).
+ *
+ * A writer holds every manifest to this; a reader holds an object of the kind to
+ * {@link MAX_INDEX_SNAPSHOT_LENGTH} while it still reads the whole form, since
+ * the kind byte does not say which of the two forms an object is.
+ */
+export const MAX_INDEX_SNAPSHOT_MANIFEST_LENGTH = 16 * 1024 * 1024;
+
+/**
+ * The longest piece of an Index Snapshot this package reads or writes
+ * (spec: FM-11, FM-16).
+ */
+export const MAX_INDEX_SNAPSHOT_PIECE_LENGTH = 16 * 1024 * 1024;
+
 /** The longest object of one kind, header and tag included (spec: FM-11). */
 export function maxControlObjectLength(kind: ControlObjectKind): number {
   switch (kind) {
@@ -79,6 +95,8 @@ export function maxControlObjectLength(kind: ControlObjectKind): number {
     case 'index-snapshot':
     case 'activation-snapshot':
       return MAX_INDEX_SNAPSHOT_LENGTH;
+    case 'index-snapshot-piece':
+      return MAX_INDEX_SNAPSHOT_PIECE_LENGTH;
   }
 }
 

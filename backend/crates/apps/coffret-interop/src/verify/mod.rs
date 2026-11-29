@@ -20,7 +20,7 @@ mod check_container;
 use check_container::check_container;
 
 mod check_control_object;
-use check_control_object::check_control_object;
+use check_control_object::{check_control_object, check_pieces};
 
 mod check_key_envelope;
 use check_key_envelope::check_key_envelope;
@@ -59,8 +59,12 @@ fn check_fixtures(reader: &FixtureReader) -> Result<()> {
             .map_err(|cause| cause.in_fixture(FixtureKind::Container, &fixture.fixture))?;
     }
     for fixture in &manifest.control_objects {
-        check_control_object(reader, &master_key, fixture)
-            .map_err(|cause| cause.in_fixture(FixtureKind::ControlObject, &fixture.fixture))?;
+        if let Some(snapshot) = check_control_object(reader, &master_key, fixture)
+            .map_err(|cause| cause.in_fixture(FixtureKind::ControlObject, &fixture.fixture))?
+        {
+            check_pieces(reader, &master_key, &manifest.control_objects, &snapshot)
+                .map_err(|cause| cause.in_fixture(FixtureKind::ControlObject, &fixture.fixture))?;
+        }
     }
     for fixture in &manifest.key_envelopes {
         check_key_envelope(reader, &master_key, fixture)

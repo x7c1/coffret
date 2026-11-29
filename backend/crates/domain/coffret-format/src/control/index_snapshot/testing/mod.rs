@@ -5,8 +5,8 @@ use coffret_model::{
     SnapshotContent,
 };
 
-use super::{IndexSnapshotPayload, SnapshotActivation};
 use crate::control::testing::{checkpoint, container_id, deposited_at, entry, summary};
+use crate::control::{IndexSnapshotPayload, SnapshotActivation};
 use crate::entry_paths::entry_path;
 use crate::generations::generation;
 

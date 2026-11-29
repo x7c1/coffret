@@ -9,7 +9,7 @@
 //! FM-17's and FM-16's answers, not a transport's.
 //!
 //! Being format decisions, they are also not this implementation's to choose:
-//! the TypeScript implementation of FM-11 states the same three numbers, and
+//! the TypeScript implementation of FM-11 states the same numbers, and
 //! its `controlObject.test.ts` reads the constants below out of this file to
 //! hold the two in agreement. Keep each spelled as a product of plain integer
 //! literals; renaming one, or writing a value as anything else — `1 << 28`,
@@ -43,11 +43,41 @@ pub(super) const MAX_JOURNAL_RECORD_LEN: u64 = 256 * 1024 * 1024;
 /// Entry, 512 MiB is a Library of some four million Entries — for a photo and
 /// book collection, a decade of it several times over.
 ///
-/// The ceiling is where the format's own shape gives out rather than where a
-/// number looked round: a Library past it needs a checkpoint that can be read in
-/// pieces, which is a change to FM-16 and not a larger constant. Raising this
-/// one without that change would only move where the same memory is spent.
+/// The ceiling is where the whole form's shape gives out rather than where a
+/// number looked round, and a Library past it needs a checkpoint read in
+/// pieces: the manifest and its pieces (spec: FM-16), whose own ceilings are
+/// [`MAX_INDEX_SNAPSHOT_MANIFEST_LEN`] and [`MAX_INDEX_SNAPSHOT_PIECE_LEN`].
+///
+/// It stays the kind's ceiling while a reader still takes a whole Snapshot,
+/// which the kind's `idx-` and `head-` names lead to beside a manifest: the
+/// kind byte does not say which of the two forms an object is, so a reader
+/// holds an object of the kind to the larger of their ceilings until the whole
+/// form is no longer read.
 pub(super) const MAX_INDEX_SNAPSHOT_LEN: u64 = 512 * 1024 * 1024;
+
+/// The longest Index Snapshot manifest this build writes, ordinary or
+/// activation (spec: FM-11, FM-16).
+///
+/// A manifest lists one element per piece and one per live Keyring segment, a
+/// hundred-odd bytes each, so it grows with the Library divided by the size a
+/// writer cuts its pieces at. At the ~2,000 Entries a piece is cut at, 16 MiB
+/// lists some hundred thousand pieces: a Library of two hundred million
+/// Entries, fifty times what the whole form's ceiling allows.
+///
+/// A writer holds every manifest to this. A reader holds an object of the kind
+/// to [`MAX_INDEX_SNAPSHOT_LEN`] while it still reads the whole form, for the
+/// reason given there.
+pub(super) const MAX_INDEX_SNAPSHOT_MANIFEST_LEN: u64 = 16 * 1024 * 1024;
+
+/// The longest piece of an Index Snapshot this build reads or writes
+/// (spec: FM-11, FM-16).
+///
+/// A piece holds a contiguous range of Entries and the Containers they belong
+/// to, and how many Entries a writer puts in one is the writer's parameter, not
+/// the format's (~2,000, some 240 KB). 16 MiB is some hundred and forty
+/// thousand Entries at the 120-byte design budget per Entry: seventy times the
+/// size a writer aims at, and room for a range whose Containers are many.
+pub(super) const MAX_INDEX_SNAPSHOT_PIECE_LEN: u64 = 16 * 1024 * 1024;
 
 /// The longest Keyring replica this build reads or writes (spec: FM-11, FM-17).
 ///
@@ -73,6 +103,7 @@ pub const fn max_control_object_len(kind: ControlObjectKind) -> u64 {
         ControlObjectKind::IndexSnapshot | ControlObjectKind::ActivationSnapshot => {
             MAX_INDEX_SNAPSHOT_LEN
         }
+        ControlObjectKind::IndexSnapshotPiece => MAX_INDEX_SNAPSHOT_PIECE_LEN,
     }
 }
 

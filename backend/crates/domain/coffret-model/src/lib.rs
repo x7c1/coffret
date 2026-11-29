@@ -119,6 +119,12 @@ pub use keyring_element::KeyringElement;
 mod key_table;
 pub use key_table::KeyTable;
 
+mod keyring_segment_change;
+pub use keyring_segment_change::KeyringSegmentChange;
+
+mod keyring_selection;
+pub use keyring_selection::KeyringSelection;
+
 mod library_id;
 pub use library_id::LibraryId;
 
@@ -127,6 +133,9 @@ pub use library_name::LibraryName;
 
 mod library_name_defect;
 pub use library_name_defect::LibraryNameDefect;
+
+mod live_keyring_segments;
+pub use live_keyring_segments::LiveKeyringSegments;
 
 // The one hex spelling every identifier and digest in coffret is written in,
 // shared by the names that carry one and the commitments that select by one.

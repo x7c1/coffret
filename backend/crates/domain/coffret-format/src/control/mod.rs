@@ -15,9 +15,16 @@
 //!
 //! This module owns the framing and one payload field, `master_key_epoch`, which
 //! every control object carries whatever its kind. The rest of a payload is the
-//! kind's own schema: [`journal_record`] is FM-15's, [`index_snapshot`] is
-//! FM-16's, and [`keyring`] is FM-17's, each a module of its own beside the
-//! framing rather than inside it.
+//! kind's own schema: [`journal_record`] is FM-15's; [`snapshot_manifest`] and
+//! [`snapshot_piece`] are FM-16's, beside [`index_snapshot`], the whole form of
+//! a Snapshot that FM-16 replaces and a reader still takes; and [`keyring`] is
+//! FM-17's — each a module of its own beside the framing rather than inside it.
+//!
+//! The whole forms — a whole Snapshot, and a record naming one Keyring tuple —
+//! are what every device still writes. Their encoders and decoders sit in
+//! modules of their own ([`index_snapshot`], and `journal_record`'s
+//! `whole_keyring`), so that once no Library needs reading in them they go in
+//! one piece.
 //!
 //! What those schemas share sits here as well: the map a Container is recorded
 //! with, which an addition and a Snapshot's `containers` element spell
@@ -34,8 +41,10 @@
 //! both without opening the Container.
 
 mod cbor;
+mod snapshot_parts;
 mod wire_catalog_entry;
 mod wire_container;
+mod wire_keyring_segment;
 
 mod ceiling;
 pub use ceiling::{max_control_object_len, max_control_object_len_at};
@@ -59,13 +68,31 @@ mod header;
 pub use header::ControlHeader;
 
 mod index_snapshot;
-pub use index_snapshot::{
-    decode as decode_index_snapshot, encode as encode_index_snapshot, IndexSnapshotPayload,
-    SnapshotActivation,
+pub use index_snapshot::{decode as decode_index_snapshot, encode as encode_index_snapshot};
+
+mod index_snapshot_payload;
+pub use index_snapshot_payload::IndexSnapshotPayload;
+
+mod snapshot_activation;
+pub use snapshot_activation::SnapshotActivation;
+
+mod snapshot_manifest;
+pub use snapshot_manifest::{
+    assemble as assemble_snapshot, decode_checkpoint, encode as encode_index_snapshot_manifest,
+    DecodedCheckpoint, IndexSnapshotManifest, PieceReference,
+};
+
+mod snapshot_piece;
+pub use snapshot_piece::{
+    decode as decode_snapshot_piece, digest as snapshot_piece_digest,
+    encode as encode_snapshot_piece, SnapshotPiece,
 };
 
 mod journal_record;
-pub use journal_record::{decode as decode_journal_record, encode as encode_journal_record};
+pub use journal_record::{
+    decode as decode_journal_record, decode_segmented as decode_segmented_journal_record,
+    encode as encode_journal_record, encode_segmented as encode_segmented_journal_record,
+};
 
 mod keyring;
 pub use keyring::{

@@ -11,7 +11,8 @@ use crate::nonce;
 /// 0       5     magic = "CFCTL"
 /// 5       1     format version = 0x01
 /// 6       1     kind (0x01 Journal / 0x02 Keyring / 0x03 Index Snapshot
-///                   / 0x04 activation Index Snapshot)
+///                   / 0x04 activation Index Snapshot
+///                   / 0x05 Index Snapshot piece)
 /// 7       1     reserved = 0x00
 /// 8       8     generation
 /// 16      2     replica position (0-based)
@@ -44,6 +45,8 @@ const KIND_KEYRING: u8 = 0x02;
 const KIND_INDEX_SNAPSHOT: u8 = 0x03;
 /// The kind byte of an activation Index Snapshot.
 const KIND_ACTIVATION_SNAPSHOT: u8 = 0x04;
+/// The kind byte of a piece of an Index Snapshot.
+const KIND_INDEX_SNAPSHOT_PIECE: u8 = 0x05;
 
 impl ControlHeader {
     /// Total length of the header in bytes.
@@ -173,6 +176,7 @@ fn kind_byte(kind: ControlObjectKind) -> u8 {
         ControlObjectKind::Keyring => KIND_KEYRING,
         ControlObjectKind::IndexSnapshot => KIND_INDEX_SNAPSHOT,
         ControlObjectKind::ActivationSnapshot => KIND_ACTIVATION_SNAPSHOT,
+        ControlObjectKind::IndexSnapshotPiece => KIND_INDEX_SNAPSHOT_PIECE,
     }
 }
 
@@ -182,6 +186,7 @@ fn kind_from_byte(byte: u8) -> Result<ControlObjectKind> {
         KIND_KEYRING => Ok(ControlObjectKind::Keyring),
         KIND_INDEX_SNAPSHOT => Ok(ControlObjectKind::IndexSnapshot),
         KIND_ACTIVATION_SNAPSHOT => Ok(ControlObjectKind::ActivationSnapshot),
+        KIND_INDEX_SNAPSHOT_PIECE => Ok(ControlObjectKind::IndexSnapshotPiece),
         actual => Err(Error::UnknownControlObjectKind { actual }),
     }
 }
@@ -229,14 +234,15 @@ mod tests {
     }
 
     // FM-11: the kind byte is 0x01 for a Journal record, 0x02 for a Keyring
-    // replica, 0x03 for an ordinary Index Snapshot, and 0x04 for the Index
-    // Snapshot that activates an epoch.
+    // replica, 0x03 for an ordinary Index Snapshot, 0x04 for the Index Snapshot
+    // that activates an epoch, and 0x05 for a piece of an Index Snapshot.
     #[test]
     fn kind_bytes_match_the_rule() {
         assert_eq!(kind_byte(ControlObjectKind::Journal), 0x01);
         assert_eq!(kind_byte(ControlObjectKind::Keyring), 0x02);
         assert_eq!(kind_byte(ControlObjectKind::IndexSnapshot), 0x03);
         assert_eq!(kind_byte(ControlObjectKind::ActivationSnapshot), 0x04);
+        assert_eq!(kind_byte(ControlObjectKind::IndexSnapshotPiece), 0x05);
         for kind in ALL_KINDS {
             assert_eq!(
                 kind_from_byte(kind_byte(kind)).expect("a kind's own byte names it back"),
@@ -250,14 +256,14 @@ mod tests {
     #[test]
     fn an_unknown_kind_byte_is_rejected() {
         let mut bytes = sample().to_bytes();
-        bytes[6] = 0x05;
+        bytes[6] = 0x06;
         let result = ControlHeader::parse(&bytes);
         assert!(
             matches!(
                 result,
-                Err(Error::UnknownControlObjectKind { actual: 0x05 })
+                Err(Error::UnknownControlObjectKind { actual: 0x06 })
             ),
-            "expected kind byte 0x05 to name no kind, got {result:?}"
+            "expected kind byte 0x06 to name no kind, got {result:?}"
         );
     }
 

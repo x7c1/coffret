@@ -289,6 +289,61 @@ impl fmt::Display for Error {
             Self::NotAnIndexSnapshotKind { kind } => {
                 write!(f, "a control object of kind {kind:?} is no Index Snapshot")
             }
+            Self::IndexSnapshotNeedsNewerBuild {
+                generation,
+                required,
+                implemented,
+            } => write!(
+                f,
+                "the Index Snapshot at generation {generation} needs a reader of schema {required}, and this build implements {implemented}"
+            ),
+            Self::MalformedSnapshotPiece { detail } => {
+                malformed(f, "malformed Index Snapshot piece payload", detail)
+            }
+            Self::UnsupportedSnapshotPieceSchema { schema } => {
+                write!(f, "unsupported Index Snapshot piece payload schema {schema}")
+            }
+            Self::PieceDigestMismatch { stated, computed } => write!(
+                f,
+                "the piece digests to {computed}, and its manifest names it {stated}"
+            ),
+            Self::PieceEntryCountMismatch { stated, found } => write!(
+                f,
+                "the piece holds {found} Entries, and its manifest says {stated}"
+            ),
+            Self::PieceEntryOutsideRange { entry } => write!(
+                f,
+                "entry {entry} of the piece lies outside the range its manifest gives it"
+            ),
+            Self::PieceContainerUnreferenced { container } => write!(
+                f,
+                "container {container} of the piece holds none of its Entries"
+            ),
+            Self::PiecesDisagreeOnContainer { container_id } => write!(
+                f,
+                "two pieces of the Snapshot record {container_id} differently"
+            ),
+            Self::PiecesDoNotMatchManifest { listed, given } => write!(
+                f,
+                "{given} pieces were handed over for a manifest listing {listed}"
+            ),
+            Self::PieceWithoutEntries => f.write_str("a piece of an Index Snapshot holds no Entries"),
+            Self::PieceNewerThanCheckpoint {
+                piece,
+                generation,
+                head_generation,
+            } => write!(
+                f,
+                "piece {piece} was first written at generation {generation}, after the head {head_generation} its manifest stands at"
+            ),
+            Self::ActivationListsEarlierPiece {
+                piece,
+                generation,
+                head_generation,
+            } => write!(
+                f,
+                "piece {piece} of an activation was first written at generation {generation}, before the head {head_generation} the activation takes"
+            ),
             Self::UnknownStoredMasterKeyMagic { actual } => {
                 write!(f, "unknown magic {actual:?}, not a stored Master Key")
             }

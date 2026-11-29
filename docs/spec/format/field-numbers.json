@@ -81,6 +81,22 @@
     { "map": "addition_entry", "name": "deposited_at", "number": 9 },
     { "map": "snapshot_entry", "name": "deposited_at", "number": 11 },
     { "map": "journal_record", "name": "library_name", "number": 12 },
-    { "map": "index_snapshot", "name": "library_name", "number": 12 }
+    { "map": "index_snapshot", "name": "library_name", "number": 12 },
+    { "map": "journal_record", "name": "keyring_added", "number": 13 },
+    { "map": "journal_record", "name": "keyring_removed", "number": 14 },
+    { "map": "keyring_segment", "name": "generation", "number": 0 },
+    { "map": "keyring_segment", "name": "replica_count", "number": 1 },
+    { "map": "keyring_segment", "name": "set_digest", "number": 2 },
+    { "map": "index_snapshot", "name": "keyring_segments", "number": 13 },
+    { "map": "index_snapshot", "name": "pieces", "number": 14 },
+    { "map": "index_snapshot", "name": "required_schema", "number": 15 },
+    { "map": "snapshot_piece", "name": "first_path", "number": 0 },
+    { "map": "snapshot_piece", "name": "generation", "number": 1 },
+    { "map": "snapshot_piece", "name": "digest", "number": 2 },
+    { "map": "snapshot_piece", "name": "entry_count", "number": 3 },
+    { "map": "index_snapshot_piece", "name": "master_key_epoch", "number": 0 },
+    { "map": "index_snapshot_piece", "name": "schema", "number": 1 },
+    { "map": "index_snapshot_piece", "name": "containers", "number": 2 },
+    { "map": "index_snapshot_piece", "name": "entries", "number": 3 }
   ]
 }
