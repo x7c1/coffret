@@ -39,7 +39,7 @@ export interface UnlockOffer {
  * Drawn in the screen's quiet colours and not in a refusal's: a lock is the
  * Library keeping its files safe while nobody uses it, and nothing went wrong.
  * What the last press came to stands under the button — the server's word
- * that the app is asking for the Passphrase in its own window, or, from a
+ * to enter the Passphrase in the app's Passphrase window, or, from a
  * server with no window to bring forward, what refused the press, which says
  * to start the server again — so that pressing it is never met with nothing.
  * That refusal is drawn quietly too: it is how this server is unlocked, not a

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   addFiles,
@@ -1541,9 +1541,12 @@ describe('the locked Library', () => {
     vi.mocked(getLibraryTotals).mockImplementation(refusal);
     vi.mocked(getFolders).mockImplementation(refusal);
     vi.mocked(getListing).mockImplementation(refusal);
-    // The page asks for the unlock on its own too; the app is asked, and the
+    // A press of Unlock is answered: the app's window is open, and the
     // Passphrase is not typed yet.
-    vi.mocked(askToUnlock).mockResolvedValue({ library: 'locked', message: 'asking in the app' });
+    vi.mocked(askToUnlock).mockResolvedValue({
+      library: 'locked',
+      message: "enter the Passphrase in the Coffret app's Passphrase window",
+    });
   }
 
   /** The Passphrase typed in the app's own window: the server answers again. */
@@ -1585,6 +1588,39 @@ describe('the locked Library', () => {
 
     expect(screen.queryAllByText(/the Library is locked/)).toEqual([]);
     expect(document.body.textContent).not.toMatch(/\btab\b/i);
+  });
+
+  // DK-1: the lock lands under a page somebody is looking at. The screen turns
+  // to its locked state and asks nothing: the Passphrase window comes forward
+  // only when Unlock is pressed, and the press is the one ask.
+  it('asks for no unlock when the lock lands in front of somebody, until Unlock is pressed', async () => {
+    answers = library({ '': ['comics/'] });
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    onTestFinished(() => focused.mockRestore());
+    render(<App />);
+    await tree().findByTitle('comics');
+
+    // Away while the lock lands, then back: coming back in front asks what
+    // the server is doing, and hears the lock.
+    focused.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    lockedServer();
+    focused.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    const main = await tree().findByRole('button', { name: UNLOCK });
+    expect(screen.getByRole('heading', { name: LOCKED_HEADING })).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(askToUnlock).not.toHaveBeenCalled();
+
+    fireEvent.click(main);
+    await waitFor(() => expect(askToUnlock).toHaveBeenCalledTimes(1));
+    expect(await tree().findByText("enter the Passphrase in the Coffret app's Passphrase window")).toBeTruthy();
   });
 
   // Either Unlock asks the server for the unlock; once the server holds the

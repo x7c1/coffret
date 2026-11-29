@@ -102,9 +102,11 @@ export interface Residency {
  *   opened in *open* mode, and closing it quits.
  * - Once one is served, the explorer has a window of its own and the
  *   Passphrase window is hidden, not closed. It comes back in *unlock* mode
- *   when the explorer asks for the Library to be unlocked — a press of
- *   *Unlock*, or the page seeing the idle lock — or the tray's *Unlock…* is
- *   chosen, and goes again once the Library is unlocked. Closing it only
+ *   only when the person asks for it — a press of *Unlock* in the explorer,
+ *   the tray's *Unlock…*, or bringing the explorer back while the Library is
+ *   locked ({@link bringForward}) — and goes again once the Library is
+ *   unlocked. The idle lock alone brings nothing forward: the explorer shows
+ *   it in its locked state (spec: DK-1). Closing the Passphrase window only
  *   hides it. Closing the explorer's window hides it too, where the app stays
  *   resident ({@link explorerCloses}).
  * - A Passphrase window whose token the door ended after its last refused
@@ -174,7 +176,7 @@ export class Desktop {
   /**
    * What closing the Passphrase window comes to: before a Library is served
    * there is nothing else to the app, so it quits; afterwards the window is
-   * only hidden, to come back when the Library locks. While the app is
+   * only hidden, to come back when an unlock is asked for. While the app is
    * quitting the window closes like any other.
    */
   passphraseClosing(event: Closing): void {
