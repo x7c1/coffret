@@ -75,7 +75,7 @@ import {
   type FilterShape,
 } from './filter';
 import { parseHash, sheetOpen, toHash, type ViewState } from './hash';
-import { askForUnlock, lockLanded, lockUnheard, UnlockPrompting, unlockLanded } from './lock';
+import { askForUnlock, lockLanded, lockUnheard, unlockLanded } from './lock';
 import { CatalogNotice } from './CatalogNotice';
 import { ChooseFolder } from './ChooseFolder';
 import { folderToChoose } from './mapping';
@@ -501,27 +501,19 @@ export function App() {
   // front, and the Passphrase is typed there — never here. Only one press at a
   // time, in a ref for the reason the refresh's guard is.
   //
-  // The page also asks on its own, once for each lock and only while somebody
-  // is looking at it; which moments those are is
-  // [`UnlockPrompting`](./lock). The ask it sends is this one, so the button
-  // shows an automatic ask exactly as it shows a press, and what refused
-  // either is what tells the page this server has no window to ask for.
+  // Only a press asks: the locked state is all that says the Library locked,
+  // and the window comes forward when somebody wants the Library again
+  // (spec: DK-1).
   const [unlockAsking, setUnlockAsking] = useState(false);
   const unlocking = useRef(false);
-  const [prompting] = useState(() => new UnlockPrompting());
   const unlock = useCallback(() => {
     if (unlocking.current) {
       return;
     }
     unlocking.current = true;
     setUnlockAsking(true);
-    prompting.pressed();
     void askForUnlock({
-      ask: () =>
-        askToUnlock().catch((thrown: unknown) => {
-          prompting.refused(thrown);
-          throw thrown;
-        }),
+      ask: askToUnlock,
       line: setUnlockSaid,
       trouble: setUnlockRefused,
       recheck: recheckWork,
@@ -529,7 +521,7 @@ export function App() {
       unlocking.current = false;
       setUnlockAsking(false);
     });
-  }, [prompting, recheckWork]);
+  }, [recheckWork]);
   // The one unlock the screen offers, in the two places its locked state
   // offers it — the main area's and the Activity row's — sharing one press.
   const unlockOffer = useMemo(
@@ -544,20 +536,6 @@ export function App() {
   // asked again.
   const locked = custody === 'locked' || refusedLocked;
   useEffect(() => setFilterOpen(!locked), [locked]);
-  useEffect(() => {
-    if (custody !== null && prompting.heard(custody, inFront())) {
-      unlock();
-    }
-  }, [custody, prompting, unlock]);
-  // A region refused as locked is the lock heard as well, and behind the
-  // explorer host the only way it is heard: the host refuses the work answer as
-  // locked like everything else under `/api` (spec: LA-14). Where the work
-  // answer says `locked` too, it is the same lock, and asked about once.
-  useEffect(() => {
-    if (refusedLocked && prompting.heard('locked', inFront())) {
-      unlock();
-    }
-  }, [refusedLocked, prompting, unlock]);
   // Whether the Library has anything this device has not caught up with, which
   // is what draws the sync icon as waiting. Looked at as the page comes up,
   // when the page comes back in front (below), and every few minutes while it
@@ -604,7 +582,7 @@ export function App() {
   // Coming back in front also asks what the server is doing, once. A page with
   // no reader open and nothing in flight asks nothing at the interval, so a
   // lock that landed while the person was away would otherwise not be seen —
-  // and not asked about — until something else asked. The question takes no
+  // nor the screen drawn locked — until something else asked. The question takes no
   // key, so it keeps nothing unlocked (spec: DK-4). And it looks at the remote
   // head, which is when somebody would glance at the sync icon.
   useEffect(() => {
@@ -613,12 +591,8 @@ export function App() {
       const now = inFront();
       const cameBack = now && !wasInFront;
       wasInFront = now;
-      if (prompting.front(now)) {
-        unlock();
-      } else if (cameBack) {
-        recheckWork();
-      }
       if (cameBack) {
+        recheckWork();
         looks.front();
       }
     };
@@ -631,7 +605,7 @@ export function App() {
       window.removeEventListener('focus', looked);
       window.removeEventListener('blur', looked);
     };
-  }, [prompting, unlock, recheckWork, looks]);
+  }, [recheckWork, looks]);
 
   // What is new in the Library, asked for and never caught up with on a timer.
   // The catalog is what every listing comes out of, so a refresh that advanced
@@ -2472,7 +2446,8 @@ function restored(held: TreeState, view: ViewState): TreeState {
 
 /**
  * Whether somebody is looking at this page: shown, and the window it is in
- * holding the focus. What the explorer asks on its own waits for this.
+ * holding the focus. Coming back to it is when the page asks again what the
+ * server is doing.
  */
 function inFront(): boolean {
   return document.visibilityState === 'visible' && document.hasFocus();
