@@ -17,6 +17,6 @@ pub(crate) use columns::{kind_text, spool_state_text, state_text, to_integer};
 
 mod device;
 pub(crate) use device::{
-    attempted_slot, held_parcel, kept_envelope, local_entry, mapping, pending_row, refused_mapping,
-    reservation, reserved_path,
+    attempted_slot, held_parcel, kept_envelope, kept_piece, local_entry, mapping, pending_row,
+    refused_mapping, reservation, reserved_path,
 };

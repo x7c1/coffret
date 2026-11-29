@@ -1164,6 +1164,14 @@ impl Index for RefusingIndex<'_> {
         self.inner.entries_under(prefix).await
     }
 
+    async fn entries_between(
+        &self,
+        from: Option<&EntryPath>,
+        before: Option<&EntryPath>,
+    ) -> IndexResult<Vec<EntryLocation>> {
+        self.inner.entries_between(from, before).await
+    }
+
     async fn entry_count(&self) -> IndexResult<u64> {
         self.inner.entry_count().await
     }
@@ -1290,6 +1298,17 @@ impl Index for RefusingIndex<'_> {
         std::collections::BTreeMap<ContainerId, coffret_usecase::device_state::KeptEnvelope>,
     > {
         self.inner.kept_envelopes(containers).await
+    }
+
+    async fn kept_pieces(&self) -> IndexResult<Option<coffret_usecase::device_state::KeptPieces>> {
+        self.inner.kept_pieces().await
+    }
+
+    async fn keep_pieces(
+        &self,
+        list: coffret_usecase::device_state::KeptPieceList,
+    ) -> IndexResult<bool> {
+        self.inner.keep_pieces(list).await
     }
 
     async fn hold_parcel(

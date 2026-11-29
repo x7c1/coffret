@@ -67,6 +67,10 @@ mod library_state;
 // (spec: LA-45).
 mod folder_totals;
 
+// The Index Snapshot pieces this device keeps, and the ranges of them the
+// catalog has changed in, kept beside the catalog (spec: FM-16).
+mod snapshot_pieces;
+
 mod path_prefix;
 
 mod query;

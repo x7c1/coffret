@@ -221,6 +221,14 @@ impl Index for InMemoryIndex {
         Ok(self.locked().kept_envelopes(containers))
     }
 
+    async fn kept_pieces(&self) -> IndexResult<Option<crate::device_state::KeptPieces>> {
+        Ok(self.locked().kept_pieces())
+    }
+
+    async fn keep_pieces(&self, list: crate::device_state::KeptPieceList) -> IndexResult<bool> {
+        Ok(self.locked().keep_pieces(list))
+    }
+
     async fn hold_parcel(&self, parcel: crate::device_state::HeldParcel) -> IndexResult<()> {
         self.locked().hold_parcel(parcel);
         Ok(())

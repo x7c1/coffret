@@ -8,8 +8,9 @@ use coffret_model::{
     ContainerId, ContainerSummary, EntryLocation, EntryPath, IndexCheckpoint, LibraryName,
 };
 use coffret_usecase::device_state::{
-    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
-    LocalObservation, Mapping, PendingRow, Reservation, ReservationId,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope,
+    KeptPieceList, KeptPieces, LocalEntry, LocalObservation, Mapping, PendingRow, Reservation,
+    ReservationId,
 };
 use coffret_usecase::filter::DepositedBook;
 use coffret_usecase::folder_figures::{FolderContents, LibrarySummary, Side};
@@ -20,7 +21,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use tracing::warn;
 
 use crate::error::classify;
-use crate::{device_state, folder_totals, library_state, schema};
+use crate::{device_state, folder_totals, library_state, schema, snapshot_pieces};
 
 /// How long a statement waits for another connection to let go of the file.
 ///
@@ -303,6 +304,18 @@ impl Index for SqliteIndex {
         let prefix = prefix.cloned();
         self.read("reading a subtree's Entries", move |connection| {
             library_state::entries_under(connection, prefix.as_ref())
+        })
+        .await
+    }
+
+    async fn entries_between(
+        &self,
+        from: Option<&EntryPath>,
+        before: Option<&EntryPath>,
+    ) -> IndexResult<Vec<EntryLocation>> {
+        let (from, before) = (from.cloned(), before.cloned());
+        self.read("reading a range of Entries", move |connection| {
+            library_state::entries_between(connection, from.as_ref(), before.as_ref())
         })
         .await
     }
@@ -607,6 +620,21 @@ impl Index for SqliteIndex {
         let containers = containers.clone();
         self.read("reading the kept Key Envelopes", move |connection| {
             device_state::kept_envelopes(connection, &containers)
+        })
+        .await
+    }
+
+    async fn kept_pieces(&self) -> IndexResult<Option<KeptPieces>> {
+        self.read(
+            "reading the kept Index Snapshot pieces",
+            snapshot_pieces::kept_pieces,
+        )
+        .await
+    }
+
+    async fn keep_pieces(&self, list: KeptPieceList) -> IndexResult<bool> {
+        self.write("keeping the Index Snapshot pieces", move |connection| {
+            snapshot_pieces::keep_pieces(connection, &list)
         })
         .await
     }

@@ -253,6 +253,11 @@ pub mod prune;
 // order, by read-modify-replace's carrying rules (spec: PK-8, PK-23).
 pub mod repack;
 
+// Cutting the catalog into Index Snapshot pieces by a boundary rule of this
+// writer's own, and recutting only the ranges the catalog changed in since the
+// pieces this device keeps (spec: FM-16).
+pub mod snapshot_pieces;
+
 mod error;
 pub use error::{Error, Result};
 

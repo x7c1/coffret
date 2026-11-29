@@ -8,8 +8,9 @@ use coffret_model::{
 
 use crate::committed_batch::CommittedBatch;
 use crate::device_state::{
-    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
-    LocalObservation, Mapping, PendingRow, Reservation, ReservationId,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope,
+    KeptPieceList, KeptPieces, LocalEntry, LocalObservation, Mapping, PendingRow, Reservation,
+    ReservationId,
 };
 use crate::filter::{derive_recent_books, DepositedBook};
 use crate::folder_figures::{
@@ -272,6 +273,27 @@ pub trait Index: Send + Sync {
     /// the Entry at that path, if any, together with everything beneath it —
     /// the subtree a device maps a local root to (spec: EP-9).
     async fn entries_under(&self, prefix: Option<&EntryPath>) -> IndexResult<Vec<EntryLocation>>;
+
+    /// Every current Entry from `from` on and before `before`, ordered by
+    /// Entry Path bytes (spec: EP-3); `None` leaves that side open.
+    ///
+    /// The Entries of one range of an Index Snapshot piece, which a checkpoint
+    /// cuts afresh where the range changed (spec: FM-16). The default reads
+    /// every Entry and keeps those in the range; an adapter that keeps the
+    /// Entries in path order reads the range alone.
+    async fn entries_between(
+        &self,
+        from: Option<&EntryPath>,
+        before: Option<&EntryPath>,
+    ) -> IndexResult<Vec<EntryLocation>> {
+        Ok(self
+            .entries_under(None)
+            .await?
+            .into_iter()
+            .filter(|entry| from.is_none_or(|from| entry.path() >= from))
+            .filter(|entry| before.is_none_or(|before| entry.path() < before))
+            .collect())
+    }
 
     /// Every current Entry one Container holds, ordered by entry number.
     ///
@@ -764,6 +786,40 @@ pub trait Index: Send + Sync {
         &self,
         containers: &BTreeSet<ContainerId>,
     ) -> IndexResult<BTreeMap<ContainerId, KeptEnvelope>>;
+
+    /// The pieces of the latest Index Snapshot manifest this device wrote or
+    /// adopted, as [`keep_pieces`](Self::keep_pieces) last kept them, and the
+    /// ranges of them the catalog has changed in since (spec: FM-16).
+    ///
+    /// Every catalog write — [`restore`](Self::restore),
+    /// [`apply`](Self::apply), and so [`refresh`](Self::refresh) — marks, in
+    /// the same atomic operation, the range of the kept list each Entry Path
+    /// it changed falls in ([`KeptPieceList::range_of`]): one it adds, removes,
+    /// renames to or from, or whose Entry or Container a restore replaces with
+    /// another. A refused write marks nothing.
+    ///
+    /// `None` where no list is kept — an Index that has not yet written or
+    /// adopted a manifest, one upgraded from a layout that kept none, or one
+    /// whose list held no piece — which is every range changed: there is no
+    /// piece a checkpoint could list again.
+    ///
+    /// Device state: never in an Index Snapshot (spec: CK-7).
+    async fn kept_pieces(&self) -> IndexResult<Option<KeptPieces>>;
+
+    /// Keeps `list` as this device's piece list in place of the one kept
+    /// before, and clears every mark of a changed range — where the checkpoint
+    /// this Index stands at is the one `list` is of (spec: FM-16).
+    ///
+    /// What a checkpoint does once it has written the manifest of `list`, and
+    /// a catch-up once it has adopted one. Answers whether it kept it. Where
+    /// the catalog stands at another head — another process carried it past
+    /// the manifest's — or at none, nothing is written and the answer is
+    /// `false`: the marks then still say what changed since the list kept
+    /// before, and clearing them would lose the changes past the manifest.
+    /// The check and the write are one atomic operation.
+    ///
+    /// Device state: never in an Index Snapshot (spec: CK-7).
+    async fn keep_pieces(&self, list: KeptPieceList) -> IndexResult<bool>;
 
     /// Records a drop's choice to add its files to `folder` as a Pack, before
     /// any of them has landed, and answers with the reservation's identifier

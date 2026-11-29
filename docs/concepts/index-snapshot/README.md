@@ -96,6 +96,8 @@ have taken — because the two compete for that one position (spec: FM-12).
 
 - upload (an Index Snapshot when the checkpoint policy asks for one: the
   pieces whose ranges changed, then the manifest)
+- cut (the Catalog into pieces, by the writer's own rule; a changed range
+  afresh, at a checkpoint)
 - list (an unchanged piece, in a later checkpoint's manifest)
 - assemble (a manifest and its pieces into the Catalog they hold)
 - restore (the cached Catalog in an Index from an Index Snapshot)

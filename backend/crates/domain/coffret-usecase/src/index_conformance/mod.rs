@@ -97,6 +97,14 @@ pub use paths::{
     the_containers_under_a_prefix_are_reported_once, width_variants_are_two_entry_paths,
 };
 
+mod pieces;
+pub use pieces::{
+    a_recut_reaches_the_pieces_a_cut_from_scratch_does, a_replay_marks_the_ranges_it_changes,
+    a_restore_marks_only_the_ranges_it_changes,
+    no_pieces_are_kept_until_a_list_of_the_checkpoint_is,
+    the_entries_between_two_paths_are_listed_in_order,
+};
+
 mod refusals;
 pub use refusals::{
     a_record_already_applied_is_refused_and_the_checkpoint_stands,
@@ -161,6 +169,11 @@ macro_rules! index_conformance {
             the_envelopes_of_the_generation_the_checkpoint_names_are_kept,
             the_next_generation_replaces_every_kept_envelope,
             a_new_epoch_replaces_every_kept_envelope,
+            no_pieces_are_kept_until_a_list_of_the_checkpoint_is,
+            a_replay_marks_the_ranges_it_changes,
+            a_restore_marks_only_the_ranges_it_changes,
+            the_entries_between_two_paths_are_listed_in_order,
+            a_recut_reaches_the_pieces_a_cut_from_scratch_does,
             a_restore_round_trips_through_a_checkpoint,
             a_restore_replaces_the_whole_catalog,
             a_replay_reaches_what_a_restore_of_the_head_would,
