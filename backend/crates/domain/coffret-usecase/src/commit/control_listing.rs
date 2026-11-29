@@ -193,6 +193,9 @@ impl ControlListing {
             }
             // Filed above, before the handles were looked at.
             (Ok(ControlObjectName::KeyringReplica { .. }), _) | (Err(_), _) => {}
+            // No commit or catch-up reads a piece of an Index Snapshot yet, and
+            // none is listed under the prefixes they walk (spec: FM-12).
+            (Ok(ControlObjectName::IndexSnapshotPiece { .. }), _) => {}
         }
         self.handles.insert(name, object_ref);
         Ok(())

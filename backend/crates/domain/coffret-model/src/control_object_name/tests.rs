@@ -6,7 +6,15 @@ use crate::testing::generation;
 
 /// Every control-object kind, so a pairing the admission table leaves out
 /// is a pairing a test still visits.
-const ALL_KINDS: [ControlObjectKind; 4] = ControlObjectKind::ALL;
+const ALL_KINDS: [ControlObjectKind; 5] = ControlObjectKind::ALL;
+
+/// A piece digest: 64 lowercase hex characters.
+const PIECE_DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn piece(number: u64) -> ControlObjectName {
+    ControlObjectName::index_snapshot_piece(generation(number), PIECE_DIGEST)
+        .expect("64 lowercase hex characters are a piece digest")
+}
 
 fn keyring(index: u16, count: u16) -> ControlObjectName {
     ControlObjectName::keyring_replica(
@@ -18,8 +26,9 @@ fn keyring(index: u16, count: u16) -> ControlObjectName {
 }
 
 // FM-12: control objects are named `head-<generation>.cfrt`,
-// `idx-<generation>.cfrt`, and
-// `key-<generation>-<set_digest>-r<index>-of-<count>.cfrt`.
+// `idx-<generation>.cfrt`,
+// `key-<generation>-<set_digest>-r<index>-of-<count>.cfrt`, and
+// `piece-<generation>-<digest>.cfrt`.
 #[test]
 fn names_match_the_forms_the_rule_defines() {
     assert_eq!(
@@ -31,6 +40,9 @@ fn names_match_the_forms_the_rule_defines() {
         "idx-4.cfrt"
     );
     assert_eq!(keyring(1, 3).to_string(), "key-12-a1b2-r1-of-3.cfrt");
+    assert_eq!(piece(4).to_string(), format!("piece-4-{PIECE_DIGEST}.cfrt"));
+    assert_eq!(piece(4).piece_digest(), Some(PIECE_DIGEST));
+    assert_eq!(piece(4).generation(), generation(4));
 }
 
 // FM-12, FM-13: the successor of a head takes the head's generation plus 1,
@@ -60,6 +72,8 @@ fn every_form_round_trips() {
         ControlObjectName::index_snapshot(generation(9)),
         keyring(0, 1),
         keyring(2, 3),
+        piece(0),
+        piece(MAX_FORMAT_INTEGER),
     ];
     for name in names {
         assert_eq!(
@@ -75,6 +89,7 @@ fn single_written_forms_report_replica_zero_of_one() {
     for name in [
         ControlObjectName::head(generation(1)),
         ControlObjectName::index_snapshot(generation(1)),
+        piece(1),
     ] {
         assert_eq!(name.replica(), ReplicaPosition::SINGLE);
         assert_eq!(name.replica().index(), 0);
@@ -85,10 +100,10 @@ fn single_written_forms_report_replica_zero_of_one() {
 
 // FM-12: the admission table — `head-` admits a Journal record or an
 // activation Index Snapshot, `idx-` only an ordinary Index Snapshot, `key-`
-// only a Keyring replica.
+// only a Keyring replica, `piece-` only a piece of an Index Snapshot.
 #[test]
 fn each_name_form_admits_exactly_the_kinds_the_table_lists() {
-    let admitted: [(ControlObjectName, &[ControlObjectKind]); 3] = [
+    let admitted: [(ControlObjectName, &[ControlObjectKind]); 4] = [
         (
             ControlObjectName::head(Generation::FIRST),
             &[
@@ -101,6 +116,7 @@ fn each_name_form_admits_exactly_the_kinds_the_table_lists() {
             &[ControlObjectKind::IndexSnapshot],
         ),
         (keyring(0, 1), &[ControlObjectKind::Keyring]),
+        (piece(0), &[ControlObjectKind::IndexSnapshotPiece]),
     ];
     for (name, kinds) in admitted {
         for kind in ALL_KINDS {
@@ -133,6 +149,8 @@ fn names_outside_the_forms_are_rejected() {
         "key-12-a1b2-r1-of.cfrt",   // no replica count
         "key-12-a1b2-r1-to-3.cfrt", // not the `of` separator
         "key-12-a1b2-1-of-3.cfrt",  // no `r` on the index
+        "piece-4.cfrt",             // no digest
+        "piece-04-ab.cfrt",         // a second spelling of generation 4
         "0011.cfrt",                // a Container, not a control object
     ];
     for name in names {
@@ -161,6 +179,32 @@ fn a_replica_name_with_a_bad_digest_is_refused_for_the_digest() {
     for (name, digest) in names {
         match ControlObjectName::parse(name) {
             Err(Error::InvalidSetDigest { digest: reported }) => {
+                assert_eq!(reported, digest, "the error should quote {name}'s digest");
+            }
+            other => panic!("{name} should be refused for its digest, got {other:?}"),
+        }
+    }
+}
+
+// FM-12: a piece's name carries the 64 lowercase hex characters of a
+// BLAKE3-256 digest and nothing else, so one piece has one name; a name shaped
+// like a piece's with any other digest is refused for the digest.
+#[test]
+fn a_piece_name_with_a_bad_digest_is_refused_for_the_digest() {
+    let short = &PIECE_DIGEST[..62];
+    let upper = PIECE_DIGEST.to_uppercase();
+    let names = [
+        (format!("piece-4-{short}.cfrt"), short.to_owned()),
+        (format!("piece-4-{upper}.cfrt"), upper.clone()),
+        ("piece-4-.cfrt".to_owned(), String::new()),
+        (
+            format!("piece-4-{PIECE_DIGEST}-r0-of-1.cfrt"),
+            format!("{PIECE_DIGEST}-r0-of-1"),
+        ),
+    ];
+    for (name, digest) in names {
+        match ControlObjectName::parse(&name) {
+            Err(Error::InvalidPieceDigest { digest: reported }) => {
                 assert_eq!(reported, digest, "the error should quote {name}'s digest");
             }
             other => panic!("{name} should be refused for its digest, got {other:?}"),
@@ -209,6 +253,12 @@ fn heads_and_snapshots_carry_their_own_prefixes() {
         );
     }
     let replica = keyring(1, 3).to_string();
+    let piece = piece(4).to_string();
+    assert!(
+        piece.starts_with(ControlObjectName::INDEX_SNAPSHOT_PIECE_NAME_PREFIX),
+        "{piece}"
+    );
+    assert!(!ControlObjectName::names_a_head_or_index_snapshot(&piece));
     for prefix in [
         ControlObjectName::HEAD_NAME_PREFIX,
         ControlObjectName::INDEX_SNAPSHOT_NAME_PREFIX,
@@ -239,10 +289,11 @@ fn a_name_that_only_starts_like_a_head_or_snapshot_s_names_neither() {
     }
 }
 
-// FM-3, FM-12: every kind of control object name starts with its kind's
-// prefix, every kind's prefix is among the ones a caller lists control objects
+// FM-3, FM-12: every role a commit and a catch-up read starts with its role's
+// prefix, every such prefix is among the ones a caller lists control objects
 // by, and no Container's name starts with any of them — so walking those
-// prefixes lists every control object and no Container.
+// prefixes lists every control object those runs read and no Container. A
+// piece's prefix is no Container's either, and starts no other role's name.
 #[test]
 fn every_control_object_name_starts_with_one_of_the_listed_prefixes() {
     for name in [
@@ -269,7 +320,18 @@ fn every_control_object_name_starts_with_one_of_the_listed_prefixes() {
     sorted.sort_unstable();
     assert_eq!(sorted, ControlObjectName::NAME_PREFIXES, "in byte order");
 
+    let piece = piece(7);
+    assert_eq!(
+        piece.name_prefix(),
+        ControlObjectName::INDEX_SNAPSHOT_PIECE_NAME_PREFIX
+    );
+    assert!(!ControlObjectName::NAME_PREFIXES.contains(&piece.name_prefix()));
+    for prefix in ControlObjectName::NAME_PREFIXES {
+        assert!(!piece.to_string().starts_with(prefix), "{piece}");
+    }
+
     let container = ContainerId::from_bytes([0xab; 16]).object_name();
+    assert!(!container.starts_with(ControlObjectName::INDEX_SNAPSHOT_PIECE_NAME_PREFIX));
     for prefix in ControlObjectName::NAME_PREFIXES {
         assert!(!container.starts_with(prefix), "{container}");
         assert!(

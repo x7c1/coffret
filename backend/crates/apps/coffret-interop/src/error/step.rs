@@ -40,6 +40,14 @@ pub enum Step {
     ParsingReplicaName,
     /// Digesting a key table.
     DigestingKeyTable,
+    /// Parsing the name a piece of an Index Snapshot is stored under.
+    ParsingPieceName,
+    /// Digesting a piece of an Index Snapshot.
+    DigestingSnapshotPiece,
+    /// Reading a piece of an Index Snapshot against its manifest.
+    ReadingSnapshotPiece,
+    /// Assembling a manifest and its pieces into the Snapshot they hold.
+    AssemblingSnapshot,
     /// Reading a Key Envelope's bytes.
     ReadingKeyEnvelope,
     /// Unwrapping a Container Key from its envelope.
@@ -78,6 +86,10 @@ impl fmt::Display for Step {
             Self::ReadingKeyring => "reading the Keyring",
             Self::ParsingReplicaName => "parsing the replica's name",
             Self::DigestingKeyTable => "digesting the key table",
+            Self::ParsingPieceName => "parsing the piece's name",
+            Self::DigestingSnapshotPiece => "digesting the piece",
+            Self::ReadingSnapshotPiece => "reading the piece against its manifest",
+            Self::AssemblingSnapshot => "assembling the manifest and its pieces",
             Self::ReadingKeyEnvelope => "reading the Key Envelope",
             Self::UnwrappingContainerKey => "unwrapping the Container Key",
             Self::ReadingStoredMasterKey => "reading the stored Master Key",

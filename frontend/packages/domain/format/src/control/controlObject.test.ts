@@ -22,6 +22,8 @@ import { CONTROL_OBJECT_KINDS, type ControlObjectKind } from '../model/kinds.js'
 import { PurposeKey, purposeKeyBytes, purposeOfControlObject } from '../purposeKey.js';
 import {
   MAX_INDEX_SNAPSHOT_LENGTH,
+  MAX_INDEX_SNAPSHOT_MANIFEST_LENGTH,
+  MAX_INDEX_SNAPSHOT_PIECE_LENGTH,
   MAX_JOURNAL_RECORD_LENGTH,
   MAX_KEYRING_LENGTH,
   maxControlObjectLength,
@@ -30,6 +32,7 @@ import {
 } from './ceiling.js';
 import { decodeControlObject } from './decode.js';
 import { encodeControlObject } from './encode.js';
+import { encodeIndexSnapshotManifest, type PieceReference } from './indexSnapshotManifest.js';
 import {
   CONTROL_HEADER_LENGTH,
   encodeControlHeader,
@@ -39,6 +42,7 @@ import {
   formatControlObjectName,
   headName,
   indexSnapshotName,
+  indexSnapshotPieceName,
   keyringReplicaName,
   nameAdmitsKind,
   type ControlObjectName,
@@ -75,12 +79,17 @@ function name(kind: ControlObjectKind): ControlObjectName {
       return indexSnapshotName(GENERATION);
     case 'keyring':
       return keyringReplicaName(GENERATION, SET_DIGEST, ReplicaPosition.of(1, 3));
+    case 'index-snapshot-piece':
+      return indexSnapshotPieceName(GENERATION, PIECE_DIGEST);
   }
 }
 
+/** A piece digest: 64 lowercase hex characters (spec: FM-12). */
+const PIECE_DIGEST = 'c0ffee00'.repeat(8);
+
 /** Every name form FM-12 defines, all at the generation above. */
 function allNameForms(): ControlObjectName[] {
-  return [name('journal'), name('index-snapshot'), name('keyring')];
+  return [name('journal'), name('index-snapshot'), name('keyring'), name('index-snapshot-piece')];
 }
 
 /** A payload body standing in for the fields a kind will carry later. */
@@ -560,7 +569,7 @@ describe('control objects', () => {
     );
 
     const unknownKind = Uint8Array.from(object.bytes);
-    unknownKind[6] = 0x05;
+    unknownKind[6] = 0x06;
     expect(errorCode(() => decodeControlObject(unknownKind, objectName, key('journal')))).toBe(
       'unknown_control_object_kind',
     );
@@ -752,6 +761,66 @@ describe('control-object ceilings', () => {
     ).toBe('control_object_too_long');
   });
 
+  // FM-11, FM-16: a manifest is held to its own 16 MiB, below the ceiling its
+  // kinds take while the whole form is read, so every manifest this package
+  // writes is one a reader of manifests alone still takes. The pieces are named
+  // by long paths so that some eighty thousand of them pass the ceiling.
+  it('refuses to write a manifest past the ceiling of a manifest', () => {
+    const directory = 'd'.repeat(200);
+    const pieces: PieceReference[] = Array.from({ length: 80_000 }, (_, index) => ({
+      firstPath: `${directory}/${String(index).padStart(8, '0')}`,
+      generation: GENERATION,
+      digest: 'a'.repeat(64),
+      entryCount: 1n,
+    }));
+    expect(
+      errorCode(() =>
+        encodeIndexSnapshotManifest({
+          checkpoint: {
+            masterKeyEpoch: MasterKeyEpoch.of(2n),
+            headGeneration: GENERATION,
+            journalGeneration: GENERATION,
+            keyringSegments: [
+              { generation: Generation.of(3n), replicaCount: 3, setDigest: 'beef' },
+            ],
+          },
+          pieces,
+        }),
+      ),
+    ).toBe('control_object_too_long');
+  });
+
+  // FM-13, FM-16: a rotation writes every piece of the new epoch for the
+  // activation Snapshot, so an activation lists no piece an earlier checkpoint
+  // wrote, and an ordinary manifest lists one freely.
+  it('refuses an activation manifest listing an earlier piece', () => {
+    const manifest = {
+      checkpoint: {
+        masterKeyEpoch: MasterKeyEpoch.of(2n),
+        headGeneration: GENERATION,
+        journalGeneration: GENERATION,
+        keyringSegments: [{ generation: Generation.of(3n), replicaCount: 3, setDigest: 'beef' }],
+      },
+      pieces: [
+        {
+          firstPath: 'albums/a.jpg',
+          generation: Generation.of(GENERATION.value - 1n),
+          digest: 'a'.repeat(64),
+          entryCount: 1n,
+        },
+      ],
+    };
+    expect(() => encodeIndexSnapshotManifest(manifest)).not.toThrow();
+    expect(
+      errorCode(() =>
+        encodeIndexSnapshotManifest({
+          ...manifest,
+          activation: { baseHeadGeneration: Generation.of(GENERATION.value - 1n) },
+        }),
+      ),
+    ).toBe('activation_lists_earlier_piece');
+  });
+
   // FM-11: and the reader refuses one it is handed. The refusal there is for
   // agreement rather than memory, for the reason decodeControlObject's
   // documentation gives.
@@ -784,8 +853,14 @@ describe('control-object ceilings', () => {
   // a ceiling can be put in one without spending the half gigabyte these cases
   // must not spend. So the agreement is pinned by reading the constants
   // themselves, which needs no Rust build and no fixtures.
-  it('states the three ceilings the other implementation states', () => {
+  it('states the ceilings the other implementation states', () => {
     const source = readFileSync(RUST_CEILINGS, 'utf8');
+    expect(rustConstant(source, 'MAX_INDEX_SNAPSHOT_MANIFEST_LEN')).toBe(
+      MAX_INDEX_SNAPSHOT_MANIFEST_LENGTH,
+    );
+    expect(rustConstant(source, 'MAX_INDEX_SNAPSHOT_PIECE_LEN')).toBe(
+      MAX_INDEX_SNAPSHOT_PIECE_LENGTH,
+    );
     expect(rustConstant(source, 'MAX_JOURNAL_RECORD_LEN')).toBe(MAX_JOURNAL_RECORD_LENGTH);
     expect(rustConstant(source, 'MAX_INDEX_SNAPSHOT_LEN')).toBe(MAX_INDEX_SNAPSHOT_LENGTH);
     expect(rustConstant(source, 'MAX_KEYRING_LEN')).toBe(MAX_KEYRING_LENGTH);

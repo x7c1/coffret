@@ -31,6 +31,15 @@ pub(crate) const ENTRIES: &str = "entries";
 /// A Keyring's key table, serialized as `mapping` and ordered by Container ID
 /// (spec: FM-17).
 pub(crate) const MAPPING: &str = "mapping";
+/// The live Keyring segments an Index Snapshot's manifest carries, ordered by
+/// generation (spec: FM-16).
+pub(crate) const KEYRING_SEGMENTS: &str = "keyring_segments";
+/// The Keyring segments a Journal record adds, ordered by generation
+/// (spec: FM-15).
+pub(crate) const KEYRING_ADDED: &str = "keyring_added";
+/// The generations of the Keyring segments a Journal record removes, in order
+/// (spec: FM-15).
+pub(crate) const KEYRING_REMOVED: &str = "keyring_removed";
 
 /// Refuses a collection that is not strictly increasing under `compare`.
 ///

@@ -20,16 +20,22 @@ use crate::master_key_epoch::MasterKeyEpoch;
 /// for every reader at once: a checkpoint out of a payload, out of a catalog
 /// row, or out of a replay is built through [`new`](Self::new) or is not built
 /// at all.
+///
+/// `K` is what the checkpoint says about the Keyring. The whole form names one
+/// [`KeyringCommitment`], the whole Keyring; a Snapshot's manifest names the
+/// [`LiveKeyringSegments`](crate::LiveKeyringSegments) whose union is the key
+/// table (spec: FM-16). [`map_keyring`](Self::map_keyring) reads the first as
+/// the second.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IndexCheckpoint {
+pub struct IndexCheckpoint<K = KeyringCommitment> {
     master_key_epoch: MasterKeyEpoch,
     head_generation: Generation,
     journal_generation: Generation,
     next_commit_slot: Option<String>,
-    keyring: KeyringCommitment,
+    keyring: K,
 }
 
-impl IndexCheckpoint {
+impl<K> IndexCheckpoint<K> {
     /// The state an Index stands at, or a refusal where the two generations
     /// stand in an order no commit produces.
     ///
@@ -42,7 +48,7 @@ impl IndexCheckpoint {
         head_generation: Generation,
         journal_generation: Generation,
         next_commit_slot: Option<String>,
-        keyring: KeyringCommitment,
+        keyring: K,
     ) -> Result<Self> {
         if journal_generation > head_generation {
             return Err(Error::CheckpointJournalAheadOfHead {
@@ -69,7 +75,7 @@ impl IndexCheckpoint {
         master_key_epoch: MasterKeyEpoch,
         head_generation: Generation,
         next_commit_slot: Option<String>,
-        keyring: KeyringCommitment,
+        keyring: K,
     ) -> Self {
         Self {
             master_key_epoch,
@@ -109,9 +115,25 @@ impl IndexCheckpoint {
     }
 
     /// The exact Keyring replica set the commit behind this head selected
-    /// (spec: CK-3, CP-10, KL-3).
-    pub const fn keyring(&self) -> &KeyringCommitment {
+    /// (spec: CK-3, CP-10, KL-3), or the live segments whose union is the key
+    /// table (spec: FM-16).
+    pub const fn keyring(&self) -> &K {
         &self.keyring
+    }
+
+    /// The same checkpoint, saying what `map` makes of its Keyring.
+    ///
+    /// For reading the whole form as the segment form: one Keyring tuple is the
+    /// live segments [`LiveKeyringSegments::single`](crate::LiveKeyringSegments::single)
+    /// gives (spec: FM-16).
+    pub fn map_keyring<L>(self, map: impl FnOnce(K) -> L) -> IndexCheckpoint<L> {
+        IndexCheckpoint {
+            master_key_epoch: self.master_key_epoch,
+            head_generation: self.head_generation,
+            journal_generation: self.journal_generation,
+            next_commit_slot: self.next_commit_slot,
+            keyring: map(self.keyring),
+        }
     }
 }
 

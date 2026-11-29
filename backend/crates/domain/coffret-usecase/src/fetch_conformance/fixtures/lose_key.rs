@@ -173,6 +173,7 @@ fn control_bytes(
             ControlObjectKind::Journal => Purpose::ControlJournal,
             ControlObjectKind::IndexSnapshot => Purpose::ControlIndexSnapshot,
             ControlObjectKind::ActivationSnapshot => Purpose::ControlActivationSnapshot,
+            ControlObjectKind::IndexSnapshotPiece => Purpose::ControlIndexSnapshotPiece,
         }),
         payload,
     ))

@@ -160,6 +160,15 @@ pub enum Error {
     },
     /// A Keyring replica is stored under a name that carries no `set_digest`.
     NoSetDigest,
+    /// A piece of an Index Snapshot is stored under a name that carries no
+    /// digest.
+    NoPieceDigest,
+    /// A manifest lists a piece no fixture in the set is stored under
+    /// (spec: FM-16).
+    PieceUnlisted {
+        /// The name the manifest gives the piece.
+        name: String,
+    },
     /// A control payload the generator built names an epoch other than the
     /// one the set is written under.
     EpochDiffers {
