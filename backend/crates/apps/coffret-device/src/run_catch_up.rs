@@ -144,6 +144,7 @@ mod tests {
             grant: None,
             births: Default::default(),
             fetch_memory: Default::default(),
+            filter_memory: Default::default(),
             live: Default::default(),
         }
     }

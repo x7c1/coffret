@@ -140,6 +140,10 @@ impl Index for RefusingIndex {
         self.inner.entry_count().await
     }
 
+    async fn recent_books(&self, most: usize) -> IndexResult<Vec<crate::filter::DepositedBook>> {
+        self.inner.recent_books(most).await
+    }
+
     async fn entries_in(&self, container_id: ContainerId) -> IndexResult<Vec<EntryLocation>> {
         self.inner.entries_in(container_id).await
     }
