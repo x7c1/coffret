@@ -4,6 +4,7 @@ use std::fmt;
 use coffret_model::{ControlObjectName, KeyringCommitment, MasterKeyEpoch, Redacted};
 
 use crate::commit::ShortKeyring;
+use crate::prune::refused_piece::RefusedPiece;
 
 /// Why a prune deleted nothing (spec: CK-5).
 ///
@@ -13,7 +14,9 @@ use crate::commit::ShortKeyring;
 /// whatever the gate decided — a catch-up starts from it as from any other.
 ///
 /// Nothing here is an Entry Path or a local path, so the message and the
-/// redacted form say the same thing (spec: EL-1).
+/// redacted form say the same thing (spec: EL-1): a piece's name is its
+/// generation and its keyed digest (spec: FM-12), and why pieces disagree is
+/// said in its redacted form.
 #[derive(Debug, Clone)]
 pub enum PruneRefusal {
     /// The Library has committed nothing — not even its first head — so there
@@ -51,6 +54,36 @@ pub enum PruneRefusal {
         snapshot: ControlObjectName,
         /// What the read of every position found.
         short: ShortKeyring,
+    },
+    /// The checkpoint is a manifest whose pieces do not make the Snapshot it
+    /// promises: a piece it lists is not on Storage, a piece Storage holds is
+    /// not the one the manifest names, or the pieces, each the one named,
+    /// together make no Snapshot (spec: CK-5, FM-16).
+    ///
+    /// A reader would step over such a manifest (spec: CK-9), so once the
+    /// records were gone the Library would have no checkpoint to restore from.
+    /// A checkpoint this run writes itself has already written again every
+    /// missing piece it can reproduce (spec: CK-8), so what is left is a
+    /// checkpoint of the head another device wrote, or a piece Storage lost
+    /// or damaged after it was written. The prune after the next sync, freeze
+    /// or rename that commits a change writes a checkpoint of the later head
+    /// and rests on that one instead.
+    PiecesUnusable {
+        /// The manifest the run would have rested on.
+        snapshot: ControlObjectName,
+        /// The pieces it lists that Storage does not hold, in the manifest's
+        /// order.
+        missing: Vec<ControlObjectName>,
+        /// The pieces it lists of which no object Storage holds is the piece
+        /// named — one that does not open under the piece purpose key, or
+        /// whose content has another digest or holds another range — each
+        /// with what it was refused for, in the manifest's order.
+        mismatching: Vec<RefusedPiece>,
+        /// Why the pieces, each the one named, make no Snapshot together:
+        /// two of them record one Container differently, or two Entries
+        /// across them name one Entry. Checked only where no piece is missing
+        /// or mismatching.
+        disagreeing: Option<coffret_format::Error>,
     },
 }
 
@@ -92,14 +125,64 @@ impl fmt::Display for PruneRefusal {
                 short.replicas(),
                 short.generation(),
             ),
+            Self::PiecesUnusable {
+                snapshot,
+                missing,
+                mismatching,
+                disagreeing,
+            } => {
+                write!(f, "the checkpoint {snapshot} ")?;
+                match (missing.is_empty(), mismatching.is_empty()) {
+                    (false, false) => write!(
+                        f,
+                        "lists pieces Storage does not hold ({}) and pieces Storage holds \
+                         that are not the ones it names ({})",
+                        listed(missing),
+                        listed(mismatching.iter().map(|refused| &refused.piece)),
+                    )?,
+                    (false, true) => write!(
+                        f,
+                        "lists pieces Storage does not hold ({})",
+                        listed(missing)
+                    )?,
+                    (true, false) => write!(
+                        f,
+                        "lists pieces Storage holds that are not the ones it names ({})",
+                        listed(mismatching.iter().map(|refused| &refused.piece))
+                    )?,
+                    (true, true) => match disagreeing {
+                        Some(cause) => write!(
+                            f,
+                            "lists pieces that do not make one Snapshot together ({})",
+                            cause.redacted()
+                        )?,
+                        None => f.write_str("lists pieces that do not make its Snapshot")?,
+                    },
+                }
+                f.write_str(
+                    "; the prune after the next sync, freeze or rename that commits a change \
+                     writes a checkpoint of its own",
+                )
+            }
         }
     }
+}
+
+/// Piece names, comma-separated, for a message.
+fn listed<'a>(pieces: impl IntoIterator<Item = &'a ControlObjectName>) -> String {
+    pieces
+        .into_iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl error::Error for PruneRefusal {}
 
 impl Redacted for PruneRefusal {
-    /// Generations, counts and an object name, which is all any variant holds.
+    /// Generations, counts, object names, and the errors a piece was refused
+    /// or the pieces disagreed for in their own redacted form, which is all
+    /// any variant holds.
     fn redacted(&self) -> String {
         match self {
             Self::NothingCommitted => "PruneRefusal::NothingCommitted".to_owned(),
@@ -121,6 +204,24 @@ impl Redacted for PruneRefusal {
                 short.replicas(),
                 short.lost(),
                 short.unfetched(),
+            ),
+            Self::PiecesUnusable {
+                snapshot,
+                missing,
+                mismatching,
+                disagreeing,
+            } => format!(
+                "PruneRefusal::PiecesUnusable(snapshot={snapshot}, missing=[{}], \
+                 mismatching=[{}], disagreeing={})",
+                listed(missing),
+                mismatching
+                    .iter()
+                    .map(|refused| format!("{}: {}", refused.piece, refused.cause.redacted()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                disagreeing
+                    .as_ref()
+                    .map_or_else(|| "none".to_owned(), Redacted::redacted),
             ),
         }
     }

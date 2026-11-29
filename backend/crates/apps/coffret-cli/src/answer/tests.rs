@@ -706,6 +706,10 @@ fn a_prune_answers_what_it_removed_and_what_it_left() {
             "unremoved": [8],
             "removed_replicas": 5,
             "unremoved_replicas": ["key-8-ab12-r2-of-3.cfrt"],
+            "removed_snapshots": 0,
+            "unremoved_snapshots": [],
+            "removed_pieces": 0,
+            "unremoved_pieces": [],
         }),
     );
     assert_eq!(answered["error"], Value::Null);
@@ -740,6 +744,20 @@ fn each_prune_refusal_answers_its_own_kind() {
             },
             "keyring_incomplete",
             "Storage did not hand over 2 of the 3 replicas",
+        ),
+        (
+            PruneRefusal::PiecesUnusable {
+                snapshot: snapshot.clone(),
+                missing: vec![coffret_device::ControlObjectName::parse(&format!(
+                    "piece-4-{}.cfrt",
+                    "a".repeat(64)
+                ))
+                .expect("a piece's name parses")],
+                mismatching: Vec::new(),
+                disagreeing: None,
+            },
+            "pieces_unusable",
+            "lists pieces Storage does not hold (piece-4-",
         ),
     ] {
         let answered = failed("prune", Error::from(PruneError::from(refusal)));

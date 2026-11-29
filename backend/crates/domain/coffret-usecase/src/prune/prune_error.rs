@@ -19,8 +19,9 @@ pub type PruneResult<T> = std::result::Result<T, PruneError>;
 #[derive(Debug)]
 pub enum PruneError {
     /// The run did not come through the commit flow's own steps: the catch-up,
-    /// reading the head, writing or reading the Snapshot, or reading the
-    /// Keyring (spec: CK-9, CK-10, CK-11, KL-1).
+    /// reading the head, writing or reading the Snapshot, reading the
+    /// Keyring, or listing or reading the Snapshot's pieces (spec: CK-9,
+    /// CK-10, CK-11, KL-1, FM-16).
     Commit(CommitError),
     /// The gate refused, and nothing was removed (spec: CK-5).
     ///

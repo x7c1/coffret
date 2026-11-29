@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_format::{
     decode_checkpoint, encode_control_object, encode_index_snapshot_manifest, ControlEncodeRequest,
-    DecodedCheckpoint,
+    DecodedCheckpoint, IndexSnapshotManifest,
 };
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint, JournalRecord,
@@ -220,6 +220,13 @@ pub(crate) struct Checkpointed {
     /// What it records: the head it represents, the last Journal generation it
     /// applies, and the Keyring tuple it depends on (spec: CK-1, CK-3).
     pub(crate) checkpoint: IndexCheckpoint,
+    /// The manifest it is, where it is one; `None` for a whole Snapshot
+    /// (spec: FM-16).
+    ///
+    /// Read alone, without its pieces: whether they are all there is what a
+    /// reader adopting it checks (spec: CK-9), and what `prune`'s gate checks
+    /// before resting on it (spec: CK-5).
+    pub(crate) manifest: Option<IndexSnapshotManifest>,
 }
 
 /// Makes sure the ordinary Snapshot of the head `record` names stands on Storage,
@@ -252,11 +259,12 @@ pub(crate) async fn checkpoint_head(
                 generation = record.generation().get(),
                 "this head is already checkpointed",
             );
-            keep_pieces(index, record, found.pieces).await;
+            keep_pieces(index, record, found.manifest.as_ref().map(kept_pieces)).await;
             return Ok(Checkpointed {
                 object: name,
                 written: false,
                 checkpoint: found.checkpoint,
+                manifest: found.manifest,
             });
         }
     }
@@ -318,6 +326,7 @@ async fn checkpoint(
                     object: name,
                     written: true,
                     checkpoint: recorded,
+                    manifest: Some(manifest),
                 });
             }
             Err(Error::AlreadyExists { .. }) => {
@@ -328,11 +337,13 @@ async fn checkpoint(
                         generation = record.generation().get(),
                         "another device had already checkpointed this head",
                     );
-                    keep_pieces(index, record, found.pieces.or(Some(pieces))).await;
+                    let kept = found.manifest.as_ref().map(kept_pieces);
+                    keep_pieces(index, record, kept.or(Some(pieces))).await;
                     return Ok(Checkpointed {
                         object: name,
                         written: false,
                         checkpoint: found.checkpoint,
+                        manifest: found.manifest,
                     });
                 }
                 // The slot holds nothing, so the refusal decided nothing
@@ -392,8 +403,8 @@ async fn keep_pieces(index: &dyn Index, record: &JournalRecord, pieces: Option<V
 struct Found {
     /// What it records (spec: CK-1, CK-3).
     checkpoint: IndexCheckpoint,
-    /// The pieces it lists, where it is a manifest; none for a whole Snapshot.
-    pieces: Option<Vec<KeptPiece>>,
+    /// The manifest it is, where it is one; none for a whole Snapshot.
+    manifest: Option<IndexSnapshotManifest>,
 }
 
 /// The checkpoint the Snapshot standing at `object` records, if anything stands
@@ -406,7 +417,8 @@ struct Found {
 /// Either form answers (spec: FM-16): a whole Snapshot, or a manifest. A
 /// manifest is read alone, without its pieces: what makes it this head's
 /// checkpoint is the checkpoint it states, and whether its pieces are all
-/// there is what a reader adopting it checks (spec: CK-9). It has to name one
+/// there is what a reader adopting it checks (spec: CK-9), and what `prune`
+/// checks before resting on it (spec: CK-5). It has to name one
 /// live Keyring segment, as `record` names one Keyring tuple (spec: CK-11);
 /// whether that is the tuple `record` selects is `prune`'s gate to judge
 /// (spec: CK-5).
@@ -448,11 +460,9 @@ async fn existing(
             fault: ControlObjectFault::Unopenable(error),
         },
     )?;
-    let (stated, pieces) = match decoded {
+    let (stated, manifest) = match decoded {
         DecodedCheckpoint::Whole(payload) => (payload.content.checkpoint().clone(), None),
-        DecodedCheckpoint::Manifest(manifest) => {
-            (manifest.checkpoint().clone(), Some(kept_pieces(&manifest)))
-        }
+        DecodedCheckpoint::Manifest(manifest) => (manifest.checkpoint().clone(), Some(manifest)),
     };
     let checkpoint =
         whole_keyring_checkpoint(&stated).ok_or_else(|| CommitError::CorruptControlObject {
@@ -461,5 +471,8 @@ async fn existing(
                 count: stated.keyring().segments().len(),
             },
         })?;
-    Ok(Some(Found { checkpoint, pieces }))
+    Ok(Some(Found {
+        checkpoint,
+        manifest,
+    }))
 }

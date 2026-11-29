@@ -354,6 +354,7 @@ fn prune_refusal_kind(refusal: &PruneRefusal) -> &'static str {
         PruneRefusal::NothingCommitted => "nothing_committed",
         PruneRefusal::KeyringNotCommitted { .. } => "keyring_not_committed",
         PruneRefusal::KeyringIncomplete { .. } => "keyring_incomplete",
+        PruneRefusal::PiecesUnusable { .. } => "pieces_unusable",
     }
 }
 

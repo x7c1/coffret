@@ -124,16 +124,23 @@ mod control_object;
 pub(crate) use control_object::fetch_header;
 
 // Reading the pieces a manifest lists, and the one Keyring tuple a Snapshot of
-// either form is held to (spec: FM-16).
+// either form is held to (spec: FM-16). One piece at a time is also what
+// `prune`'s gate reads the checkpoint it rests on with (spec: CK-5).
 mod manifest_pieces;
+pub(crate) use manifest_pieces::read_piece;
 
 // Why the pieces a manifest lists do not make its Snapshot, which steps the
-// manifest over rather than failing the catch-up (spec: CK-9, FM-16).
+// manifest over rather than failing the catch-up (spec: CK-9, FM-16), and
+// refuses a prune resting on it (spec: CK-5).
 mod piece_defect;
+pub(crate) use piece_defect::PieceDefect;
 
 // The pieces of Index Snapshots on Storage, listed under their own prefix for
-// the flows that read or write a manifest (spec: FM-12).
+// the flows that read or write a manifest, and for `prune`, which trashes the
+// ones of a generation at or below the head that the checkpoint it rests on
+// does not list (spec: FM-12, CK-6).
 mod piece_listing;
+pub(crate) use piece_listing::PieceListing;
 
 // Writing the pieces a checkpoint's manifest is about to name (spec: FM-16).
 mod piece_writer;

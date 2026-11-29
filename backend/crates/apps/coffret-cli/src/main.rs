@@ -160,10 +160,12 @@ enum Command {
     /// Makes sure a checkpoint of the head is on Storage, writing one if none
     /// is there, then moves every older Journal record to the provider's
     /// trash; the head itself stays. Once they are gone, every replica of an
-    /// older Keyring generation follows them to the trash. Nothing is removed
-    /// unless that checkpoint names the Keyring the head committed and every
-    /// replica of it is on Storage. Checkpoints, the head's Keyring and files'
-    /// content are never removed.
+    /// older Keyring generation follows them to the trash, and so do the
+    /// older checkpoints and the pieces the head's checkpoint does not list.
+    /// Nothing is removed unless that checkpoint names the Keyring the
+    /// head committed, every replica of it is on Storage, and every piece it
+    /// lists is there and intact. The head's checkpoint, the head's Keyring and
+    /// files' content are never removed.
     ///
     /// It runs only when asked: nothing prunes after a sync, freeze, rename
     /// or checkpoint.

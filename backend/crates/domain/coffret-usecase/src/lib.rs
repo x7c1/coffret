@@ -118,10 +118,12 @@
 //! what the Library has become without bringing any of it over.
 //!
 //! [`prune`] touches no file either, and is the one flow that only takes away:
-//! once the Snapshot of the head stands and the committed Keyring set is
-//! complete, it moves the Journal records that Snapshot covers to the trash,
-//! all but the head itself, and then every replica of the Keyring generations
-//! older than the one the Snapshot records (spec: CK-4, CK-5, CK-6, KL-18).
+//! once the Snapshot of the head stands, the committed Keyring set is
+//! complete and every piece the Snapshot lists is there and intact, it moves
+//! the Journal records that Snapshot covers to the trash, all but the head
+//! itself, then every replica of the Keyring generations older than the one
+//! the Snapshot records, and then the older Snapshots and the pieces it does
+//! not list (spec: CK-4, CK-5, CK-6, KL-18).
 //!
 //! Behind the `conformance` feature, the `conformance`, `index_conformance`,
 //! `spool_conformance`, `mapped_roots_conformance`, `destinations_conformance`,

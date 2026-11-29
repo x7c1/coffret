@@ -673,6 +673,10 @@ fn prune_answers_the_checkpoint_it_rested_on_and_what_it_removed() {
                     "unremoved": [],
                     "removed_replicas": 0,
                     "unremoved_replicas": [],
+                    "removed_snapshots": 0,
+                    "unremoved_snapshots": [],
+                    "removed_pieces": 0,
+                    "unremoved_pieces": [],
                 },
                 "error": null,
                 "findings": [],
@@ -688,7 +692,7 @@ fn prune_answers_the_checkpoint_it_rested_on_and_what_it_removed() {
     assert_eq!(
         stdout(&output),
         "checkpoint idx-0.cfrt was already there, removed no Journal record, kept head 0, \
-         trashed no superseded Keyring replica\n",
+         trashed no superseded Keyring replica, trashed no older checkpoint and no unused piece\n",
     );
 }
 
@@ -711,7 +715,8 @@ fn prune_help_says_what_it_removes_and_that_it_runs_only_when_asked() {
         "Remove the Journal records the checkpoint of the Library's head covers",
         "the head itself stays",
         "every replica of an older Keyring generation",
-        "Checkpoints, the head's Keyring and files' content are never removed",
+        "older checkpoints and the pieces the head's checkpoint does not list",
+        "The head's checkpoint, the head's Keyring and files' content are never removed",
         "It runs only when asked",
         "--passphrase-stdin",
     ] {

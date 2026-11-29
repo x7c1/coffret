@@ -500,7 +500,8 @@ pub use coffret_usecase::freeze::{
     FileAndFolder, FreezeError, FreezeOutcome, FreezePreview, Lapse, Lapsed, SourceChange,
 };
 pub use coffret_usecase::prune::{
-    PruneError, PruneOutcome, PruneRefusal, UnremovedRecord, UnremovedReplica,
+    PruneError, PruneOutcome, PruneRefusal, RefusedPiece, UnremovedRecord, UnremovedReplica,
+    UnremovedSnapshotObject,
 };
 pub use coffret_usecase::rename::{
     RenameError, RenameOutcome, RenamePair, RenamePreview, RenameRefusal, RenamedPath,

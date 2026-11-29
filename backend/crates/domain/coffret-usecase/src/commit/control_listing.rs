@@ -203,6 +203,12 @@ impl ControlListing {
         self.snapshots.contains(&generation)
     }
 
+    /// The generation of every ordinary Snapshot the walk saw, oldest first:
+    /// the heads named by the `idx-` objects (spec: FM-12).
+    pub(crate) fn snapshots(&self) -> impl Iterator<Item = Generation> + '_ {
+        self.snapshots.iter().copied()
+    }
+
     /// Every link of the head chain the walk saw, oldest first.
     ///
     /// By name alone, so a link may be a Journal record or an activation
