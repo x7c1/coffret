@@ -125,8 +125,10 @@ impl ControlObjectName {
     ///
     /// The counterpart of [`HEAD_NAME_PREFIX`](Self::HEAD_NAME_PREFIX) for the
     /// names [`index_snapshot_piece`](Self::index_snapshot_piece) spells. It is
-    /// not among [`NAME_PREFIXES`](Self::NAME_PREFIXES): those are the roles a
-    /// commit and a catch-up list, and no device reads a piece yet.
+    /// not among [`NAME_PREFIXES`](Self::NAME_PREFIXES): those are the roles
+    /// every commit and catch-up lists, and a piece is listed only by a
+    /// checkpoint about to write a manifest and by a catch-up whose walk meets
+    /// one, under this prefix of its own.
     pub const INDEX_SNAPSHOT_PIECE_NAME_PREFIX: &'static str = PIECE_PREFIX;
 
     /// The prefix of every role a commit and a catch-up list control objects
@@ -139,8 +141,10 @@ impl ControlObjectName {
     /// [`name_prefix`](Self::name_prefix) of its role, and every role a commit
     /// or a catch-up reads has its prefix here. A piece of an Index Snapshot
     /// (spec: FM-16) is the one role left out, under
-    /// [`INDEX_SNAPSHOT_PIECE_NAME_PREFIX`](Self::INDEX_SNAPSHOT_PIECE_NAME_PREFIX),
-    /// until a reader that reads pieces lists them.
+    /// [`INDEX_SNAPSHOT_PIECE_NAME_PREFIX`](Self::INDEX_SNAPSHOT_PIECE_NAME_PREFIX):
+    /// it is read by the name a manifest gives it, so only a flow that reads
+    /// or writes a manifest lists the pieces, and the others pay nothing for
+    /// them.
     ///
     /// The order is the one a listing sorted by name walks them in — heads,
     /// then Snapshots, then Keyring replicas — which matters to a reader that

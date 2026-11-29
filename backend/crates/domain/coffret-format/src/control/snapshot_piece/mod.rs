@@ -5,7 +5,7 @@
 //! A piece is its own control-object kind (`0x05`) under a purpose key of its
 //! own (spec: KD-4), stored at `piece-<generation>-<digest>.cfrt`
 //! (spec: FM-12): the generation of the checkpoint that first wrote it, and the
-//! keyed digest of its content ([`digest()`]). It is never rewritten once made,
+//! keyed digest of its content ([`digest()`]). Its content never changes once made,
 //! so a checkpoint that changes nothing in a range lists the piece an earlier
 //! one wrote, and its upload pays only for the ranges that changed.
 //!

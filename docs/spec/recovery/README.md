@@ -17,7 +17,8 @@ Concept background: [Library](../../concepts/library/),
   - Both kinds of Index Snapshot are checkpoint candidates: an ordinary one
     under an `idx-` name and an activation one under a `head-` name carry the
     same checkpoint (CK-1, CK-2, CK-3), so a scan for the newest valid
-    checkpoint considers both (FM-12).
+    checkpoint considers both (FM-12), in either form: a whole Snapshot, or a
+    manifest whose pieces make it valid (CK-9, FM-16).
   - A restore recovers each Entry under its current path, renames included.
     A Container records only the path its Entry was captured under (FM-9);
     the current path is the Journal's and its checkpoint's (FM-15, FM-16), so

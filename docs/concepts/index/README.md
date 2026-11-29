@@ -74,7 +74,10 @@ a mark on each piece whose range the cached Catalog has changed in since. Every
 write of the cached Catalog — a replay, this device's own commit, a restore —
 marks, in the same transaction, the range each Entry Path it changed falls in,
 so a checkpoint cuts afresh only the marked ranges and lists every other piece
-again as it is; keeping a new list clears the marks. Where a piece ends is
+again as it is; keeping a new list clears the marks. A device that adopts a
+manifest keeps its pieces with no range marked; one that adopts a whole
+Snapshot keeps none, which counts every range as changed (spec: CK-9).
+Where a piece ends is
 this device's writer parameter and no part of the format. Like the kept
 envelopes they are this device's alone, and no Index Snapshot carries them as
 such (spec: FM-16, CK-7).

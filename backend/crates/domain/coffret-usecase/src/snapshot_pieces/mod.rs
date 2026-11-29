@@ -2,7 +2,7 @@
 //! ranges that changed (spec: FM-16).
 //!
 //! An Index Snapshot is a manifest listing pieces, each a contiguous range of
-//! Entries in Entry Path order that is never rewritten once made. For a
+//! Entries in Entry Path order whose content never changes once made. For a
 //! checkpoint to upload only what changed, a piece has to stay the same piece
 //! across checkpoints that do not touch its range, which is what the boundary
 //! rule ([`PiecePolicy`]) is for: a piece ends right after an Entry whose path
@@ -37,7 +37,7 @@ mod piece_policy;
 pub use piece_policy::PiecePolicy;
 
 mod recut;
-pub use recut::recut;
+pub use recut::{recut, recut_also_changed};
 
 #[cfg(test)]
 mod tests;

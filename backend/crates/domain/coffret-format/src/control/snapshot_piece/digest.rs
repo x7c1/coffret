@@ -27,7 +27,7 @@ use crate::purpose_key::PurposeKey;
 /// included, and re-encoded deterministically, so a reader digests what a
 /// writer of a later schema wrote and lands on that writer's digest — and two
 /// writers spelling one map differently (a reader takes any valid CBOR spelling,
-/// spec: FM-9) land on one digest. One content therefore has one name.
+/// spec: FM-9) land on one digest. One content therefore has one digest.
 pub fn digest(name_key: &PurposeKey, payload: &ControlPayload) -> Result<String> {
     let key = name_key.require(Purpose::IndexSnapshotPieceName)?;
     let mut remaining = payload.body.as_slice();

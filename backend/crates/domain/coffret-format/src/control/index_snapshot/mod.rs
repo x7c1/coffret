@@ -2,7 +2,7 @@
 //! payload of schema 4 and 5, which carries the whole catalog in one object
 //! (spec: FM-16).
 //!
-//! The form every device writes until the writers move to the manifest and its
+//! The form devices wrote before checkpoints moved to the manifest and its
 //! pieces ([`super::snapshot_manifest`], [`super::snapshot_piece`]), and the
 //! form a reader of the manifest still takes, its one Keyring tuple read as one
 //! live Keyring segment, so that a Library checkpointed before pieces is read

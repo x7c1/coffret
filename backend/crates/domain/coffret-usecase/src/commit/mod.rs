@@ -64,7 +64,8 @@ mod adversarial_store_tests;
 
 mod after_commit;
 // The checkpoint of one head, for `prune` to rest on: the Snapshot already in
-// the head's slot, or the Index written there (spec: CK-8, CK-10, CK-11).
+// the head's slot, or the Index written there as a manifest and its pieces
+// (spec: CK-8, CK-10, CK-11, FM-16).
 pub(crate) use after_commit::{checkpoint_head, Checkpointed};
 
 mod candidate;
@@ -121,6 +122,21 @@ mod control_object;
 // alone: one name form covers a Journal record and an activation Snapshot
 // alike, and `prune` removes only the first (spec: CK-6, FM-12).
 pub(crate) use control_object::fetch_header;
+
+// Reading the pieces a manifest lists, and the one Keyring tuple a Snapshot of
+// either form is held to (spec: FM-16).
+mod manifest_pieces;
+
+// Why the pieces a manifest lists do not make its Snapshot, which steps the
+// manifest over rather than failing the catch-up (spec: CK-9, FM-16).
+mod piece_defect;
+
+// The pieces of Index Snapshots on Storage, listed under their own prefix for
+// the flows that read or write a manifest (spec: FM-12).
+mod piece_listing;
+
+// Writing the pieces a checkpoint's manifest is about to name (spec: FM-16).
+mod piece_writer;
 
 // The name a rename leaves an Entry, which a batch's pending changes act on.
 // It is the crate's rather than the commit's, because a materialization record

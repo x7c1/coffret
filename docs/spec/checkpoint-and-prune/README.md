@@ -85,6 +85,34 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
   *(Form: test for the moments and the failure behaviour; the threshold's value
   is a design decision recorded outside this register; not yet implemented: the
   Snapshot written at epoch activation)*
+  - An ordinary Snapshot is written as a manifest and its pieces (FM-16),
+    pieces first. The device cuts afresh only the ranges its Index marks
+    changed since the pieces it keeps — those of the latest manifest it wrote
+    or adopted (CK-9) — and lists every other kept piece again under its name.
+    It writes each piece the manifest is to list that Storage does not hold,
+    under its content-derived name (FM-12), by unconditional write: a second
+    object under a name that fixes its content is harmless. Only then does it
+    create the manifest, by the conditional create of CK-10, which is the
+    checkpoint. Once the checkpoint stands, the device keeps as its own the
+    pieces of the manifest at the slot — its own, or the same head's found
+    there (CK-11) — or, where the slot holds the same head's whole Snapshot
+    instead, the pieces it has just written, which are on Storage and hold
+    that head's Catalog; and it clears its marks, in one Index operation.
+    That operation keeps nothing and clears nothing where the Catalog no
+    longer stands at that head — another process carried it past — since
+    clearing the marks would lose the changes past it. Pieces not kept cost
+    only uploads: the checkpoint stands, the marks still say what changed
+    since the pieces kept before, and the next checkpoint writes those
+    ranges. A device keeping no pieces writes every piece, which is how a
+    Library checkpointed in the whole form moves to manifests at its next
+    checkpoint. A failed piece or manifest upload leaves the marks in place,
+    so the next qualifying moment writes those ranges. *(Form: test)*
+  - Before creating the manifest, the device lists the pieces on Storage by
+    their name prefix, and writes again, under the same name, any kept piece
+    the manifest is to list that is absent, rebuilt from its unchanged range of
+    the Catalog. It never writes under a piece's name content other than that
+    piece's: a kept piece whose range the Catalog no longer holds as the piece
+    did is cut afresh as a changed range instead. *(Form: test)*
   - A device that has only caught up (CK-9) and finds the Journal since the
     newest checkpoint past the threshold MAY write the current head's
     Snapshot into that head's `snapshot_slot` (CK-10); it is not obliged to.
@@ -111,6 +139,29 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     A length this build cannot address is not stepped over: that is this
     device's own limit rather than anything wrong with the object, and it is
     reported. *(Form: test)*
+  - Either form of Snapshot is a candidate: a whole one, or a manifest
+    (FM-16). A manifest is valid only with its pieces: every piece it lists is
+    found, opens under the piece purpose key, has the digest the manifest names
+    it by, and holds the range the manifest gives it, and the pieces together
+    make one Snapshot (FM-16). A manifest whose pieces fail any of these is
+    stepped over as a candidate that does not open is, a piece whose declared
+    length is past its kind's ceiling (FM-11) included. The pieces are read one
+    at a time and are not held under CK-12's budgets, which bound the records
+    the walk keeps. *(Form: test)*
+  - A device that adopts a manifest keeps its pieces as the ones its next
+    checkpoint lists again (CK-8), with no range marked changed; one that
+    adopts a whole Snapshot keeps none, every range changed, so its next
+    checkpoint writes every piece. *(Form: test)*
+    - Adopting is two Index operations: replacing the Catalog's content with
+      the Snapshot's, then keeping its pieces. A stop between them leaves the
+      pieces kept before, with the ranges the replacement changed marked,
+      which still says what the next checkpoint has to write. Where another
+      process carries the Catalog past the adopted checkpoint in between, the
+      pieces are not kept, for the reason CK-8 gives.
+  - A Snapshot whose `keyring_segments` holds more than one live segment
+    (FM-16) is stepped over as a candidate that does not open is, while this
+    build's Catalog holds one Keyring tuple: it is a checkpoint a later build
+    writes, whose content this one cannot restore.
   - Adopting a Snapshot another device wrote is safe for the same reason
     restoring from one is: it is authenticated under a purpose key derived
     from the Master Key (RV-3), and its checkpoint names the committed
@@ -121,15 +172,17 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     to Storage for it. An Index that has only ever replayed records has
     adopted none, and a replay leaves the recorded checkpoint where it was: it
     is where this Index started, not where it now stands (CK-1).
-  - Each device-side Index operation that writes — adopting a Snapshot,
-    replaying a record, applying this device's own committed batch — is
+  - Each device-side Index operation that writes — replacing the Catalog's
+    content with an adopted Snapshot's, keeping a piece list (CK-8), replaying
+    a record, applying this device's own committed batch — is
     all-or-nothing. An operation interrupted part-way leaves the Index exactly
     as it was rather than half-applied, so a catch-up that failed is simply run
     again.
 - **CK-10.** Each Journal record carries a `snapshot_slot`, reserved by its
   writer before the commit in the same form as a commit slot (CP-2): the one
   place where the ordinary Index Snapshot representing that head is created,
-  by conditional create against it (CP-3). The Snapshot carries that head's
+  by conditional create against it (CP-3) — its manifest, after its pieces
+  (CK-8, FM-16). The Snapshot carries that head's
   generation and is named `idx-<generation>` for it (CP-15, FM-12, FM-13). An
   activation Snapshot is already the full checkpoint of the head it is, so no
   ordinary Snapshot is written for it. *(Form: test)*
@@ -140,13 +193,21 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     meet (FM-12).
 - **CK-11.** Losing that conditional create is not a failure. The loser
   reads the slot back: a valid Index Snapshot there that represents the same
-  head (CK-1, CK-3) means the checkpoint exists and the loser's own upload
-  is done — two Snapshots of one head would be the same checkpoint. Anything
+  head (CK-1, CK-3), a manifest or a whole one (FM-16), means the checkpoint
+  exists and the loser's own upload is done — two Snapshots of one head would
+  be the same checkpoint. A manifest is read back alone: whether its pieces
+  are all there is what a device adopting it checks (CK-9). Anything
   else at the slot is reported as Storage corruption and is neither
   overwritten nor written under another name, because a second name for one
   head would leave readers two checkpoints to choose between. *(Form: test)*
   - A slot holding nothing is not "anything else": the refusal decided
     nothing (CP-3), so the upload is attempted again rather than reported.
+  - A Snapshot of the same head whose `keyring_segments` holds more than one
+    live segment (FM-16) is, while this build's Catalog holds one Keyring
+    tuple, reported as Storage corruption with the number of segments it
+    holds, as anything else at the slot is: every record this build commits
+    names one Keyring tuple (FM-15), so a checkpoint of its head names one
+    too.
 - **CK-12.** A device catching up holds at most 256 decoded control objects,
   and at most 64 MiB of their payloads, out of the walk down the checkpoint
   candidates it makes to find its starting point (CK-9). The walk keeps the
