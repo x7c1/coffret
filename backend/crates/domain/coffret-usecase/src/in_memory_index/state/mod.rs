@@ -6,8 +6,8 @@ use coffret_model::{
 };
 
 use crate::device_state::{
-    AttemptedSlot, BatchId, DeviceTime, HeldParcel, LocalEntry, LocalEntryState, LocalObservation,
-    Mapping, PendingRow, Reservation, ReservationId, SpoolState,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
+    LocalEntryState, LocalObservation, Mapping, PendingRow, Reservation, ReservationId, SpoolState,
 };
 use crate::index_error::{IndexError, IndexResult};
 
@@ -48,6 +48,9 @@ pub(super) struct State {
     /// The parcels this device holds, keyed and so ordered the way the port
     /// answers for them (spec: PK-21).
     held_parcels: BTreeMap<(ContainerId, u64), HeldParcel>,
+    /// What this device keeps of each current Container's key, as the last
+    /// committed Keyring generation it kept left it (spec: KL-19).
+    envelopes: BTreeMap<ContainerId, KeptEnvelope>,
     /// The drops waiting for their Pack, keyed and so ordered by the
     /// identifier each was drawn (spec: PK-17).
     reservations: BTreeMap<ReservationId, Reservation>,
@@ -284,6 +287,37 @@ impl State {
 
     pub(super) fn pending_rows(&self) -> Vec<PendingRow> {
         self.pending_rows.values().cloned().collect()
+    }
+
+    /// Replaces every kept envelope with the ones `envelopes` maps the current
+    /// Containers to, where the checkpoint names its generation (spec: KL-19).
+    pub(super) fn keep_envelopes(&mut self, envelopes: CommittedEnvelopes) -> bool {
+        if !self
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| envelopes.named_by(checkpoint))
+        {
+            return false;
+        }
+        self.envelopes = envelopes
+            .key_table
+            .elements()
+            .iter()
+            .filter(|element| self.containers.contains_key(&element.container_id))
+            .map(|element| (element.container_id, envelopes.kept(element.key)))
+            .collect();
+        true
+    }
+
+    /// The kept envelopes of `containers`, those it keeps any of.
+    pub(super) fn kept_envelopes(
+        &self,
+        containers: &BTreeSet<ContainerId>,
+    ) -> BTreeMap<ContainerId, KeptEnvelope> {
+        containers
+            .iter()
+            .filter_map(|id| self.envelopes.get(id).map(|kept| (*id, *kept)))
+            .collect()
     }
 
     pub(super) fn hold_parcel(&mut self, parcel: HeldParcel) {

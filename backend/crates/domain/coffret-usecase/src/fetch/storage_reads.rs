@@ -9,6 +9,9 @@ pub(super) enum Origin {
     Kept,
     /// Another run was reading it, and this one waited for that read.
     Joined,
+    /// This device's Index keeps it: the envelopes of the committed Keyring
+    /// (spec: KL-19).
+    Device,
 }
 
 impl Origin {
@@ -16,7 +19,7 @@ impl Origin {
     pub(super) fn reads(self) -> u64 {
         match self {
             Self::Read => 1,
-            Self::Kept | Self::Joined => 0,
+            Self::Kept | Self::Joined | Self::Device => 0,
         }
     }
 }

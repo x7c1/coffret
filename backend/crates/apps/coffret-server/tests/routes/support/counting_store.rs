@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +23,12 @@ use super::Asked;
 pub struct CountingStore {
     inner: Arc<dyn ObjectStore>,
     reads: Mutex<Vec<Asked>>,
+    /// The name each object a listing through this store handed back was
+    /// stored under, kept across [`forget`](Self::forget): a process reads
+    /// a replica through the handle its last listing gave it.
+    names: Mutex<BTreeMap<ObjectRef, String>>,
+    /// The name of every object read whole since reads were last forgotten.
+    whole_names: Mutex<Vec<Option<String>>>,
 }
 
 impl CountingStore {
@@ -30,6 +37,8 @@ impl CountingStore {
         Self {
             inner,
             reads: Mutex::new(Vec::new()),
+            names: Mutex::new(BTreeMap::new()),
+            whole_names: Mutex::new(Vec::new()),
         }
     }
 
@@ -39,6 +48,17 @@ impl CountingStore {
     /// rather than the catch-up that got the device to the Library's head.
     pub fn forget(&self) {
         self.locked().clear();
+        lock(&self.whole_names).clear();
+    }
+
+    /// How many reads since were of a Keyring replica, an object whose name
+    /// begins with `key-` (spec: FM-12): what a case about a fetch that opens its
+    /// Containers with the envelopes the device keeps counts (spec: KL-19).
+    pub fn keyring_reads(&self) -> usize {
+        lock(&self.whole_names)
+            .iter()
+            .filter(|name| name.as_deref().is_some_and(|name| name.starts_with("key-")))
+            .count()
     }
 
     /// How many reads asked for a range of an object rather than all of it.
@@ -95,12 +115,23 @@ impl ObjectStore for CountingStore {
             Some(range) => Asked::Range(range.clone()),
             None => Asked::Whole,
         });
+        if range.is_none() {
+            let name = lock(&self.names).get(object).cloned();
+            lock(&self.whole_names).push(name);
+        }
         self.inner.get(object, range).await
     }
 
     async fn list(&self, page: Option<&PageToken>) -> StoreResult<ObjectPage> {
         self.locked().push(Asked::Listed);
-        self.inner.list(page).await
+        let listed = self.inner.list(page).await?;
+        lock(&self.names).extend(
+            listed
+                .objects
+                .iter()
+                .map(|object| (object.object_ref.clone(), object.name.clone())),
+        );
+        Ok(listed)
     }
 
     async fn trash(&self, object: &ObjectRef) -> StoreResult<()> {
@@ -110,4 +141,11 @@ impl ObjectStore for CountingStore {
     async fn purge(&self, object: &ObjectRef) -> StoreResult<()> {
         self.inner.purge(object).await
     }
+}
+
+/// Takes a lock, whatever a holder that panicked left behind it.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

@@ -56,6 +56,11 @@ pub(super) async fn catch_up(
         }
     };
     replaying.landed(CaughtUp::of(&outcome));
+    // A catalog that moved is followed by one read of the committed Keyring,
+    // whose envelopes the device keeps for the fetches after it; what that read
+    // found of the set is said where the reads outside any run say theirs
+    // (spec: KL-15, KL-19, LA-33).
+    state.read_findings.hear(outcome.short, Vec::new());
     // What it came to, and how long the caller waited — the wait for whoever was
     // replaying first included, since that is the time the request took. The
     // generations the catalog moved between are in the flow's own line and not

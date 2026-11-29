@@ -1,11 +1,13 @@
 //! What a server's Entry fetches do not ask Storage again.
 //!
-//! A command line fetches once and catches up, lists, reads the Keyring and
-//! reads the Container's front for that one Entry. A server fetches hundreds of
-//! Entries over one catalog, and none of those answers changes between two of
-//! them — so it keeps the listing its last catch-up walked, the committed key
-//! table, and each Container's front, and reads each again only where it is no
-//! longer true (spec: KL-1, FM-2, PK-20).
+//! A command line fetches once and catches up, lists, and reads the Container's
+//! front for that one Entry. A server fetches hundreds of Entries over one
+//! catalog, and none of those answers changes between two of them — so it
+//! keeps the listing its last catch-up walked and each Container's front, and
+//! reads each again only where it is no longer true (spec: FM-2, PK-20). The
+//! committed Keyring is read by a catch-up that moves the catalog, which keeps
+//! its envelopes on the device, and a fetch opens its Container with the one
+//! kept and reads no replica (spec: KL-1, KL-19).
 //!
 //! Every case here counts what reached Storage, in order: a listing page, a
 //! whole object (a Keyring replica), a Container's header, its meta section,
@@ -17,8 +19,8 @@ use tracing::Level;
 
 use crate::support::{bytes, fill, json as body_of, sync, Asked, Served};
 
-/// How many of the calls were whole-object reads, which is what reading a
-/// Keyring replica is.
+/// How many of the calls were whole-object reads: a Keyring replica, or a
+/// control object a catch-up reads.
 fn whole_reads(asked: &[Asked]) -> usize {
     asked.iter().filter(|asked| **asked == Asked::Whole).count()
 }
@@ -77,9 +79,9 @@ async fn two_containers() -> Served {
     served
 }
 
-// A reader on its second page of an unfetched book: the Container's front and
-// the Keyring were read for the first, the catalog was caught up as the server
-// started, and none of that has changed since. So the one thing asked of
+// A reader on its second page of an unfetched book: the Container's front was
+// read for the first, the catalog was caught up as the server started and its
+// envelopes kept, and none of that has changed since. So the one thing asked of
 // Storage is the parcel the page lies in.
 #[tokio::test]
 async fn a_second_entry_of_one_container_costs_its_parcel_and_nothing_else() {
@@ -113,8 +115,9 @@ async fn a_second_entry_of_one_container_costs_its_parcel_and_nothing_else() {
 }
 
 // A second Container in the same process: its front is new, so it is read —
-// header, then meta section — and then its parcel. The listing and the key
-// table are the same ones the first fetch used.
+// header, then meta section — and then its parcel. The listing is the one the
+// startup catch-up walked, and neither fetch reads the Keyring: both open their
+// Containers with the envelopes that catch-up kept (spec: KL-19).
 #[tokio::test]
 async fn an_entry_of_another_container_reads_its_front_and_parcel_and_no_listing_or_keyring() {
     let served = two_containers().await;
@@ -126,7 +129,8 @@ async fn an_entry_of_another_container_reads_its_front_and_parcel_and_no_listing
         0,
         "the listing the startup catch-up walked is the one used: {first:?}",
     );
-    assert_eq!(whole_reads(&first), 1, "the Keyring, once: {first:?}");
+    assert_eq!(whole_reads(&first), 0, "no Keyring read: {first:?}");
+    assert_eq!(served.keyring_reads(), 0, "{first:?}");
     served.forget_reads();
 
     open(&served, "solo2/two.png", b"two").await;
@@ -138,18 +142,26 @@ async fn an_entry_of_another_container_reads_its_front_and_parcel_and_no_listing
 }
 
 // Another device commits, which names a new Keyring in the head it writes
-// (spec: KL-1). A refresh brings this catalog there, and the next fetch reads
-// the Keyring that head names: the Container it opens is keyed only there, so a
-// fetch that reused the old table could not open it at all.
+// (spec: KL-1). A refresh brings this catalog there, and it is the refresh that
+// reads the Keyring that head names, keeping its envelopes on the device
+// (spec: KL-19): the Container the next fetch opens is keyed only there, and
+// the fetch opens it with the envelope kept, reading no replica.
 #[tokio::test]
-async fn a_catch_up_to_a_new_keyring_has_the_next_fetch_read_it() {
+async fn a_catch_up_to_a_new_keyring_reads_it_and_the_next_fetch_does_not() {
     let served = two_containers().await;
     open(&served, "solo/one.png", b"one").await;
 
     served.commit_elsewhere("solo3/three.png", b"three").await;
+    served.forget_reads();
     let (status, refreshed) = body_of(served.post("/api/refresh").await).await;
     assert_eq!(status, 200);
     assert_eq!(refreshed["advanced"], true);
+    assert_eq!(
+        served.keyring_reads(),
+        1,
+        "the refresh reads the newly committed Keyring: {:?}",
+        served.asked()
+    );
     served.forget_reads();
 
     open(&served, "solo3/three.png", b"three").await;
@@ -159,23 +171,22 @@ async fn a_catch_up_to_a_new_keyring_has_the_next_fetch_read_it() {
         0,
         "the refresh's listing is kept: {asked:?}"
     );
-    assert_eq!(
-        whole_reads(&asked),
-        1,
-        "the newly committed Keyring: {asked:?}"
-    );
+    assert_eq!(served.keyring_reads(), 0, "the envelope kept: {asked:?}");
+    assert_eq!(whole_reads(&asked), 0, "{asked:?}");
 
-    // And kept in its turn: the same table opens the next Container.
+    // And kept for every Container: the next one is opened the same way.
     served.forget_reads();
     open(&served, "solo2/two.png", b"two").await;
     assert_eq!(whole_reads(&served.asked()), 0);
 }
 
-// A lock takes the keys and everything kept beside them (spec: DK-2, DK-4).
-// The unlock starts from nothing, so the first fetch after it reads the
-// Keyring again.
+// A lock takes the keys and everything the process kept beside them
+// (spec: DK-2, DK-4). The envelopes the device keeps are no key: each is sealed
+// under a key derived from the Master Key, which the lock took (spec: FM-14,
+// KL-19), and they stay in the Index. So the first fetch after the unlock opens
+// its Container with the one kept and reads no replica.
 #[tokio::test]
-async fn a_fetch_after_a_lock_reads_the_keyring_again() {
+async fn a_fetch_after_a_lock_opens_its_container_with_the_envelope_kept() {
     let served = two_containers().await;
     open(&served, "solo/one.png", b"one").await;
 
@@ -185,11 +196,13 @@ async fn a_fetch_after_a_lock_reads_the_keyring_again() {
 
     open(&served, "solo2/two.png", b"two").await;
     let asked = served.asked();
-    assert_eq!(whole_reads(&asked), 1, "the Keyring, read again: {asked:?}");
+    assert_eq!(whole_reads(&asked), 0, "no Keyring read: {asked:?}");
+    assert_eq!(served.keyring_reads(), 0, "{asked:?}");
 }
 
-// A fill walking a book: the first Entry's fetch reads the Keyring and the
-// Container's front, and every one after it reads parcels and nothing else.
+// A fill walking a book: the first Entry's fetch reads the Container's front,
+// opening it with the envelope the device keeps (spec: KL-19), and every one
+// after it reads parcels and nothing else.
 #[tokio::test]
 async fn a_fill_moving_through_one_container_reads_only_parcels_after_the_first() {
     let served = Served::library().await;
@@ -216,7 +229,8 @@ async fn a_fill_moving_through_one_container_reads_only_parcels_after_the_first(
 
     let asked = served.asked();
     assert_eq!(listings(&asked), 0, "{asked:?}");
-    assert_eq!(whole_reads(&asked), 1, "the Keyring, once: {asked:?}");
+    assert_eq!(whole_reads(&asked), 0, "no Keyring read: {asked:?}");
+    assert_eq!(served.keyring_reads(), 0, "{asked:?}");
     assert_eq!(
         asked.iter().filter(|asked| asked.is_header()).count(),
         1,
@@ -334,18 +348,40 @@ async fn a_refresh_that_advances_nothing_keeps_a_whole_sets_key_table() {
     assert_eq!(whole_reads(&asked), 0, "no Keyring read: {asked:?}");
 }
 
-// KL-15: a finding is reported while a read still observes the condition, and
-// no longer. The set is found short, then repaired elsewhere under the same
-// commitment — a repair rewrites replicas and leaves the head alone
-// (spec: KL-13, KL-14) — and a refresh is where this process learns of it. The
-// next fetch reads the Keyring again rather than repeating what the first read
-// found.
+/// How many findings the work answer carries beside its runs say the Keyring
+/// is short: what the reads no fill carries said, a catch-up's among them
+/// (spec: KL-15, LA-33).
+async fn short_findings(served: &Served) -> usize {
+    let (_, work) = body_of(served.get("/api/work").await).await;
+    work["findings"].as_array().map_or(0, |findings| {
+        findings
+            .iter()
+            .filter(|finding| finding["reason"] == "keyring_degraded")
+            .count()
+    })
+}
+
+// KL-15: a finding is reported by a run that read the set, and no run reports
+// it without reading. The catch-up to a new head reads the set, finds it short
+// and says so. The set is then repaired elsewhere under the same commitment — a
+// repair rewrites replicas and leaves the head alone (spec: KL-13, KL-14) — and
+// a refresh that advances nothing reads nothing. The fetch after it opens its
+// Container with the envelope kept: it reads no replica, and so does not say
+// the set is short again.
 #[tokio::test]
 async fn a_refresh_after_a_repair_elsewhere_stops_the_short_finding() {
     let served = two_containers().await;
-    let lost = served.degrade_the_keyring().await;
+    let lost = served.catch_up_to_a_degraded_keyring().await;
+    assert_eq!(
+        short_findings(&served).await,
+        1,
+        "the catch-up's read finds it short"
+    );
     open(&served, "solo/one.png", b"one").await;
-    assert!(says_short(&served).await, "the first read finds it short");
+    assert!(
+        !says_short(&served).await,
+        "a fetch that read no replica says nothing of the set",
+    );
 
     served.put_back(lost).await;
     let (status, refreshed) = body_of(served.post("/api/refresh").await).await;
@@ -355,24 +391,29 @@ async fn a_refresh_after_a_repair_elsewhere_stops_the_short_finding() {
 
     open(&served, "solo2/two.png", b"two").await;
     let asked = served.asked();
-    assert_eq!(whole_reads(&asked), 1, "the Keyring, read again: {asked:?}");
-    assert!(
-        !says_short(&served).await,
-        "and found whole, so not said short again",
+    assert_eq!(served.keyring_reads(), 0, "no replica read: {asked:?}");
+    assert!(!says_short(&served).await, "and so not said short again",);
+    assert_eq!(
+        short_findings(&served).await,
+        1,
+        "nothing beyond what the catch-up said"
     );
 }
 
 // The repair this device makes itself: a sync examines the committed set and
 // repairs it before it commits (spec: KL-11, KL-13). Its commit is refused
-// after that, so the commitment stays where it was with the set whole again,
-// and the next fetch learns so by reading it rather than repeating the finding
-// the key table was kept with.
+// after that, so the commitment stays where it was with the set whole again.
+// The finding came from the catch-up that read the set short; the fetch after
+// the repair reads no replica and does not repeat it.
 #[tokio::test]
 async fn a_sync_that_repaired_the_set_stops_the_short_finding() {
     let served = two_containers().await;
-    served.degrade_the_keyring().await;
-    open(&served, "solo/one.png", b"one").await;
-    assert!(says_short(&served).await, "the first read finds it short");
+    served.catch_up_to_a_degraded_keyring().await;
+    assert_eq!(
+        short_findings(&served).await,
+        1,
+        "the catch-up's read finds it short"
+    );
 
     served.refuse_commits();
     served.upload("albums", &[("late.jpg", b"late")]).await;
@@ -387,27 +428,27 @@ async fn a_sync_that_repaired_the_set_stops_the_short_finding() {
 
     open(&served, "solo2/two.png", b"two").await;
     let asked = served.asked();
-    assert_eq!(whole_reads(&asked), 1, "the Keyring, read again: {asked:?}");
-    assert!(
-        !says_short(&served).await,
-        "and found whole, so not said short again",
-    );
+    assert_eq!(served.keyring_reads(), 0, "no replica read: {asked:?}");
+    assert!(!says_short(&served).await, "and so not said short again",);
 }
 
-// A sync repairs the set and forgets the key table while a fetch that read the
-// set before the repair is still on its way (spec: KL-13). What that fetch read
-// is not kept when it gets there, so it does not put the finding back: the
-// next fetch reads the set again and finds it whole (spec: KL-15).
+// A catch-up's read of the set spans a sync that repairs it (spec: KL-13): the
+// read is held inside Storage while the sync runs around it, examining and
+// repairing the set and then refused its commit so the commitment stays where
+// it was. The catch-up reports only what its read finds, which is the set as
+// the repair left it, so no short finding is said; and the fetch after it opens
+// its Container with the envelopes that catch-up kept, reading no replica and
+// saying nothing of the set (spec: KL-15, KL-19).
 #[tokio::test]
 async fn a_fetch_overlapping_a_repairing_sync_does_not_bring_the_degraded_finding_back() {
     let served = two_containers().await;
+    served.commit_elsewhere("elsewhere/new.png", b"new").await;
     served.degrade_the_keyring().await;
 
-    // The fetch's read of the set waits inside Storage while the sync runs
-    // around it, examining and repairing the set and then refused its commit
-    // so the commitment stays where it was.
-    served.hold_next_whole_read();
-    let (answer, ()) = tokio::join!(served.get("/api/file?path=solo/one.png"), async {
+    // The refresh's catch-up replays the new head and then reads the Keyring
+    // it names; that read waits inside Storage.
+    served.hold_next_keyring_read();
+    let (answer, ()) = tokio::join!(served.post("/api/refresh"), async {
         while served.held_reads() == 0 {
             tokio::task::yield_now().await;
         }
@@ -417,22 +458,26 @@ async fn a_fetch_overlapping_a_repairing_sync_does_not_bring_the_degraded_findin
         served.release_storage();
     });
     assert_eq!(answer.status(), 200);
-    assert_eq!(bytes(answer).await, b"one");
-    served.fill_idle().await;
     let (_, work) = body_of(served.get("/api/work").await).await;
     assert_eq!(
         sync(&work)["status"],
         "stopped",
         "the commit was refused after the repair: {work}",
     );
+    assert_eq!(
+        short_findings(&served).await,
+        0,
+        "the catch-up read the set as the repair left it: {work}",
+    );
     served.forget_reads();
 
+    open(&served, "solo/one.png", b"one").await;
     open(&served, "solo2/two.png", b"two").await;
     let asked = served.asked();
-    assert_eq!(whole_reads(&asked), 1, "the Keyring, read again: {asked:?}");
+    assert_eq!(served.keyring_reads(), 0, "no replica read: {asked:?}");
     assert!(
         !says_short(&served).await,
-        "and found whole, so not said short again",
+        "and found whole, so never said short",
     );
 }
 
@@ -447,7 +492,11 @@ async fn after_a_listing_the_first_entry_of_its_container_reads_its_parcel_alone
     assert_eq!(status, 200);
     served.fronts_idle().await;
     let listed = served.asked();
-    assert_eq!(whole_reads(&listed), 1, "the Keyring: {listed:?}");
+    assert_eq!(
+        whole_reads(&listed),
+        0,
+        "no Keyring read: the envelopes are kept (spec: KL-19): {listed:?}"
+    );
     assert_eq!(
         listed.iter().filter(|asked| asked.is_header()).count(),
         1,

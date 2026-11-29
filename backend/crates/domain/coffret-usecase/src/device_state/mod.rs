@@ -6,8 +6,10 @@
 //! Library onto its own folders (spec: EP-9), which Entries it has actually put
 //! on disk (spec: EP-10), what it has spooled and uploaded but not yet
 //! committed (spec: OC-2), which parcels of the Containers it read it still
-//! holds (spec: PK-21), and which dropped files wait to be packed
-//! (spec: PK-17).
+//! holds (spec: PK-21), which dropped files wait to be packed
+//! (spec: PK-17), and the Key Envelope of each current Container, copied from
+//! the committed Keyring so that a fetch opens it without reading the Keyring
+//! again (spec: KL-19).
 //!
 //! None of it is ever uploaded, and a restore leaves all of it untouched
 //! (spec: CK-7). That separation is the point: a laptop mapping `albums/` and a
@@ -25,6 +27,9 @@ pub use device_time::DeviceTime;
 
 mod held_parcel;
 pub use held_parcel::HeldParcel;
+
+mod kept_envelope;
+pub use kept_envelope::{CommittedEnvelopes, KeptEnvelope};
 
 mod local_entry;
 pub use local_entry::LocalEntry;

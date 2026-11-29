@@ -138,6 +138,10 @@ pub(crate) struct CaughtUp {
     /// The newest checkpoint the Library holds, which is what the checkpoint
     /// policy counts the Journal from (spec: CK-8).
     pub(super) newest_checkpoint: Option<Generation>,
+    /// Whether the catalog stands at another head than it did when the
+    /// catch-up began, whoever brought it there: what says the envelopes this
+    /// device keeps may be of a generation it has moved past (spec: KL-19).
+    pub(super) moved: bool,
 }
 
 impl CaughtUp {
@@ -226,11 +230,15 @@ pub(crate) async fn catch_up(
     }
 
     replay(&reading, index, start, newest_head, fetched).await?;
+    // Read afresh rather than taken from what this run applied: another
+    // process over the same catalog may have applied the records first.
+    let reached = index.checkpoint().await?.map(|at| at.head_generation());
 
     Ok(CaughtUp {
         listing,
         head: newest_head.map(ControlHead::at),
         newest_checkpoint,
+        moved: reached != held,
     })
 }
 

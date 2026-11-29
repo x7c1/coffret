@@ -91,6 +91,12 @@ impl Served {
         self.reads.asked()
     }
 
+    /// How many Keyring replicas the served device read since reads were last
+    /// forgotten (spec: KL-19).
+    pub fn keyring_reads(&self) -> usize {
+        self.reads.keyring_reads()
+    }
+
     /// Forgets what was read so far, so a case counts its own reads from here.
     pub fn forget_reads(&self) {
         self.reads.forget();
@@ -138,6 +144,12 @@ impl Served {
     /// [`release_storage`](Self::release_storage), and answers every other.
     pub fn hold_next_whole_read(&self) {
         self.storage.hold_next_whole_read();
+    }
+
+    /// Holds the next read of a Keyring replica until
+    /// [`release_storage`](Self::release_storage), and answers every other.
+    pub fn hold_next_keyring_read(&self) {
+        self.storage.hold_next_keyring_read();
     }
 
     /// Lets the held read go.
@@ -250,6 +262,23 @@ impl Served {
             .await
             .expect("the replica is overwritten");
         LostReplica { name, bytes }
+    }
+
+    /// Commits a file from the other device, mangles the first replica of the
+    /// Keyring generation that commit selected, and has the served device
+    /// catch up to it through a refresh.
+    ///
+    /// The catch-up that moves the catalog reads the committed Keyring to keep
+    /// its envelopes (spec: KL-19), so it is the run that reads the set and
+    /// finds it short, and the work answer's findings are where it says so
+    /// (spec: KL-15, LA-33). `elsewhere/` holds the file, apart from every
+    /// folder a case fills.
+    pub async fn catch_up_to_a_degraded_keyring(&self) -> LostReplica {
+        self.commit_elsewhere("elsewhere/new.png", b"new").await;
+        let lost = self.degrade_the_keyring().await;
+        let answer = self.post("/api/refresh").await;
+        assert_eq!(answer.status(), 200, "the refresh catches up");
+        lost
     }
 
     /// Writes a replica [`degrade_the_keyring`](Self::degrade_the_keyring)

@@ -1276,6 +1276,22 @@ impl Index for RefusingIndex<'_> {
         self.inner.pending_rows().await
     }
 
+    async fn keep_envelopes(
+        &self,
+        envelopes: coffret_usecase::device_state::CommittedEnvelopes,
+    ) -> IndexResult<bool> {
+        self.inner.keep_envelopes(envelopes).await
+    }
+
+    async fn kept_envelopes(
+        &self,
+        containers: &BTreeSet<ContainerId>,
+    ) -> IndexResult<
+        std::collections::BTreeMap<ContainerId, coffret_usecase::device_state::KeptEnvelope>,
+    > {
+        self.inner.kept_envelopes(containers).await
+    }
+
     async fn hold_parcel(
         &self,
         parcel: coffret_usecase::device_state::HeldParcel,

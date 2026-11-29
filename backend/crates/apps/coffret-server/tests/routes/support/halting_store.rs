@@ -77,6 +77,9 @@ pub struct HaltingStore {
     tail_held: watch::Sender<bool>,
     /// Whether the next whole-object read is held, where a case asked for that.
     hold_whole: AtomicBool,
+    /// Whether the next read of a Keyring replica waits, on the same wake as
+    /// the next whole-object read.
+    hold_keyring: AtomicBool,
     /// Whether that read is waiting, and what wakes it — apart from
     /// [`held`](Self::held), so every other read goes on being answered.
     whole_held: watch::Sender<bool>,
@@ -116,6 +119,7 @@ impl HaltingStore {
             hold_within: AtomicU64::new(u64::MAX),
             tail_held: watch::channel(false).0,
             hold_whole: AtomicBool::new(false),
+            hold_keyring: AtomicBool::new(false),
             whole_held: watch::channel(false).0,
             commits_held: watch::channel(false).0,
             held_commits: AtomicUsize::new(0),
@@ -209,6 +213,7 @@ impl HaltingStore {
         self.hold_after.store(usize::MAX, Ordering::SeqCst);
         self.hold_within.store(u64::MAX, Ordering::SeqCst);
         self.hold_whole.store(false, Ordering::SeqCst);
+        self.hold_keyring.store(false, Ordering::SeqCst);
         self.held.send_replace(false);
         self.tail_held.send_replace(false);
         self.whole_held.send_replace(false);
@@ -225,6 +230,15 @@ impl HaltingStore {
     pub fn hold_next_whole_read(&self) {
         self.whole_held.send_replace(true);
         self.hold_whole.store(true, Ordering::SeqCst);
+    }
+
+    /// Holds the next read of a Keyring replica — an object whose name begins
+    /// with `key-` (spec: FM-12) — until [`release`](Self::release), and answers
+    /// every other read as usual, the Journal records a catch-up replays
+    /// before it reads the Keyring among them.
+    pub fn hold_next_keyring_read(&self) {
+        self.whole_held.send_replace(true);
+        self.hold_keyring.store(true, Ordering::SeqCst);
     }
 
     /// Answers the next parcel read with its first `after` bytes, and holds
@@ -326,7 +340,11 @@ impl ObjectStore for HaltingStore {
                 self.parcel_reads.fetch_add(1, Ordering::SeqCst);
             }
         }
-        if range.is_none() && self.hold_whole.swap(false, Ordering::SeqCst) {
+        let held_whole = range.is_none()
+            && (self.hold_whole.swap(false, Ordering::SeqCst)
+                || (object.as_str().starts_with("key-")
+                    && self.hold_keyring.swap(false, Ordering::SeqCst)));
+        if held_whole {
             self.held_reads.fetch_add(1, Ordering::SeqCst);
             let mut waiting = self.whole_held.subscribe();
             while *waiting.borrow_and_update() {

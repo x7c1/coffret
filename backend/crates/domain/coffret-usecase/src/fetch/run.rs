@@ -1,15 +1,18 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use coffret_model::{ContainerId, ContainerKeyStatus, ContainerSummary, KeyEnvelope, KeyTable};
 use tracing::info;
 
-use crate::commit::{catch_up, read_committed};
+use crate::commit::{catch_up, keep_caught_up, read_committed};
+use crate::fetch::container_keys::{container_keys, graver};
 use crate::fetch::fetch_error::{FetchError, FetchResult};
 use crate::fetch::fetch_outcome::FetchOutcome;
 use crate::fetch::fetch_request::FetchRequest;
 use crate::fetch::let_go::{let_go_departed, let_go_parcels};
 use crate::fetch::placement::publish_all;
 use crate::fetch::reading::Reading;
+use crate::fetch::storage_reads::Origin;
 use crate::fetch::surfaced::Surfaced;
 use crate::fetch::target::Target;
 use crate::fetch::{container, select, translate};
@@ -25,8 +28,10 @@ use crate::sync::{complete_after_catch_up, PendingWork};
 /// device's the catch-up found committed (spec: OC-7), relocate this device's
 /// files of Entries a rename gave another path (spec: EP-10), let the mappings
 /// say where each current Entry would go (spec: EP-9), decide per Entry
-/// whether this device may write there (spec: EP-10, EP-11), open the
-/// committed Keyring the caught-up checkpoint names (spec: KL-1, KL-3), fetch
+/// whether this device may write there (spec: EP-10, EP-11), open each needed
+/// Container with the envelope this device keeps of the committed Keyring the
+/// caught-up checkpoint names, reading that Keyring where it keeps none
+/// (spec: KL-1, KL-3, KL-19), fetch
 /// each needed Container once (spec: PK-16), verify what came back twice over
 /// (spec: FM-15, CP-11), and place the files (spec: EP-11).
 ///
@@ -81,6 +86,10 @@ pub async fn fetch_folders(request: FetchRequest<'_>) -> FetchResult<FetchOutcom
     // join replays the whole Journal before the first Container is asked for.
     progress.step(Step::begun(Phase::CatchingUp));
     let caught = catch_up(store, index, keys.control(), &policy.retry).await?;
+    // Where the catalog moved, the envelopes of the generation it reached are
+    // read and kept on this device, which is the read the fetch would
+    // otherwise make below (spec: KL-19).
+    let caught_short = keep_caught_up(store, index, keys.control(), &policy.retry, &caught).await?;
     // A batch of this device's that the catch-up found committed is this
     // device's own before anything is selected, so the files it carried in are
     // not taken for another's standing where their Entries belong. Before the
@@ -118,7 +127,9 @@ pub async fn fetch_folders(request: FetchRequest<'_>) -> FetchResult<FetchOutcom
         surfaced: Vec::new(),
         refused: Vec::new(),
         key_lost: Vec::new(),
-        short: None,
+        // What the catch-up's read of the Keyring found, which is the run's to
+        // report whatever it goes on to fetch (spec: KL-15).
+        short: caught_short,
     };
 
     let Some(checkpoint) = index.checkpoint().await? else {
@@ -145,21 +156,33 @@ pub async fn fetch_folders(request: FetchRequest<'_>) -> FetchResult<FetchOutcom
         return Ok(outcome);
     }
 
-    // Read once for the whole run. One valid replica carries the whole Keyring,
-    // so the count is redundancy and never a quorum (spec: KL-6).
-    // Reported here and not held: a fetch writes nothing, so nothing later in
-    // this run examines the set the key table came from. The finding goes on the
-    // outcome as well, for whoever ran the fetch (spec: KL-15).
-    let (key_table, short) = read_committed(
-        store,
-        keys.control(),
-        &policy.retry,
-        &caught.listing,
-        checkpoint.keyring(),
-    )
-    .await?
-    .reported();
-    outcome.short = short;
+    // Which Containers the run wants, each once however many of its Entries
+    // are wanted (spec: PK-16).
+    let wanted_containers = grouped(selection.wanted);
+    let wanted_ids: BTreeSet<ContainerId> = wanted_containers.keys().copied().collect();
+    // Opened with the envelopes this device keeps of the generation the
+    // checkpoint names, and where it keeps none of some, with the key table
+    // read once for the whole run — one valid replica carries the whole
+    // Keyring, so the count is redundancy and never a quorum (spec: KL-6,
+    // KL-19). A read's finding is reported and not held: a fetch writes
+    // nothing to the Library, so nothing later in this run examines the set
+    // the key table came from. It goes on the outcome as well, for whoever ran
+    // the fetch, together with what the catch-up's own read found: the graver
+    // of the two, since both are about one set (spec: KL-15).
+    let (container_keys, short, _) = container_keys(index, &checkpoint, &wanted_ids, || async {
+        let (key_table, short) = read_committed(
+            store,
+            keys.control(),
+            &policy.retry,
+            &caught.listing,
+            checkpoint.keyring(),
+        )
+        .await?
+        .reported();
+        Ok((Arc::new(key_table), short, Origin::Read))
+    })
+    .await?;
+    outcome.short = graver(outcome.short, short);
     // What every Container of this run is read against, which does not change
     // between them.
     let reading = Reading {
@@ -182,7 +205,6 @@ pub async fn fetch_folders(request: FetchRequest<'_>) -> FetchResult<FetchOutcom
         .map(|container| (container.id, container))
         .collect();
 
-    let wanted_containers = grouped(selection.wanted);
     // Said before the first Container is read, so that a caller showing this
     // has a line up while the first — and perhaps largest — object travels.
     let total = wanted_containers.len();
@@ -192,7 +214,7 @@ pub async fn fetch_folders(request: FetchRequest<'_>) -> FetchResult<FetchOutcom
         let summary = summaries
             .get(&container_id)
             .ok_or(FetchError::ContainerUnreachable { container_id })?;
-        let Some(envelope) = envelope(&key_table, container_id)? else {
+        let Some(envelope) = container_keys.envelope(container_id)? else {
             // Present but unreadable: the ciphertext stays where it is and the
             // Entries are reported rather than fetched (spec: KL-7, KL-17,
             // RV-2, RV-7).

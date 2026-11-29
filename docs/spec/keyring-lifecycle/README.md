@@ -93,7 +93,13 @@ Concept background: [Keyring](../../concepts/keyring/),
     could aim at, and needs none: exclusion matters where two writers would
     write *different* content, and here they cannot.
 - **KL-15.** Replica loss and the repair performed are surfaced to the user
-  as a health event; neither happens silently. *(Form: test)*
+  as a health event, never silently, by a run that read the replica set: a
+  catch-up that reads the committed Keyring (KL-19), the examination before
+  a commit (KL-11), a restore, or a fetch that reads the key table because
+  the device keeps no envelope it may use. A fetch that opens its Containers
+  with envelopes the device keeps (KL-19) reads no replica and so reports no
+  loss; a loss that befell the set since the last read is surfaced by the
+  next run that reads the replicas. *(Form: test)*
   - A run reports as loss only what a read established: a replica missing,
     or read and found invalid (KL-1). Of a position Storage would not hand
     over, it says loss there is not established, since the replica there may
@@ -155,3 +161,36 @@ Concept background: [Keyring](../../concepts/keyring/),
   - A Journal record `prune` left in place still selects the generation it
     committed, so where one is left no generation is disposed of in that run;
     the next `prune` takes both.
+- **KL-19.** A device keeps, in its Index, what the committed Keyring maps
+  each current Container to — its Key Envelope or its key-lost marker
+  (KL-7) — taken from the committed generation its checkpoint names, with
+  that generation and its `master_key_epoch`. A fetch opens a Container with
+  the envelope the device keeps, and reports a Container whose kept entry is
+  the key-lost marker as key-lost (KL-17), without reading the Keyring; where
+  the device keeps nothing for a current Container from the generation its
+  checkpoint names, the fetch reads the committed Keyring (KL-6) and keeps
+  what it read. The replicas on Storage stay the copies a restore, a repair
+  and a commit rely on (KL-6, KL-11, KL-13): what the device keeps is a cache
+  of one committed replica, and nothing a commit, restore or repair decides
+  is taken from it. *(Form: test)*
+  - The device keeps a generation's entries only while its checkpoint names
+    that generation, and replaces every entry it kept when it does: an entry
+    of a Container that left the current set goes, and so does every entry of
+    an earlier epoch at a Master Key rotation (KL-10). Entries of a
+    generation the checkpoint has moved past are not used, even for a
+    Container whose element a later generation carried over unchanged.
+  - A catch-up made on its own, or the one a fetch begins with, that moves
+    the catalog reads the committed Keyring of the head it reached and keeps
+    its entries; a read that fails keeps nothing and fails no catch-up, and
+    the fetch after it reads the Keyring itself. A commit made on the device
+    keeps the entries of the generation it selected. Its finding, where it
+    had to step over a position, is the run's to report as any read's is
+    (KL-15). The catch-up a writing run begins with keeps nothing, so where
+    that run commits nothing the next fetch reads the Keyring itself.
+  - A run that opens its Containers with entries the device keeps reads no
+    replica, so it establishes nothing about the set and reports nothing of
+    it; the read that took the entries reported what it found (KL-15).
+  - The entries are device state: no Index Snapshot carries them and nothing
+    of them reaches Storage (CK-7). An envelope is sealed under a key derived
+    from the Master Key (FM-14), so keeping it on the device keeps no key
+    material in the clear.

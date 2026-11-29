@@ -462,30 +462,24 @@ async fn a_fill_of_something_that_is_not_a_folder_is_refused() {
     );
 }
 
-/// The one finding a fill carries, as the work answer says it.
-fn short_keyring() -> serde_json::Value {
-    json!([{
-        "path": null,
-        "message": "the Library's Keyring is degraded: some of its replicas are missing or \
-                    unreadable. Files still open, and the next run that writes to the Library \
-                    repairs it",
-        "reason": "keyring_degraded",
-    }])
-}
-
-// KL-15: replica loss is never silent, and the person it matters most for is
-// one who only reads. The first Entry a fill fetches steps over the lost
-// replica as it reads the committed Keyring, and the next is opened under the
-// key table the process kept from that read, which carries the same finding;
-// the run says so once — as a finding beside its counts, which neither stops
-// it nor declines anything: the files still open (spec: RV-2). The kept
-// finding lasts only until the process next asks Storage what the Library is:
-// a catch-up or a write run of its own forgets it, and the fetch after that
-// reads the set again (see `remembered.rs`).
+// KL-15: replica loss is never silent, and it is said by the run that read the
+// set. The catch-up that brought this catalog to the head read the committed
+// Keyring to keep its envelopes (spec: KL-19), stepped over the lost replica,
+// and said so in the work answer's own findings, once. The fill after it opens
+// both of its Entries with the envelopes the device keeps: it reads no replica,
+// so it has nothing to report about the set, and the files still open
+// (spec: RV-2).
 #[tokio::test]
-async fn a_fill_whose_fetches_step_over_a_lost_keyring_replica_says_so_once() {
+async fn a_fill_after_a_catch_up_that_stepped_over_a_lost_keyring_replica_reads_no_replica() {
     let served = Served::library().await;
-    served.degrade_the_keyring().await;
+    served.catch_up_to_a_degraded_keyring().await;
+    let (_, caught) = body_of(served.get("/api/work").await).await;
+    assert_eq!(
+        found_reasons(&caught),
+        ["keyring_degraded"],
+        "the catch-up that read the set says it is short: {caught}",
+    );
+    served.forget_reads();
 
     assert_eq!(
         served.post("/api/fill?path=albums/2026").await.status(),
@@ -500,25 +494,33 @@ async fn a_fill_whose_fetches_step_over_a_lost_keyring_replica_says_so_once() {
     assert_eq!(
         (fill["done"].as_u64(), fill["total"].as_u64()),
         (Some(2), Some(2)),
-        "both Entries were opened under the key table read past the lost replica: {work}",
+        "both Entries were opened with the envelopes the device keeps: {work}",
     );
     assert_eq!(declined(fill), Vec::<(String, String)>::new());
     assert_eq!(
         fill["findings"],
-        short_keyring(),
-        "once for the run, although both of its fetches met it: {work}",
+        json!([]),
+        "the fill read no replica, so it reports nothing of the set: {work}",
+    );
+    assert_eq!(served.keyring_reads(), 0, "{:?}", served.asked());
+    assert_eq!(
+        found_reasons(&work),
+        ["keyring_degraded"],
+        "and the catch-up's finding is still said, once: {work}",
     );
 }
 
-// The fetch behind `GET /api/file` placed the one Entry it was asked for, so
-// the fill it arms never fetches that Entry and never reads what that fetch
-// read. `books` holds nothing else, so the fill has nothing of its own to fetch
-// at all — and what the opened file's fetch stepped over is still what its line
-// says, because it is the only line a person who opened that file reads.
+// The fetch behind `GET /api/file` places the one Entry it was asked for, so
+// the fill it arms has nothing of its own to fetch in `books`. Neither of them
+// reads a replica — the Container is opened with the envelope the device keeps
+// — so neither says anything of the set; what the catch-up before them found is
+// said in the work answer's findings, where a person who only opens files reads
+// it (spec: KL-15, KL-19, LA-33).
 #[tokio::test]
-async fn opening_a_file_behind_a_short_keyring_says_so_on_the_fill_it_arms() {
+async fn opening_a_file_after_a_catch_up_that_found_the_keyring_short_reads_no_replica() {
     let served = Served::library().await;
-    served.degrade_the_keyring().await;
+    served.catch_up_to_a_degraded_keyring().await;
+    served.forget_reads();
 
     let answer = served.get("/api/file?path=books/page-001.png").await;
     assert_eq!(answer.status(), 200, "the file still opens (spec: RV-2)");
@@ -532,7 +534,22 @@ async fn opening_a_file_behind_a_short_keyring_says_so_on_the_fill_it_arms() {
         fill["total"], 0,
         "nothing left in the folder to fetch: {work}"
     );
-    assert_eq!(fill["findings"], short_keyring(), "{work}");
+    assert_eq!(fill["findings"], json!([]), "{work}");
+    assert_eq!(served.keyring_reads(), 0, "{:?}", served.asked());
+    assert_eq!(found_reasons(&work), ["keyring_degraded"], "{work}");
+}
+
+/// The reasons of the findings the work answer carries beside its runs.
+fn found_reasons(work: &serde_json::Value) -> Vec<String> {
+    work["findings"]
+        .as_array()
+        .map(|found| {
+            found
+                .iter()
+                .filter_map(|finding| finding["reason"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 // Two books in one Pack: the first page of the second lies in the parcel the

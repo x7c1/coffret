@@ -1,16 +1,16 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_format::unwrap_container_key;
-use coffret_model::{ContainerId, ContainerSummary, KeyTable, Redacted};
+use coffret_model::{ContainerId, ContainerSummary, Redacted};
 use tracing::{debug, info, warn};
 
 use crate::commit::ControlListing;
+use crate::fetch::container_keys::{container_keys, ContainerKeys};
 use crate::fetch::entry_run::{key_table, listed};
 use crate::fetch::fetch_error::{FetchError, FetchResult};
 use crate::fetch::fetch_memory::FetchMemory;
 use crate::fetch::fronts_request::FrontsRequest;
 use crate::fetch::parcel_read::front;
-use crate::fetch::run::envelope;
 use crate::fetch::storage_reads::Origin;
 use crate::library_keys::LibraryKeys;
 use crate::object_store::ObjectStore;
@@ -31,10 +31,11 @@ use crate::retry::RetryPolicy;
 /// and their summaries are looked up by ID — never the subtree they hold
 /// Entries in, however much lies there. A Container kept already costs
 /// nothing, and where every one is, nothing at all is asked of Storage or of
-/// the catalog's checkpoint. Otherwise the listing and the committed key
-/// table come out of the memory as an Entry fetch's would — read and kept
-/// where they are not — and each front is opened under its Container's key
-/// before it is kept, as one read by a fetch is.
+/// the catalog's checkpoint. Otherwise the listing comes out of the memory as
+/// an Entry fetch's would, the envelopes out of what this device keeps, and
+/// the committed key table — read and kept where they are not — only where it
+/// keeps none of some of them (spec: KL-19); each front is opened under its
+/// Container's key before it is kept, as one read by a fetch is.
 ///
 /// A Container whose front cannot be read or will not open is said and passed
 /// over: these reads are ahead of anybody asking, so the fetch that does ask
@@ -71,17 +72,21 @@ pub async fn read_fronts(
     };
     let (listing, listing_origin) =
         listed(store, index, &policy.retry, memory, &checkpoint).await?;
-    let (key_table, _, key_table_origin) = key_table(
-        store,
-        keys,
-        &policy.retry,
-        &listing,
-        checkpoint.keyring(),
-        Some(memory),
-    )
-    .await?;
+    let wanted_ids: BTreeSet<ContainerId> = wanted.iter().copied().collect();
+    let (container_keys, _, key_table_origin) =
+        container_keys(index, &checkpoint, &wanted_ids, || {
+            key_table(
+                store,
+                keys,
+                &policy.retry,
+                &listing,
+                checkpoint.keyring(),
+                Some(memory),
+            )
+        })
+        .await?;
     let summaries: BTreeMap<ContainerId, ContainerSummary> = index
-        .containers_among(&wanted.iter().copied().collect())
+        .containers_among(&wanted_ids)
         .await?
         .into_iter()
         .map(|summary| (summary.id, summary))
@@ -93,7 +98,7 @@ pub async fn read_fronts(
         keys,
         memory,
         listing: &listing,
-        key_table: &key_table,
+        container_keys: &container_keys,
     };
     let mut read = 0;
     for container_id in wanted {
@@ -132,7 +137,7 @@ struct Ahead<'a> {
     keys: &'a LibraryKeys,
     memory: &'a FetchMemory,
     listing: &'a ControlListing,
-    key_table: &'a KeyTable,
+    container_keys: &'a ContainerKeys,
 }
 
 impl Ahead<'_> {
@@ -144,7 +149,7 @@ impl Ahead<'_> {
     /// not read at all.
     async fn front_of(&self, summary: &ContainerSummary) -> FetchResult<bool> {
         let container_id = summary.id;
-        let Some(envelope) = envelope(self.key_table, container_id)? else {
+        let Some(envelope) = self.container_keys.envelope(container_id)? else {
             return Ok(false);
         };
         let object = self

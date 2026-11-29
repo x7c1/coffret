@@ -81,6 +81,37 @@ pub async fn a_key_lost_container_is_reported_and_the_rest_is_fetched(fixture: &
         key_lost,
         "and stays current all the same (spec: KL-17)",
     );
+
+    // The device keeps the marker as a marker: the next fetch reads no
+    // replica and reports the Container exactly as this one did (spec: KL-19).
+    let counting = CountingStore::around(fixture.store());
+    let again = fetch_folders(request(&counting, fixture, &keys, 3))
+        .await
+        .unwrap_or_else(|error| panic!("a second fetch meeting a lost key must succeed: {error}"));
+    assert_eq!(
+        counting.keyring_reads(),
+        0,
+        "the marker kept is what it read"
+    );
+    assert_eq!(again.key_lost, vec![key_lost]);
+    assert_eq!(
+        again.surfaced,
+        vec![Surfaced::KeyLost {
+            path: entry_path("b.jpg"),
+            container_id: key_lost,
+        }],
+    );
+    let page = fetch_entry(entry_request(&counting, fixture, &keys, "b.jpg", 4))
+        .await
+        .unwrap_or_else(|error| panic!("a partial fetch meeting a lost key must succeed: {error}"));
+    assert_eq!(
+        page.fetch,
+        EntryFetch::Surfaced(Surfaced::KeyLost {
+            path: entry_path("b.jpg"),
+            container_id: key_lost,
+        }),
+    );
+    assert_eq!(counting.keyring_reads(), 0);
 }
 
 /// KL-11: a first Keyring replica that will not open costs a read and nothing
@@ -178,7 +209,9 @@ pub async fn a_mangled_first_keyring_replica_falls_back(fixture: &FetchUnderTest
 /// The same set a folder fetch reads through above, met by a reader who opens
 /// one file. Such a reader never writes, so nothing they do repairs the set or
 /// examines it — and the outcome of the run they asked for is the only place
-/// they are told. The Entry is placed all the same (spec: RV-2).
+/// they are told. The read that finds it is the run's own catch-up, which moves
+/// a catalog that had never caught up and reads the committed Keyring to keep
+/// its envelopes (spec: KL-19). The Entry is placed all the same (spec: RV-2).
 pub async fn an_entry_fetch_over_a_short_keyring_says_so(fixture: &FetchUnderTest) {
     let keys = keys();
     map(

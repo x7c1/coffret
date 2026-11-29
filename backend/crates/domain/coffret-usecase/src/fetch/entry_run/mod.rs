@@ -4,7 +4,8 @@ use std::sync::Arc;
 use coffret_model::EntryPath;
 use tracing::info;
 
-use crate::commit::{catch_up, ControlListing};
+use crate::commit::{catch_up, keep_caught_up, ControlListing};
+use crate::fetch::container_keys::{container_keys, graver};
 use crate::fetch::entry_fetch::{EntryFetch, EntryFetchOutcome};
 use crate::fetch::entry_request::FetchEntryRequest;
 use crate::fetch::fetch_error::{FetchError, FetchResult};
@@ -12,7 +13,6 @@ use crate::fetch::fetch_memory::FetchMemory;
 use crate::fetch::let_go::{let_go_departed, let_go_settled};
 use crate::fetch::parcel_read::ParcelRead;
 use crate::fetch::reading::Reading;
-use crate::fetch::run::envelope;
 use crate::fetch::storage_reads::{Origin, StorageReads};
 use crate::fetch::surfaced::Surfaced;
 use crate::fetch::{select, translate};
@@ -50,11 +50,14 @@ pub(super) use listed::listed;
 ///    mappings do not cover is not a path a fetch can place a file at, and a
 ///    path whose local state this device cannot vouch for is a finding rather
 ///    than something to overwrite.
-/// 3. **Open the committed Keyring** (spec: KL-1, KL-3, KL-6) and take the
-///    envelope it maps this Entry's Container to — out of the memory where it
-///    keeps the table read under the commitment the catalog's checkpoint
-///    names. One it records as key-lost is reported unreadable, exactly as a
-///    folder fetch reports it (spec: KL-7, KL-17).
+/// 3. **Take the envelope** of this Entry's Container that this device keeps
+///    of the committed Keyring generation the catalog's checkpoint names
+///    (spec: KL-19). Where it keeps none, **open the committed Keyring**
+///    (spec: KL-1, KL-3, KL-6) and take the envelope it maps the Container to
+///    — out of the memory where it keeps the table read under that
+///    commitment — and keep the table's envelopes on the device. One recorded
+///    as key-lost is reported unreadable, exactly as a folder fetch reports
+///    it (spec: KL-7, KL-17).
 /// 4. **Read the Entry's parcels** (spec: FM-2, FM-5, FM-9, PK-16, PK-19,
 ///    PK-21). A Container is self-describing, so its own front says where
 ///    inside the plaintext stream the Entry sits and so which parcels it
@@ -111,6 +114,9 @@ pub async fn fetch_entry(request: FetchEntryRequest<'_>) -> FetchResult<EntryFet
     } = request;
 
     let mut reads = StorageReads::default();
+    // What a catch-up of this run's own found of the Keyring's set, where it
+    // read it (spec: KL-15).
+    let mut caught_short = None;
     let catalog = match memory {
         None => {
             // The same phases a folder fetch says, in the same order, so a
@@ -119,6 +125,10 @@ pub async fn fetch_entry(request: FetchEntryRequest<'_>) -> FetchResult<EntryFet
             // joined it is still the longest part of the run.
             progress.step(Step::begun(Phase::CatchingUp));
             let caught = catch_up(store, index, keys.control(), &policy.retry).await?;
+            // Where the catalog moved, the envelopes of the generation it
+            // reached are read and kept on this device (spec: KL-19).
+            caught_short =
+                keep_caught_up(store, index, keys.control(), &policy.retry, &caught).await?;
             // A batch of this device's the catch-up found committed is this
             // device's own before the Entry's path is asked about, as in a
             // folder fetch (spec: OC-7, EP-10).
@@ -160,29 +170,45 @@ pub async fn fetch_entry(request: FetchEntryRequest<'_>) -> FetchResult<EntryFet
     let mut selection = select::select(index, destinations, vec![target]).await?;
     if let Some(surfaced) = selection.surfaced.pop() {
         finished(&path, "surfaced", &reads);
-        return Ok(EntryFetchOutcome::of(EntryFetch::Surfaced(surfaced)));
+        // What the catch-up found of the Keyring's set is the run's to report
+        // whatever becomes of the Entry, as a folder fetch reports it
+        // (spec: KL-15).
+        return Ok(EntryFetchOutcome {
+            short: caught_short,
+            ..EntryFetchOutcome::of(EntryFetch::Surfaced(surfaced))
+        });
     }
     let Some(target) = selection.wanted.pop() else {
         finished(&path, "already present", &reads);
-        return Ok(EntryFetchOutcome::of(EntryFetch::AlreadyPresent));
+        return Ok(EntryFetchOutcome {
+            short: caught_short,
+            ..EntryFetchOutcome::of(EntryFetch::AlreadyPresent)
+        });
     };
 
-    let (key_table, short, origin) = key_table(
-        store,
-        keys,
-        &policy.retry,
-        &listing,
-        checkpoint.keyring(),
-        memory,
-    )
-    .await?;
-    reads.key_table(origin);
     let container_id = target.location.container_id;
+    // Opened with the envelope this device keeps of the generation the
+    // checkpoint names, and where it keeps none, with the committed key table
+    // read — out of the memory where it keeps one (spec: KL-19).
+    let (container_keys, short, origin) =
+        container_keys(index, &checkpoint, &BTreeSet::from([container_id]), || {
+            key_table(
+                store,
+                keys,
+                &policy.retry,
+                &listing,
+                checkpoint.keyring(),
+                memory,
+            )
+        })
+        .await?;
+    let short = graver(caught_short, short);
+    reads.key_table(origin);
     // One Container, counted as a folder fetch counts its Containers: said
     // before the parcel read starts, so a caller has a line up while the read
     // travels, and again once the Entry is placed.
     progress.step(Step::new(Phase::Fetching, 0, 1));
-    let Some(envelope) = envelope(&key_table, container_id)? else {
+    let Some(envelope) = container_keys.envelope(container_id)? else {
         // Present but unreadable: the ciphertext stays where it is and the Entry is
         // reported rather than read (spec: KL-7, KL-17, RV-2, RV-7). A Container
         // nothing can open is one fewer to wait for, as a folder fetch counts it.

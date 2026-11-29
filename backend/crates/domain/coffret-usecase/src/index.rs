@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use coffret_model::{
@@ -8,8 +8,8 @@ use coffret_model::{
 
 use crate::committed_batch::CommittedBatch;
 use crate::device_state::{
-    AttemptedSlot, BatchId, DeviceTime, HeldParcel, LocalEntry, LocalObservation, Mapping,
-    PendingRow, Reservation, ReservationId,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
+    LocalObservation, Mapping, PendingRow, Reservation, ReservationId,
 };
 use crate::filter::{derive_recent_books, DepositedBook};
 use crate::folder_figures::{
@@ -45,8 +45,9 @@ use crate::index_error::IndexResult;
 /// - **Device-local** — how this device maps the Library onto its folders
 ///   (spec: EP-9), which Entries it has actually put on disk (spec: EP-10),
 ///   what it has spooled before committing (spec: OC-2), which parcels of
-///   the Containers it read it still holds (spec: PK-21), and which dropped
-///   files wait to be packed (spec: PK-17). None of it is ever
+///   the Containers it read it still holds (spec: PK-21), which dropped
+///   files wait to be packed (spec: PK-17), and the Key Envelope of each
+///   current Container a fetch opens it with (spec: KL-19). None of it is ever
 ///   uploaded, and no Library-wide operation touches it — save that each
 ///   materialization record is kept about the Entry it names
 ///   ([`LocalObservation::entry`]): a rename, replayed or reached through an
@@ -728,6 +729,41 @@ pub trait Index: Send + Sync {
     /// Forgetting one that is not there succeeds, so an interrupted letting go
     /// or shedding is simply run again (spec: OC-8, PK-21).
     async fn let_go_parcel(&self, container_id: ContainerId, index: u64) -> IndexResult<()>;
+
+    /// Keeps, as this device's own, the envelope or key-lost marker `envelopes`
+    /// maps each current Container to, in place of every row kept before —
+    /// where the checkpoint this Index stands at names exactly that committed
+    /// Keyring generation and Master Key epoch (spec: KL-3, KL-19).
+    ///
+    /// Answers whether it kept them. Where the checkpoint names another
+    /// generation — another process caught the catalog up past it, or it is
+    /// one this catalog has not reached — or the Index stands at no committed
+    /// state, nothing is written and the answer is `false`: the rows never name
+    /// a generation the catalog does not stand at, which is what makes one a
+    /// fetch may open a Container with. The check and the write are one atomic
+    /// operation, so a catch-up landing between them cannot leave rows of a
+    /// generation the catalog has moved past.
+    ///
+    /// Every row is replaced, so a Container no longer current loses its row
+    /// and a Master Key rotation, which brings a new epoch, replaces every one
+    /// (spec: KL-10). An element of the key table for a Container the catalog
+    /// does not hold is not kept.
+    ///
+    /// Device state: never in an Index Snapshot (spec: CK-7), and neither
+    /// [`restore`](Self::restore) nor [`apply`](Self::apply) writes it.
+    async fn keep_envelopes(&self, envelopes: CommittedEnvelopes) -> IndexResult<bool>;
+
+    /// What this device keeps of the keys of `containers`, as
+    /// [`keep_envelopes`](Self::keep_envelopes) last kept them (spec: KL-19).
+    ///
+    /// A Container it keeps nothing of is absent from the answer. Each row says
+    /// which generation and epoch it was taken from, and only one taken from
+    /// the generation the checkpoint names opens a Container
+    /// ([`KeptEnvelope::taken_at`]).
+    async fn kept_envelopes(
+        &self,
+        containers: &BTreeSet<ContainerId>,
+    ) -> IndexResult<BTreeMap<ContainerId, KeptEnvelope>>;
 
     /// Records a drop's choice to add its files to `folder` as a Pack, before
     /// any of them has landed, and answers with the reservation's identifier
