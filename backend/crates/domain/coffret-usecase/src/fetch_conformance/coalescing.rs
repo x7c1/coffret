@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use coffret_format::Header;
-use coffret_model::{ContainerId, ObjectRef};
+use coffret_model::{ContainerId, ControlObjectName, ObjectRef};
 use tokio::sync::watch;
 
 use crate::byte_stream::ByteStream;
@@ -38,6 +38,7 @@ use crate::fetch_conformance::fixtures::{
 };
 use crate::in_memory_index::InMemoryIndex;
 use crate::in_memory_store::InMemoryStore;
+use crate::object_info::ObjectInfo;
 use crate::object_page::ObjectPage;
 use crate::object_store::ObjectStore;
 use crate::page_token::PageToken;
@@ -50,7 +51,7 @@ const PAGES: [&str; 2] = ["books/atlas/001.jpg", "books/atlas/002.jpg"];
 /// listing tell them apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
-    /// A walk of the listing, by its first page.
+    /// A walk of the control objects, by its first page.
     Listing,
     /// Any object but the Container: in a fetch over a caught-up catalog,
     /// a replica of the committed Keyring.
@@ -203,6 +204,19 @@ impl ObjectStore for HoldingStore<'_> {
             self.pass(Kind::Listing).await?;
         }
         self.inner.list(page).await
+    }
+
+    async fn list_by_prefix(&self, prefix: &str, page: Option<&PageToken>) -> Result<ObjectPage> {
+        // The walk of the control objects is one walk per control prefix, so
+        // it is counted, and held, at the first page of the first of them.
+        if page.is_none() && prefix == ControlObjectName::NAME_PREFIXES[0] {
+            self.pass(Kind::Listing).await?;
+        }
+        self.inner.list_by_prefix(prefix, page).await
+    }
+
+    async fn objects_named(&self, name: &str) -> Result<Vec<ObjectInfo>> {
+        self.inner.objects_named(name).await
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {

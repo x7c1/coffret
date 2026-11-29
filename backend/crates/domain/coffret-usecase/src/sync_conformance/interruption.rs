@@ -11,6 +11,7 @@ use crate::entry_paths::entry_path;
 use crate::error::Error;
 use crate::index::Index;
 use crate::index_error::IndexError;
+use crate::listing_witness::ListingWitness;
 use crate::object_store::ObjectStore;
 use crate::progress::{Phase, Step};
 use crate::recorded_progress::Recording;
@@ -293,7 +294,8 @@ pub async fn an_upload_killed_before_its_row_named_the_object_is_trashed_by_name
         "and no further than that",
     );
 
-    let outcome = sync_folders(request(store, index, &keys, fixture.fs(), 2))
+    let witness = ListingWitness::around(store);
+    let outcome = sync_folders(request(&witness, index, &keys, fixture.fs(), 2))
         .await
         .expect("a sync after an unrecorded upload must succeed");
 
@@ -308,6 +310,11 @@ pub async fn an_upload_killed_before_its_row_named_the_object_is_trashed_by_name
         "the object the row never named is trashed by name: {:?}",
         outcome.settled,
     );
+    // The listing the run read holds control objects alone, so the handle came
+    // from a lookup of the Container's name (spec: FM-3).
+    assert!(witness.looked_up(abandoned));
+    assert_eq!(witness.unnarrowed_pages(), 0);
+    assert!(witness.listed_containers().is_empty());
     assert!(
         !Library::read(store).await.holds_container(abandoned),
         "no object is left that no record and no row names",

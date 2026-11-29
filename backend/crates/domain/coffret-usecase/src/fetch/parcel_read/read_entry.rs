@@ -51,10 +51,15 @@ impl ParcelRead<'_> {
     ) -> FetchResult<Stroke> {
         let reading = self.reading;
         let container_id = summary.id;
-        let object = summary
-            .object_ref
-            .as_ref()
-            .or_else(|| reading.listing.container(container_id))
+        let object = reading
+            .listing
+            .container_object(
+                reading.store,
+                reading.retry,
+                container_id,
+                summary.object_ref.as_ref(),
+            )
+            .await?
             .ok_or(FetchError::ContainerUnreachable { container_id })?;
         let key = unwrap_container_key(reading.keys.container_wrap(), &container_id, envelope)?;
         let object_len = summary.ciphertext_len.get();
@@ -63,7 +68,7 @@ impl ParcelRead<'_> {
             reading.retry,
             self.memory,
             container_id,
-            object,
+            &object,
             object_len,
             &key,
         )
@@ -94,7 +99,7 @@ impl ParcelRead<'_> {
         let source = Source {
             store: reading.store,
             retry: reading.retry,
-            object,
+            object: &object,
             object_len,
             outline: &outline,
             key: &key,

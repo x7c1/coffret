@@ -53,11 +53,10 @@ pub(crate) async fn rebuild(
     debug_assert_eq!(replacing.table.len(), replacing.deposit_times.len());
     debug_assert!(replacing.keep.iter().any(|keep| *keep));
 
-    let Some(object) = old
-        .object_ref
-        .as_ref()
-        .or_else(|| with.listing.container(old.id))
-        .cloned()
+    let Some(object) = with
+        .listing
+        .container_object(with.store, with.retry, old.id, old.object_ref.as_ref())
+        .await?
     else {
         return Ok(Err(Unverified::Unreachable));
     };

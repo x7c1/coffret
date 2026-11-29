@@ -31,15 +31,15 @@ pub struct ContainerSummary {
     /// recorded.
     ///
     /// The value is the same whichever device reads it, and it is carried as a
-    /// cache so that a fetch needs no listing first (spec: FM-15, FM-16). A
+    /// cache so that a fetch needs no lookup first (spec: FM-15, FM-16). A
     /// Journal record and an Index Snapshot both carry it, so a device holds
     /// whatever the record it replayed or the Snapshot it restored from
     /// recorded; `None` says only that no writer recorded a reference — a
     /// name-keyed Storage, or a writer that had none — and the Container is
     /// then reached by the name its ID gives it (spec: FM-3).
     ///
-    /// It is never evidence of membership: a listing re-derives it, and a device
-    /// that cannot open the object it names falls back to the listing rather
-    /// than failing (spec: FM-15).
+    /// It is never evidence of membership: a lookup of the name re-derives it,
+    /// and a device that cannot open the object it names falls back to the
+    /// lookup rather than failing (spec: FM-15).
     pub object_ref: Option<ObjectRef>,
 }

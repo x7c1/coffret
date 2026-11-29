@@ -1,5 +1,6 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard};
 
 use coffret_model::{ContainerId, ControlObjectName, Generation, KeyringCommitment, ObjectRef};
 use tracing::{debug, warn};
@@ -8,12 +9,13 @@ use crate::commit::commit_error::{CommitError, CommitResult};
 use crate::object_store::ObjectStore;
 use crate::retry::RetryPolicy;
 
-/// One walk of Storage, read for what the commit flow needs from it.
+/// The control objects on Storage, read for what the commit flow needs from
+/// them.
 ///
 /// Recovery discovers control objects by name before any Index exists
 /// (spec: FM-12, RV-1), and catching up is the same discovery: which head is
-/// newest, and which checkpoints there are to start from. So the flow lists
-/// once and keeps three things from it.
+/// newest, and which checkpoints there are to start from. So the flow reads
+/// the control objects once and keeps three things from them.
 ///
 /// The handles are the third, and they are the reason this is a type rather
 /// than two sets of generations. A store that mints identifiers does not name
@@ -31,12 +33,24 @@ use crate::retry::RetryPolicy;
 /// kept because on a Storage whose names are not unique one replica name can
 /// carry several, and any one of them that reads back valid is the replica
 /// (spec: KL-14) — which one that is, only a read can say.
+///
+/// Only the control objects are listed: one walk per control prefix
+/// ([`ControlObjectName::NAME_PREFIXES`]), so the Containers, which a
+/// Library holds far more of and whose names start with none of them
+/// (spec: FM-3), cost the walk nothing. A Container's handle comes from the
+/// catalog, or failing that from one lookup by its name
+/// ([`container_object`](Self::container_object)). The walk of every object on
+/// Storage is left to the operations that have to see everything, through
+/// [`ObjectStore::list`](crate::ObjectStore::list) itself.
 #[derive(Debug, Default)]
 pub(crate) struct ControlListing {
     handles: BTreeMap<String, ObjectRef>,
     heads: BTreeSet<Generation>,
     snapshots: BTreeSet<Generation>,
     keyring_replicas: BTreeMap<String, ListedReplica>,
+    /// The Containers' handles looked up by name since the walk, so that a
+    /// run reaching one Container more than once asks Storage once.
+    containers: Mutex<BTreeMap<ContainerId, ObjectRef>>,
 }
 
 /// One Keyring replica name as the listing gave it.
@@ -55,20 +69,43 @@ struct ListedReplica {
 const MAX_PAGES: usize = 100_000;
 
 impl ControlListing {
-    /// Walks the whole listing, page by page to its end.
+    /// Walks the control objects, one control prefix after another, each page
+    /// by page to its end.
+    ///
+    /// In the order of [`ControlObjectName::NAME_PREFIXES`], which is the
+    /// order one walk sorted by name would see them in: a head seen here has
+    /// the Keyring replicas it names listed by the time the walk reaches them
+    /// (spec: CP-8).
     pub(crate) async fn read(store: &dyn ObjectStore, retry: &RetryPolicy) -> CommitResult<Self> {
         let mut listing = Self::default();
+        for prefix in ControlObjectName::NAME_PREFIXES {
+            listing.walk(store, retry, prefix).await?;
+        }
+        Ok(listing)
+    }
+
+    /// Walks the objects whose names start with one control prefix.
+    async fn walk(
+        &mut self,
+        store: &dyn ObjectStore,
+        retry: &RetryPolicy,
+        prefix: &str,
+    ) -> CommitResult<()> {
         let mut token = None;
         let mut pages = 0;
         loop {
-            let page = retry.run("list", || store.list(token.as_ref())).await?;
+            let page = retry
+                .run("list_by_prefix", || {
+                    store.list_by_prefix(prefix, token.as_ref())
+                })
+                .await?;
             for object in page.objects {
-                listing.record(object.name, object.object_ref)?;
+                self.record(object.name, object.object_ref)?;
             }
             token = page.next;
             pages += 1;
             if token.is_none() {
-                return Ok(listing);
+                return Ok(());
             }
             if pages >= MAX_PAGES {
                 // Every page was answered, so this is not an answer that could
@@ -85,9 +122,9 @@ impl ControlListing {
 
     /// Files one listed object under whichever role its name states.
     ///
-    /// A name that parses as no control object is a Container or something else
-    /// entirely; either way it is kept only by name, because the removals a
-    /// commit trashes are reached that way.
+    /// A name under a control prefix that parses as no control object is kept
+    /// only by name: it is nothing the flow reads, and a walk that refused it
+    /// would refuse a Library over an object no one wrote as its own.
     ///
     /// A head or a checkpoint listed twice is refused. On a Storage that mints
     /// identifiers names are not unique, and two objects under one of those
@@ -290,9 +327,59 @@ impl ControlListing {
         unnamed
     }
 
-    /// The handle Storage named one Container by (spec: FM-3).
-    pub(crate) fn container(&self, container_id: ContainerId) -> Option<&ObjectRef> {
-        self.handle(&container_id.object_name())
+    /// The handle of one Container's object, or `None` where Storage holds no
+    /// object under its name (spec: FM-3).
+    ///
+    /// `recorded` is the handle the catalog keeps for it, which is the answer
+    /// wherever there is one. Where the catalog keeps none — the record's writer
+    /// had none to give, or this device's own put was never recorded — the
+    /// listing cannot help, since it holds control objects only, so the name
+    /// the Container's ID gives it is looked up once
+    /// ([`ObjectStore::objects_named`]) and the handle kept for the rest of the
+    /// run. Absence is not kept: it is asked again.
+    ///
+    /// On a store that mints identifiers a name can carry several objects.
+    /// Where it does, the last one Storage answers with is taken.
+    pub(crate) async fn container_object(
+        &self,
+        store: &dyn ObjectStore,
+        retry: &RetryPolicy,
+        container_id: ContainerId,
+        recorded: Option<&ObjectRef>,
+    ) -> crate::Result<Option<ObjectRef>> {
+        if let Some(recorded) = recorded {
+            return Ok(Some(recorded.clone()));
+        }
+        if let Some(found) = self.found_containers().get(&container_id) {
+            return Ok(Some(found.clone()));
+        }
+        let name = container_id.object_name();
+        let mut named = retry
+            .run("objects_named", || store.objects_named(&name))
+            .await?;
+        if named.len() > 1 {
+            debug!(
+                container = %container_id,
+                objects = named.len(),
+                "Storage holds more than one object under a Container's name; taking the last",
+            );
+        }
+        let Some(found) = named.pop().map(|object| object.object_ref) else {
+            return Ok(None);
+        };
+        self.found_containers().insert(container_id, found.clone());
+        Ok(Some(found))
+    }
+
+    /// The Containers' handles looked up so far.
+    ///
+    /// A poisoned lock only means a lookup panicked part way through inserting
+    /// a handle it had already read, so what the map holds is still handles
+    /// Storage answered with.
+    fn found_containers(&self) -> MutexGuard<'_, BTreeMap<ContainerId, ObjectRef>> {
+        self.containers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

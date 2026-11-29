@@ -95,6 +95,32 @@ impl ControlObjectName {
     /// names [`index_snapshot`](Self::index_snapshot) spells.
     pub const INDEX_SNAPSHOT_NAME_PREFIX: &'static str = INDEX_SNAPSHOT_PREFIX;
 
+    /// What the name of every Keyring replica starts with, and the name of no
+    /// other object a Library stores does.
+    ///
+    /// The counterpart of [`HEAD_NAME_PREFIX`](Self::HEAD_NAME_PREFIX) for the
+    /// names [`keyring_replica`](Self::keyring_replica) spells.
+    pub const KEYRING_REPLICA_NAME_PREFIX: &'static str = KEYRING_PREFIX;
+
+    /// The prefix of every kind of control object name, in the byte order of
+    /// the prefixes.
+    ///
+    /// For a caller that wants every control object and nothing else from a
+    /// listing: one walk per prefix leaves the Containers out, whose names are
+    /// 32 lowercase hex digits (spec: FM-3) and so start with none of these.
+    /// Every name [`Display`](fmt::Display) spells starts with the
+    /// [`name_prefix`](Self::name_prefix) of its kind, and every kind's prefix
+    /// is here, so a new kind of control object is listed once it has a
+    /// prefix of its own in this array.
+    ///
+    /// The order is the one a listing sorted by name walks them in — heads,
+    /// then Snapshots, then Keyring replicas — which matters to a reader that
+    /// walks them one after another while other devices commit: a commit puts
+    /// its Keyring replicas before the head that names them (spec: CP-8), so a
+    /// head seen in the first walk has its replicas there for the last.
+    pub const NAME_PREFIXES: [&'static str; 3] =
+        [HEAD_PREFIX, INDEX_SNAPSHOT_PREFIX, KEYRING_PREFIX];
+
     /// The name of one generation of the control-head chain.
     pub const fn head(generation: Generation) -> Self {
         Self::Head { generation }
@@ -166,6 +192,15 @@ impl ControlObjectName {
             ) | (Self::IndexSnapshot { .. }, ControlObjectKind::IndexSnapshot)
                 | (Self::KeyringReplica { .. }, ControlObjectKind::Keyring)
         )
+    }
+
+    /// What this name starts with: one of [`NAME_PREFIXES`](Self::NAME_PREFIXES).
+    pub const fn name_prefix(&self) -> &'static str {
+        match self {
+            Self::Head { .. } => HEAD_PREFIX,
+            Self::IndexSnapshot { .. } => INDEX_SNAPSHOT_PREFIX,
+            Self::KeyringReplica { .. } => KEYRING_PREFIX,
+        }
     }
 
     /// The generation the name encodes.

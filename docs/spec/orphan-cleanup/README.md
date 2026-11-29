@@ -47,8 +47,8 @@ Concept background: [Journal](../../concepts/journal/),
     Container never left the device; only a row whose spool was never finished
     is, since only a finished spool is ever put. Before cleanup removes a row
     whose spool was finished, it trashes the Container under the object name
-    its ID gives it (FM-3), found in the listing of Storage the run's catch-up
-    read, or finds no object under that name there. A Container that is not
+    its ID gives it (FM-3), found by looking that name up on Storage, or finds
+    no object under that name there. A Container that is not
     there counts as removed, as for OC-6; the row is removed only once the
     trash or the absence is confirmed, and a refused or uncertain trash
     retains it, as for a row that names its object.

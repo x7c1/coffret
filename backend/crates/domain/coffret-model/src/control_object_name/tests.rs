@@ -238,3 +238,43 @@ fn a_name_that_only_starts_like_a_head_or_snapshot_s_names_neither() {
         );
     }
 }
+
+// FM-3, FM-12: every kind of control object name starts with its kind's
+// prefix, every kind's prefix is among the ones a caller lists control objects
+// by, and no Container's name starts with any of them — so walking those
+// prefixes lists every control object and no Container.
+#[test]
+fn every_control_object_name_starts_with_one_of_the_listed_prefixes() {
+    for name in [
+        ControlObjectName::head(generation(7)),
+        ControlObjectName::index_snapshot(generation(7)),
+        keyring(1, 3),
+    ] {
+        let spelled = name.to_string();
+        assert!(spelled.starts_with(name.name_prefix()), "{spelled}");
+        assert!(
+            ControlObjectName::NAME_PREFIXES.contains(&name.name_prefix()),
+            "{spelled}"
+        );
+    }
+    assert_eq!(
+        ControlObjectName::NAME_PREFIXES,
+        [
+            ControlObjectName::HEAD_NAME_PREFIX,
+            ControlObjectName::INDEX_SNAPSHOT_NAME_PREFIX,
+            ControlObjectName::KEYRING_REPLICA_NAME_PREFIX,
+        ],
+    );
+    let mut sorted = ControlObjectName::NAME_PREFIXES;
+    sorted.sort_unstable();
+    assert_eq!(sorted, ControlObjectName::NAME_PREFIXES, "in byte order");
+
+    let container = ContainerId::from_bytes([0xab; 16]).object_name();
+    for prefix in ControlObjectName::NAME_PREFIXES {
+        assert!(!container.starts_with(prefix), "{container}");
+        assert!(
+            !prefix.as_bytes()[0].is_ascii_hexdigit(),
+            "{prefix} could start a Container's name"
+        );
+    }
+}

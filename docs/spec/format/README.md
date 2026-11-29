@@ -534,10 +534,10 @@ fields until a coordinated implementation changes the format.
     now. It sits beside `path`, which is a current value too.
   - `object_ref` is the Storage's own identifier for the Container's object —
     the same value whichever device reads it — carried as a cache so that a
-    device can fetch the Container without listing Storage first. It is never
-    evidence of membership: a listing re-derives it, and a reader that cannot
-    open the object it names falls back to the listing rather than failing the
-    replay. FM-16 carries the same field in the same sense.
+    device can fetch the Container without looking its name (FM-3) up on
+    Storage first. It is never evidence of membership: a lookup of the name
+    re-derives it, and a reader that cannot open the object it names falls back
+    to the lookup rather than failing the replay. FM-16 carries the same field in the same sense.
   - No Key Envelope ever appears in a record: the committed Keyring is the
     only Storage home of the keys that open Containers (CP-11, CP-12).
   - `additions` is ordered by Container ID, compared as the 16 raw bytes, and

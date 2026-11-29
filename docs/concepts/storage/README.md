@@ -103,8 +103,9 @@ permission it asks for names no account (spec: SA-3).
   recognizable one — stays evidence an event may keep (spec: EL-1, EL-5).
 - `object_ref` is Storage's own identifier for an object, the same value
   whichever device reads it, carried in control state as a cache so a device can
-  fetch without listing Storage first. It is never evidence of membership,
-  because a listing re-derives it and only the control state says what is current
+  fetch without looking the object's name up on Storage first. It is never
+  evidence of membership, because a lookup of the name re-derives it and only the
+  control state says what is current
   (spec: FM-15, FM-16).
 - Authenticating Storage Objects proves their integrity, not their freshness:
   Storage can replay a coherent earlier Library state by withholding newer

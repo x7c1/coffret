@@ -118,6 +118,16 @@ pub trait ObjectStore: Send + Sync {
     /// page and then the previous page's [`ObjectPage::next`] until it is
     /// `None`; over a listing that nothing else is writing to, that walks every
     /// object exactly once.
+    ///
+    /// This is the walk of everything: every Container as well as every
+    /// control object, so its cost grows with the Library. It is for an
+    /// operation that has to see every object, such as one reporting the
+    /// Containers no record names (spec: OC-1, OC-4). No commit, catch-up,
+    /// poll, fetch, settlement or restore walks it: they need the control
+    /// objects alone (spec: FM-12, RV-1), which they list by control prefix
+    /// with [`list_by_prefix`](Self::list_by_prefix), and reach a Container by
+    /// its catalog handle or by [`objects_named`](Self::objects_named),
+    /// cleaning up this device's own orphans included (spec: OC-2).
     async fn list(&self, page: Option<&PageToken>) -> Result<ObjectPage>;
 
     /// Lists one page of the live objects whose name starts with `prefix`,
