@@ -6,7 +6,9 @@ use crate::committed_batch::CommittedBatch;
 use crate::device_state::{KeptPiece, KeptPieceList};
 use crate::generations::generation;
 use crate::index::Index;
-use crate::index_conformance::fixtures::{addition, container_id, path, record, snapshot};
+use crate::index_conformance::fixtures::{
+    addition, container_id, path, record, snapshot, snapshot_name,
+};
 use crate::index_conformance::index_under_test::IndexUnderTest;
 use crate::index_conformance::renames::{rename, renaming};
 use crate::snapshot_pieces::{cut, recut, NextPiece, PiecePolicy};
@@ -267,6 +269,71 @@ pub async fn a_restore_marks_only_the_ranges_it_changes(fixture: &IndexUnderTest
         changed(index).await,
         ["t.jpg"],
         "a Snapshot of the same catalog changes no range"
+    );
+}
+
+/// Adopting a checkpoint leaves an Index the pieces it is made of: a
+/// manifest's list with no range marked changed, whatever the Index kept and
+/// marked before, and none at all for a whole Snapshot — every range changed
+/// (spec: CK-9, FM-16).
+///
+/// Adoption is a restore and then the list kept at the checkpoint restored,
+/// which a catch-up does in that order; a list of no pieces is what it keeps
+/// for a whole Snapshot.
+pub async fn an_adopted_checkpoint_leaves_the_pieces_it_is_made_of(fixture: &IndexUnderTest) {
+    let index = fixture.index();
+    index
+        .restore(snapshot(4, three_ranges(), None))
+        .await
+        .expect("restoring a Snapshot must succeed");
+    keep_again(index, 4).await;
+    index
+        .apply(record(5, vec![holding(4, &["o.jpg"])], vec![]))
+        .await
+        .expect("an addition must apply");
+    assert_eq!(changed(index).await, ["m.jpg"], "a range is marked");
+
+    // A manifest of a later head: its pieces, and no range changed.
+    let later = || {
+        vec![
+            holding(1, &["a.jpg", "b.jpg"]),
+            holding(2, &["m.jpg", "n.jpg"]),
+            holding(4, &["t.jpg", "v.jpg"]),
+        ]
+    };
+    index
+        .restore(snapshot(7, later(), Some(snapshot_name(7))))
+        .await
+        .expect("adopting a later Snapshot must succeed");
+    let manifest = list(7, &["a.jpg", "m.jpg", "t.jpg"]);
+    assert!(index
+        .keep_pieces(manifest.clone())
+        .await
+        .expect("keeping the manifest's pieces must succeed"));
+    let kept = index
+        .kept_pieces()
+        .await
+        .expect("reading the kept pieces must succeed")
+        .expect("the manifest's pieces are kept");
+    assert_eq!(kept.list, manifest, "the list is the manifest's");
+    assert!(kept.changed.is_empty(), "and no range is marked changed");
+
+    // A whole Snapshot of a later head still: no pieces, every range changed.
+    index
+        .restore(snapshot(9, later(), Some(snapshot_name(9))))
+        .await
+        .expect("adopting a whole Snapshot must succeed");
+    assert!(index
+        .keep_pieces(list(9, &[]))
+        .await
+        .expect("keeping no pieces must succeed"));
+    assert_eq!(
+        index
+            .kept_pieces()
+            .await
+            .expect("reading the kept pieces must succeed"),
+        None,
+        "a whole Snapshot leaves no piece kept, which is every range changed",
     );
 }
 

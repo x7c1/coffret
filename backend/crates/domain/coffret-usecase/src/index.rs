@@ -811,12 +811,14 @@ pub trait Index: Send + Sync {
     /// this Index stands at is the one `list` is of (spec: FM-16).
     ///
     /// What a checkpoint does once it has written the manifest of `list`, and
-    /// a catch-up once it has adopted one. Answers whether it kept it. Where
-    /// the catalog stands at another head — another process carried it past
-    /// the manifest's — or at none, nothing is written and the answer is
-    /// `false`: the marks then still say what changed since the list kept
-    /// before, and clearing them would lose the changes past the manifest.
-    /// The check and the write are one atomic operation.
+    /// a catch-up once it has adopted one. A list of no pieces keeps none,
+    /// which is what a catch-up that adopted a whole Snapshot keeps: every
+    /// range changed, since no piece of it is on Storage. Answers whether it
+    /// kept it. Where the catalog stands at another head — another process
+    /// carried it past the manifest's — or at none, nothing is written and the
+    /// answer is `false`: the marks then still say what changed since the list
+    /// kept before, and clearing them would lose the changes past the
+    /// manifest. The check and the write are one atomic operation.
     ///
     /// Device state: never in an Index Snapshot (spec: CK-7).
     async fn keep_pieces(&self, list: KeptPieceList) -> IndexResult<bool>;

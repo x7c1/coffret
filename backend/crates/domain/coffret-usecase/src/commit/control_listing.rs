@@ -91,33 +91,10 @@ impl ControlListing {
         retry: &RetryPolicy,
         prefix: &str,
     ) -> CommitResult<()> {
-        let mut token = None;
-        let mut pages = 0;
-        loop {
-            let page = retry
-                .run("list_by_prefix", || {
-                    store.list_by_prefix(prefix, token.as_ref())
-                })
-                .await?;
-            for object in page.objects {
-                self.record(object.name, object.object_ref)?;
-            }
-            token = page.next;
-            pages += 1;
-            if token.is_none() {
-                return Ok(());
-            }
-            if pages >= MAX_PAGES {
-                // Every page was answered, so this is not an answer that could
-                // not be read: it is the listing outrunning the cap, which the
-                // port has a word for.
-                return Err(crate::Error::ListingPastCap {
-                    pages,
-                    source: None,
-                }
-                .into());
-            }
-        }
+        walk_prefix(store, retry, prefix, |name, object_ref| {
+            self.record(name, object_ref)
+        })
+        .await
     }
 
     /// Files one listed object under whichever role its name states.
@@ -193,8 +170,10 @@ impl ControlListing {
             }
             // Filed above, before the handles were looked at.
             (Ok(ControlObjectName::KeyringReplica { .. }), _) | (Err(_), _) => {}
-            // No commit or catch-up reads a piece of an Index Snapshot yet, and
-            // none is listed under the prefixes they walk (spec: FM-12).
+            // A piece is listed under a prefix of its own, which this walk does
+            // not take: it is read by the name a manifest gives it
+            // ([`PieceListing`](super::piece_listing::PieceListing),
+            // spec: FM-12).
             (Ok(ControlObjectName::IndexSnapshotPiece { .. }), _) => {}
         }
         self.handles.insert(name, object_ref);
@@ -383,6 +362,46 @@ impl ControlListing {
         self.containers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Walks every object whose name starts with `prefix`, page by page to its
+/// end, handing each to `each` in listing order.
+///
+/// One prefix of the control objects at a time, so that the Containers, whose
+/// names start with none of them (spec: FM-3), cost the walk nothing.
+pub(super) async fn walk_prefix(
+    store: &dyn ObjectStore,
+    retry: &RetryPolicy,
+    prefix: &str,
+    mut each: impl FnMut(String, ObjectRef) -> CommitResult<()>,
+) -> CommitResult<()> {
+    let mut token = None;
+    let mut pages = 0;
+    loop {
+        let page = retry
+            .run("list_by_prefix", || {
+                store.list_by_prefix(prefix, token.as_ref())
+            })
+            .await?;
+        for object in page.objects {
+            each(object.name, object.object_ref)?;
+        }
+        token = page.next;
+        pages += 1;
+        if token.is_none() {
+            return Ok(());
+        }
+        if pages >= MAX_PAGES {
+            // Every page was answered, so this is not an answer that could
+            // not be read: it is the listing outrunning the cap, which the
+            // port has a word for.
+            return Err(crate::Error::ListingPastCap {
+                pages,
+                source: None,
+            }
+            .into());
+        }
     }
 }
 

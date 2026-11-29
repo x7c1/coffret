@@ -127,6 +127,23 @@ fn heads(generations: Range<u64>) -> BTreeSet<String> {
         .collect()
 }
 
+/// The names in `names` of the pieces of Index Snapshots (spec: FM-12).
+///
+/// What a Snapshot written by the prune brings beside its manifest: the
+/// pieces the manifest lists, which no prune removes (spec: CK-6, FM-16).
+fn pieces(names: &BTreeSet<String>) -> BTreeSet<String> {
+    names
+        .iter()
+        .filter(|name| {
+            matches!(
+                ControlObjectName::parse(name),
+                Ok(ControlObjectName::IndexSnapshotPiece { .. })
+            )
+        })
+        .cloned()
+        .collect()
+}
+
 /// The generations in `range`.
 fn generations(range: Range<u64>) -> Vec<Generation> {
     range.map(generation).collect()
@@ -271,10 +288,16 @@ async fn every_record_the_snapshot_covers_goes_but_the_head() {
         .collect();
     expected.insert("idx-3.cfrt".to_owned());
     let after = names(&store).await;
+    let arrived = pieces(&after);
+    assert!(
+        !arrived.is_empty(),
+        "the Snapshot of a Library holding Entries lists pieces"
+    );
+    expected.extend(arrived);
     assert_eq!(
         after, expected,
-        "the records before the head and the older generations left, the Snapshot arrived, \
-         and nothing else changed",
+        "the records before the head and the older generations left, the Snapshot and its \
+         pieces arrived, and nothing else changed",
     );
     assert_eq!(
         replicas_where(&after, |_| true),
@@ -477,10 +500,11 @@ async fn an_incomplete_keyring_set_is_refused() {
     }
     let mut expected = before;
     expected.insert("idx-3.cfrt".to_owned());
+    let after = names(&store).await;
+    expected.extend(pieces(&after));
     assert_eq!(
-        names(&store).await,
-        expected,
-        "the Snapshot was written, and nothing was removed",
+        after, expected,
+        "the Snapshot and its pieces were written, and nothing was removed",
     );
 }
 

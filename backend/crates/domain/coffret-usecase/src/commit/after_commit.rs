@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_format::{
-    decode_index_snapshot, encode_control_object, encode_index_snapshot, ControlEncodeRequest,
-    IndexSnapshotPayload,
+    decode_checkpoint, encode_control_object, encode_index_snapshot_manifest, ControlEncodeRequest,
+    DecodedCheckpoint,
 };
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint, JournalRecord,
@@ -18,8 +18,12 @@ use crate::commit::commit_policy::CommitPolicy;
 use crate::commit::control_keys::ControlKeys;
 use crate::commit::control_listing::ControlListing;
 use crate::commit::control_object;
+use crate::commit::manifest_pieces::{kept_pieces, whole_keyring_checkpoint};
+use crate::commit::piece_listing::PieceListing;
+use crate::commit::piece_writer::{write_pieces, WrittenPieces};
 use crate::commit::untrashed_removal::UntrashedRemoval;
 use crate::control_head::ControlHead;
+use crate::device_state::{KeptPiece, KeptPieceList};
 use crate::error::Error;
 use crate::index::Index;
 use crate::object_store::ObjectStore;
@@ -145,20 +149,23 @@ pub(super) async fn trash_removals(
 /// The judgement is the committing device's, made after its commit, over the
 /// stretch of Journal it has just replayed: how much has been committed since
 /// the newest checkpoint. A Snapshot is not written after every commit — a
-/// commit pays for its own batch, never for the whole Library's Index.
+/// commit pays for its own batch, never for the whole Library's Index — and
+/// one that is written uploads only the pieces whose ranges changed since the
+/// last one this device wrote or adopted, and the manifest (spec: FM-16).
 ///
-/// It goes into the one slot the record carries for it and nowhere else
-/// (spec: CK-10, CP-15): the identifier in the record's `snapshot_slot` where
-/// the Storage mints identifiers, and the name `idx-<generation>` re-derived
-/// from the record's generation where it does not. Consuming what the record
-/// carries, rather than a reservation of this device's own, is what makes every
-/// device that checkpoints this head aim at one object.
+/// The manifest goes into the one slot the record carries for it and nowhere
+/// else (spec: CK-10, CP-15): the identifier in the record's `snapshot_slot`
+/// where the Storage mints identifiers, and the name `idx-<generation>`
+/// re-derived from the record's generation where it does not. Consuming what
+/// the record carries, rather than a reservation of this device's own, is what
+/// makes every device that checkpoints this head aim at one object.
 ///
 /// Losing that conditional create is not a failure: two Snapshots of one head
-/// are the same checkpoint, so a valid Snapshot of this head already there
-/// answers it (spec: CK-11). Anything else at the slot is reported and neither
-/// overwritten nor written under another name, because a second name for one
-/// head would leave readers two checkpoints to choose between.
+/// are the same checkpoint, so a valid Snapshot of this head already there —
+/// a manifest or a whole Snapshot — answers it (spec: CK-11). Anything else at
+/// the slot is reported and neither overwritten nor written under another
+/// name, because a second name for one head would leave readers two
+/// checkpoints to choose between.
 pub(super) async fn write_checkpoint(
     store: &dyn ObjectStore,
     index: &dyn Index,
@@ -220,13 +227,12 @@ pub(crate) struct Checkpointed {
 /// listing names one, and otherwise the Index written there (spec: CK-8, CK-10,
 /// CK-11).
 ///
-/// What `prune` rests on, and why it reads before it writes: a Snapshot is the
-/// whole Library's Index, multi-megabyte, and a conditional create that loses
-/// has still sent it — so where the listing already says the checkpoint
-/// exists, it is read rather than uploaded again to be refused. A listed
-/// Snapshot gone by the time it is read is written afresh, as a slot holding
-/// nothing is after a refusal (spec: CK-11). Anything else at the name is
-/// reported, never overwritten, for the reason the commit's checkpoint gives.
+/// What `prune` rests on, and why it reads before it writes: where the listing
+/// already says the checkpoint exists, it is read rather than written again to
+/// be refused. A listed Snapshot gone by the time it is read is written afresh,
+/// as a slot holding nothing is after a refusal (spec: CK-11). Anything else at
+/// the name is reported, never overwritten, for the reason the commit's
+/// checkpoint gives.
 ///
 /// The Index has to stand at `record`'s head, which the catch-up a caller ran
 /// first is what ensures: the Snapshot written is that Index (spec: CK-7).
@@ -240,23 +246,35 @@ pub(crate) async fn checkpoint_head(
 ) -> CommitResult<Checkpointed> {
     let name = ControlObjectName::index_snapshot(record.generation());
     if let Some(object) = listing.handle(&name.to_string()) {
-        if let Some(checkpoint) = existing(store, keys, policy, record, &name, object).await? {
+        if let Some(found) = existing(store, keys, policy, record, &name, object).await? {
             debug!(
                 object = %name,
                 generation = record.generation().get(),
                 "this head is already checkpointed",
             );
+            keep_pieces(index, record, found.pieces).await;
             return Ok(Checkpointed {
                 object: name,
                 written: false,
-                checkpoint,
+                checkpoint: found.checkpoint,
             });
         }
     }
     checkpoint(store, index, keys, policy, record).await
 }
 
-/// Encodes the Index and puts it in the record's snapshot slot.
+/// Writes the pieces the Index is cut into that Storage does not hold, then the
+/// manifest that lists them into the record's snapshot slot (spec: CK-8,
+/// CK-10, FM-16).
+///
+/// The pieces first and the manifest last, by the conditional create that
+/// decides the checkpoint, so that a manifest a reader finds names pieces that
+/// are there. Once the manifest stands — this device's, or the same head's
+/// another device put there first — its pieces are what this device keeps as
+/// its own, and the marks of the ranges they cover are cleared, so that the
+/// next checkpoint writes only what changes after it. Where the slot holds a
+/// whole Snapshot instead, the pieces this device just wrote are the ones it
+/// keeps: they are on Storage and hold this head's catalog.
 async fn checkpoint(
     store: &dyn ObjectStore,
     index: &dyn Index,
@@ -266,9 +284,13 @@ async fn checkpoint(
 ) -> CommitResult<Checkpointed> {
     let slot = ControlHead::at(record.generation()).snapshot_slot(record.snapshot_slot());
     let name = ControlObjectName::index_snapshot(record.generation());
-    let content = index.snapshot().await?;
-    let recorded = content.checkpoint().clone();
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))?;
+    let mut listed = PieceListing::read(store, &policy.retry).await?;
+    let WrittenPieces {
+        manifest,
+        pieces,
+        checkpoint: recorded,
+    } = write_pieces(store, index, keys, policy, record, &mut listed).await?;
+    let payload = encode_index_snapshot_manifest(&manifest)?;
     let object = encode_control_object(&ControlEncodeRequest::new(
         &name,
         ControlObjectKind::IndexSnapshot,
@@ -288,8 +310,10 @@ async fn checkpoint(
                 info!(
                     object = %name,
                     generation = record.generation().get(),
+                    pieces = pieces.len(),
                     "wrote the checkpoint of this head",
                 );
+                keep_pieces(index, record, Some(pieces)).await;
                 return Ok(Checkpointed {
                     object: name,
                     written: true,
@@ -298,18 +322,17 @@ async fn checkpoint(
             }
             Err(Error::AlreadyExists { .. }) => {
                 let object = store.object_at(&slot)?;
-                if let Some(checkpoint) =
-                    existing(store, keys, policy, record, &name, &object).await?
-                {
+                if let Some(found) = existing(store, keys, policy, record, &name, &object).await? {
                     debug!(
                         object = %name,
                         generation = record.generation().get(),
                         "another device had already checkpointed this head",
                     );
+                    keep_pieces(index, record, found.pieces.or(Some(pieces))).await;
                     return Ok(Checkpointed {
                         object: name,
                         written: false,
-                        checkpoint,
+                        checkpoint: found.checkpoint,
                     });
                 }
                 // The slot holds nothing, so the refusal decided nothing
@@ -327,12 +350,66 @@ async fn checkpoint(
     }))
 }
 
+/// Keeps `pieces`, pieces on Storage that hold the catalog at `record`'s head —
+/// those of the manifest standing at its slot, or the ones this device just
+/// wrote where a whole Snapshot stands there — as this device's own, and
+/// clears the marks of the ranges they cover (spec: FM-16, CK-8).
+///
+/// The checkpoint already stands, so an Index that will not keep them costs
+/// only uploads: its marks still say what changed, and the next checkpoint
+/// writes those ranges again. That is why a refusal is noted and not reported.
+/// `None` keeps the Index as it was.
+async fn keep_pieces(index: &dyn Index, record: &JournalRecord, pieces: Option<Vec<KeptPiece>>) {
+    let Some(pieces) = pieces else {
+        return;
+    };
+    let list = match KeptPieceList::new(record.generation(), pieces) {
+        Ok(list) => list,
+        Err(defect) => {
+            warn!(
+                generation = record.generation().get(),
+                reason = %defect,
+                "the checkpoint stands, but its pieces are no list this device can keep",
+            );
+            return;
+        }
+    };
+    match index.keep_pieces(list).await {
+        Ok(true) => {}
+        Ok(false) => debug!(
+            generation = record.generation().get(),
+            "the catalog moved past this head before its pieces were kept",
+        ),
+        Err(error) => warn!(
+            generation = record.generation().get(),
+            reason = %error.redacted(),
+            "the checkpoint stands, but the Index did not keep its pieces",
+        ),
+    }
+}
+
+/// A Snapshot of one head found standing at its slot.
+struct Found {
+    /// What it records (spec: CK-1, CK-3).
+    checkpoint: IndexCheckpoint,
+    /// The pieces it lists, where it is a manifest; none for a whole Snapshot.
+    pieces: Option<Vec<KeptPiece>>,
+}
+
 /// The checkpoint the Snapshot standing at `object` records, if anything stands
 /// there (spec: CK-11).
 ///
 /// Read after a refusal of the snapshot slot, and by `prune` before it writes
 /// one. `None` says the slot holds nothing, which is not "anything else": the
 /// refusal decided nothing and the upload is worth attempting again.
+///
+/// Either form answers (spec: FM-16): a whole Snapshot, or a manifest. A
+/// manifest is read alone, without its pieces: what makes it this head's
+/// checkpoint is the checkpoint it states, and whether its pieces are all
+/// there is what a reader adopting it checks (spec: CK-9). It has to name one
+/// live Keyring segment, as `record` names one Keyring tuple (spec: CK-11);
+/// whether that is the tuple `record` selects is `prune`'s gate to judge
+/// (spec: CK-5).
 async fn existing(
     store: &dyn ObjectStore,
     keys: &ControlKeys,
@@ -340,7 +417,7 @@ async fn existing(
     record: &JournalRecord,
     name: &ControlObjectName,
     object: &ObjectRef,
-) -> CommitResult<Option<IndexCheckpoint>> {
+) -> CommitResult<Option<Found>> {
     let decoded = match control_object::read(store, &policy.retry, keys, name, object).await {
         Ok(decoded) => decoded,
         Err(CommitError::Storage(Error::NotFound { .. })) => return Ok(None),
@@ -365,10 +442,24 @@ async fn existing(
     // CK-10). A sibling that checkpoints another head is refused there, and
     // arrives here as the object being unopenable at this position — the same
     // answer this flow gave when it made the comparison itself.
-    let payload = decode_index_snapshot(&decoded.payload, decoded.kind, record.generation())
-        .map_err(|error| CommitError::CorruptControlObject {
+    let decoded = decode_checkpoint(&decoded.payload, decoded.kind, record.generation()).map_err(
+        |error| CommitError::CorruptControlObject {
             object: name.clone(),
             fault: ControlObjectFault::Unopenable(error),
+        },
+    )?;
+    let (stated, pieces) = match decoded {
+        DecodedCheckpoint::Whole(payload) => (payload.content.checkpoint().clone(), None),
+        DecodedCheckpoint::Manifest(manifest) => {
+            (manifest.checkpoint().clone(), Some(kept_pieces(&manifest)))
+        }
+    };
+    let checkpoint =
+        whole_keyring_checkpoint(&stated).ok_or_else(|| CommitError::CorruptControlObject {
+            object: name.clone(),
+            fault: ControlObjectFault::KeyringSegments {
+                count: stated.keyring().segments().len(),
+            },
         })?;
-    Ok(Some(payload.content.checkpoint().clone()))
+    Ok(Some(Found { checkpoint, pieces }))
 }

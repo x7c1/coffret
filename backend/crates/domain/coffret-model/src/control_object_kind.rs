@@ -32,7 +32,7 @@ pub enum ControlObjectKind {
     ActivationSnapshot,
     /// One piece of an Index Snapshot: a contiguous range of the Library's
     /// Entries in Entry Path order, with the Containers they belong to, which
-    /// a Snapshot's manifest lists and which is never rewritten once made
+    /// a Snapshot's manifest lists and whose content never changes once made
     /// (spec: FM-11, FM-16).
     ///
     /// A kind of its own, with a purpose key of its own (spec: KD-4), so that a

@@ -20,8 +20,9 @@
 //! a Snapshot that FM-16 replaces and a reader still takes; and [`keyring`] is
 //! FM-17's — each a module of its own beside the framing rather than inside it.
 //!
-//! The whole forms — a whole Snapshot, and a record naming one Keyring tuple —
-//! are what every device still writes. Their encoders and decoders sit in
+//! The whole forms are a whole Snapshot, which checkpoints wrote before
+//! manifests and a reader still takes, and a record naming one Keyring tuple,
+//! which every device still writes. Their encoders and decoders sit in
 //! modules of their own ([`index_snapshot`], and `journal_record`'s
 //! `whole_keyring`), so that once no Library needs reading in them they go in
 //! one piece.

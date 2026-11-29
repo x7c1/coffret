@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use coffret_format::{decode_index_snapshot, decode_journal_record, DecodedControlObject};
+use coffret_format::{
+    decode_checkpoint, decode_journal_record, DecodedCheckpoint, DecodedControlObject,
+};
 use coffret_model::{
     ControlObjectKind, ControlObjectName, Generation, JournalRecord, Redacted, SnapshotContent,
 };
@@ -10,7 +12,10 @@ use crate::commit::commit_error::{CommitError, CommitResult, ControlObjectFault}
 use crate::commit::control_keys::ControlKeys;
 use crate::commit::control_listing::ControlListing;
 use crate::commit::control_object;
+use crate::commit::manifest_pieces::{kept_pieces, read_pieces, whole_keyring};
+use crate::commit::piece_listing::PieceListing;
 use crate::control_head::ControlHead;
+use crate::device_state::{KeptPiece, KeptPieceList};
 use crate::error::Error;
 use crate::index::Index;
 use crate::index_error::IndexError;
@@ -104,6 +109,18 @@ struct Reading<'a> {
     listing: &'a ControlListing,
 }
 
+/// A checkpoint the walk can start from, and what this device keeps of the
+/// pieces it is made of (spec: CK-9, FM-16).
+struct Adoptable {
+    /// The name it stands under, which the catalog records as where it was
+    /// adopted from.
+    object: ControlObjectName,
+    /// The Library-wide content.
+    content: SnapshotContent,
+    /// The pieces its manifest lists, or none for a whole Snapshot.
+    pieces: Option<Vec<KeptPiece>>,
+}
+
 impl Reading<'_> {
     /// Opens one control object the listing named.
     async fn open(&self, name: &ControlObjectName) -> CommitResult<Option<DecodedControlObject>> {
@@ -195,6 +212,10 @@ pub(crate) async fn catch_up(
     // one catch-up holds (spec: CK-12).
     let mut fetched = Held::default();
     let mut start = held;
+    // Walked only once a manifest is met, so that a catch-up whose walk meets
+    // none — one that keeps its own Index, or adopts a whole Snapshot with no
+    // manifest above it — never lists the pieces.
+    let mut pieces = None;
 
     for generation in listing.checkpoint_candidates() {
         if held.is_some_and(|held| generation <= held) {
@@ -203,18 +224,17 @@ pub(crate) async fn catch_up(
             // one CK-9 takes.
             break;
         }
-        let Some((object, content)) = adoptable(&reading, generation, &mut fetched).await? else {
+        let Some(adoptable) = adoptable(&reading, generation, &mut fetched, &mut pieces).await?
+        else {
             continue;
         };
         debug!(
-            object = %object,
+            object = %adoptable.object,
             generation = generation.get(),
+            manifest = adoptable.pieces.is_some(),
             "adopting the newest checkpoint as the starting point",
         );
-        // Which checkpoint this catalog came from is its own provenance and no
-        // part of what a Snapshot carries, so it is stamped on here rather than
-        // read out of the payload (spec: CK-7, CK-9).
-        index.restore(content.adopted_from_object(object)).await?;
+        adopt(index, generation, adoptable).await?;
         start = Some(generation);
         newest_checkpoint = newest_checkpoint.max(Some(generation));
         break;
@@ -242,6 +262,43 @@ pub(crate) async fn catch_up(
     })
 }
 
+/// Makes one checkpoint this catalog's starting point (spec: CK-9).
+///
+/// The content replaces the catalog, and the pieces this device keeps are the
+/// ones the checkpoint is made of: a manifest's, with no range marked changed,
+/// so that the next checkpoint lists them again rather than writing them; and
+/// none for a whole Snapshot, which leaves every range changed, as an Index
+/// that never kept a list stands (spec: FM-16).
+///
+/// The two are two Index operations, and a stop between them is safe: it
+/// leaves the list kept before with the restore's ranges marked changed,
+/// which still says what the next checkpoint has to write. Another process
+/// carrying the catalog past this checkpoint in between makes the list
+/// refused rather than kept, which is safe for the same reason.
+async fn adopt(
+    index: &dyn Index,
+    generation: Generation,
+    adoptable: Adoptable,
+) -> CommitResult<()> {
+    // Which checkpoint this catalog came from is its own provenance and no
+    // part of what a Snapshot carries, so it is stamped on here rather than
+    // read out of the payload (spec: CK-7, CK-9).
+    index
+        .restore(adoptable.content.adopted_from_object(adoptable.object))
+        .await?;
+    // A list of no pieces keeps none (spec: FM-16).
+    let pieces = adoptable.pieces.unwrap_or_default();
+    let list = KeptPieceList::new(generation, pieces)
+        .expect("a manifest lists its pieces in path order, none later than itself");
+    if !index.keep_pieces(list).await? {
+        debug!(
+            generation = generation.get(),
+            "the catalog moved past the adopted checkpoint before its pieces were kept",
+        );
+    }
+    Ok(())
+}
+
 /// The checkpoint at one generation, if there is a valid one there.
 ///
 /// Both name forms are tried, because both kinds of object can be a checkpoint:
@@ -249,6 +306,14 @@ pub(crate) async fn catch_up(
 /// activation Snapshot (spec: CK-9, FM-12). A Journal record found at the head
 /// name is not a checkpoint — it is kept for the replay and the walk carries on
 /// downwards.
+///
+/// Either form of Snapshot is a candidate: a whole one, and a manifest
+/// (spec: FM-16). A manifest is valid only with its pieces: each is read and
+/// held to the digest and the range the manifest gives it, and together they
+/// have to make one Snapshot ([`read_pieces`]). One whose pieces do not is
+/// stepped over like any candidate that does not open. So is one whose live
+/// Keyring is several segments, which a later build writes and this one's
+/// catalog, keeping one Keyring tuple, cannot hold.
 ///
 /// A candidate that does not open is skipped rather than reported: CK-9 takes
 /// the newest *valid* checkpoint, so one that is corrupt leaves an older one
@@ -266,12 +331,15 @@ pub(crate) async fn catch_up(
 /// checkpointing a head other than the one its name is for, say — is reported
 /// instead: the object arrived whole and is still not the control object the
 /// Library names, which is a verdict about this Library rather than something
-/// an older checkpoint answers.
+/// an older checkpoint answers. A manifest's pieces are objects of their own,
+/// which the manifest names and does not carry, so what is wrong with them is
+/// about them and is stepped over.
 async fn adoptable(
     reading: &Reading<'_>,
     generation: Generation,
     fetched: &mut Held,
-) -> CommitResult<Option<(ControlObjectName, SnapshotContent)>> {
+    pieces: &mut Option<PieceListing>,
+) -> CommitResult<Option<Adoptable>> {
     let mut names = Vec::with_capacity(2);
     if reading.listing.has_snapshot(generation) {
         names.push(ControlObjectName::index_snapshot(generation));
@@ -303,17 +371,54 @@ async fn adoptable(
                 // the rule that a Snapshot checkpoints the head it is named for
                 // is held (spec: CK-10): a candidate that checkpoints another
                 // head is not one this device may start from.
-                let payload =
-                    match decode_index_snapshot(&decoded.payload, decoded.kind, generation) {
-                        Ok(payload) => payload,
-                        Err(error) => {
-                            return Err(CommitError::CorruptControlObject {
-                                object: name.clone(),
-                                fault: ControlObjectFault::Unopenable(error),
-                            })
+                let decoded = decode_checkpoint(&decoded.payload, decoded.kind, generation)
+                    .map_err(|error| CommitError::CorruptControlObject {
+                        object: name.clone(),
+                        fault: ControlObjectFault::Unopenable(error),
+                    })?;
+                let (payload, listed) = match decoded {
+                    DecodedCheckpoint::Whole(payload) => (payload, None),
+                    DecodedCheckpoint::Manifest(manifest) => {
+                        if pieces.is_none() {
+                            *pieces = Some(PieceListing::read(reading.store, reading.retry).await?);
                         }
-                    };
-                return Ok(Some((name, payload.content)));
+                        let pieces = pieces.as_ref().expect("the pieces were just listed");
+                        match read_pieces(
+                            reading.store,
+                            reading.retry,
+                            reading.keys,
+                            pieces,
+                            &manifest,
+                        )
+                        .await?
+                        {
+                            Ok(payload) => (payload, Some(kept_pieces(&manifest))),
+                            Err(defect) => {
+                                warn!(
+                                    object = %spelling,
+                                    reason = %defect.redacted(),
+                                    "skipping a checkpoint whose pieces do not make its Snapshot",
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                };
+                let segments = payload.content.checkpoint().keyring().segments().len();
+                let Some(content) = whole_keyring(payload.content) else {
+                    warn!(
+                        object = %spelling,
+                        segments,
+                        "skipping a checkpoint of several live Keyring segments, which this \
+                         build's catalog does not hold",
+                    );
+                    continue;
+                };
+                return Ok(Some(Adoptable {
+                    object: name,
+                    content,
+                    pieces: listed,
+                }));
             }
             // A head that is an ordinary commit: not a checkpoint, but exactly
             // what the replay is about to want.
@@ -361,7 +466,7 @@ async fn adoptable(
 /// wrong — a 64-bit build reads what a 32-bit one declines — so stepping over
 /// it would be walking back past a head the Library really holds, on the
 /// strength of a limit that is this device's own.
-fn skippable(error: &CommitError) -> bool {
+pub(super) fn skippable(error: &CommitError) -> bool {
     match error {
         CommitError::Format(coffret_format::Error::UnaddressableOnThisBuild { .. }) => false,
         CommitError::Format(_) | CommitError::Storage(Error::ObjectTooLong { .. }) => true,

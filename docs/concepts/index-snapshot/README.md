@@ -35,13 +35,13 @@ pieces — for each, the Entry Path its range starts at, the name it is stored
 under, and how many Entries it holds. The ranges follow one another in path
 order without overlapping.
 
-A piece is never rewritten. A checkpoint that finds a range unchanged since an
+A piece's content never changes once made. A checkpoint that finds a range unchanged since an
 earlier checkpoint lists the piece that earlier checkpoint wrote, so a
 checkpoint uploads what changed rather than the whole Catalog, and a Library is
 no longer bounded by how large one object may be (spec: FM-11, FM-16). A
 piece's name carries the generation of the checkpoint that first wrote it and
 a **piece digest**: a fingerprint of its content, keyed by a key derived from
-the [Master Key](../master-key/), so one content has one name and the provider
+the [Master Key](../master-key/), so one name stands for one content and the provider
 cannot test a guess at what a piece holds (spec: FM-12, KD-4). How a writer
 cuts the Library into pieces, and how large it makes them, is the writer's
 choice and no part of the format.

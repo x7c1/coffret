@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use coffret_format::{
-    decode_control_object, decode_index_snapshot, decode_journal_record, decode_keyring,
-    encode_control_object, encode_keyring, keyring_set_digest, ControlEncodeRequest, Purpose,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_journal_record,
+    decode_keyring, decode_snapshot_piece, encode_control_object, encode_keyring,
+    keyring_set_digest, ControlEncodeRequest, DecodedCheckpoint, IndexSnapshotManifest, Purpose,
 };
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, Generation, JournalRecord, KeyTable,
@@ -160,12 +161,29 @@ impl Library {
         })
     }
 
-    /// The ordinary Index Snapshot checkpointing one head (spec: CK-10, FM-16).
+    /// The ordinary Index Snapshot checkpointing one head, whichever form it
+    /// is in, its pieces assembled where it is a manifest (spec: CK-10,
+    /// FM-16).
     pub(super) async fn snapshot(
         &self,
         store: &dyn ObjectStore,
         generation: Generation,
     ) -> SnapshotContent {
+        let (content, _) = self.checkpoint(store, generation).await;
+        content
+    }
+
+    /// The ordinary Index Snapshot checkpointing one head, and the manifest it
+    /// is, or `None` where it is whole (spec: CK-10, FM-16).
+    ///
+    /// Each piece a manifest lists is read by its name, opened under the piece
+    /// purpose key, and held to its digest and range by the format layer, and
+    /// the pieces are assembled as a reader adopting the Snapshot would.
+    pub(super) async fn checkpoint(
+        &self,
+        store: &dyn ObjectStore,
+        generation: Generation,
+    ) -> (SnapshotContent, Option<IndexSnapshotManifest>) {
         let name = ControlObjectName::index_snapshot(generation);
         let spelling = name.to_string();
         let decoded = decode_control_object(
@@ -182,11 +200,50 @@ impl Library {
 
         assert_eq!(decoded.kind, ControlObjectKind::IndexSnapshot);
         assert_eq!(decoded.generation, generation);
-        decode_index_snapshot(&decoded.payload, decoded.kind, generation)
-            .unwrap_or_else(|error| {
+        let read =
+            decode_checkpoint(&decoded.payload, decoded.kind, generation).unwrap_or_else(|error| {
                 panic!("{spelling:?} must decode as FM-16: {}", every_link(&error))
-            })
-            .content
+            });
+        let (payload, manifest) = match read {
+            DecodedCheckpoint::Whole(payload) => (payload, None),
+            DecodedCheckpoint::Manifest(manifest) => {
+                let mut pieces = Vec::with_capacity(manifest.pieces().len());
+                for (position, reference) in manifest.pieces().iter().enumerate() {
+                    let piece = reference.object_name().to_string();
+                    let opened = decode_control_object(
+                        &self.bytes(store, &piece).await,
+                        &piece,
+                        &purpose_key(Purpose::ControlIndexSnapshotPiece),
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("{piece:?} must open as a piece: {}", every_link(&error))
+                    });
+                    pieces.push(
+                        decode_snapshot_piece(
+                            &opened.payload,
+                            &purpose_key(Purpose::IndexSnapshotPieceName),
+                            reference,
+                            manifest.range_end(position),
+                        )
+                        .unwrap_or_else(|error| {
+                            panic!("{piece:?} must decode as FM-16: {}", every_link(&error))
+                        }),
+                    );
+                }
+                let payload = assemble_snapshot(&manifest, pieces).unwrap_or_else(|error| {
+                    panic!(
+                        "the pieces of {spelling:?} must assemble: {}",
+                        every_link(&error)
+                    )
+                });
+                (payload, Some(manifest))
+            }
+        };
+        let [segment] = payload.content.checkpoint().keyring().segments() else {
+            panic!("{spelling:?} must name one live Keyring segment");
+        };
+        let segment = segment.clone();
+        (payload.content.map_keyring(|_| segment), manifest)
     }
 
     /// The Containers the committed Keyring maps, having checked the whole set.

@@ -1,4 +1,5 @@
 use crate::retry::RetryPolicy;
+use crate::snapshot_pieces::PiecePolicy;
 
 /// How many replicas a newly prepared Keyring generation is written in.
 ///
@@ -27,11 +28,13 @@ const DEFAULT_ATTEMPTS: u32 = 5;
 
 /// The decisions a commit needs that the Library's state does not make for it.
 ///
-/// Everything else about a commit follows from what is on Storage. These four
+/// Everything else about a commit follows from what is on Storage. These five
 /// do not: how many replicas a new Keyring generation is written in (spec:
 /// KL-8), how much Journal is allowed to accumulate before a checkpoint is
-/// written (spec: CK-8), how many times a losing writer rebases before giving
-/// up (spec: CP-4), and how long a single Storage call is worth retrying.
+/// written (spec: CK-8), how a checkpoint cuts the catalog into Index
+/// Snapshot pieces (spec: FM-16), how many times a losing writer rebases
+/// before giving up (spec: CP-4), and how long a single Storage call is worth
+/// retrying.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitPolicy {
     /// How many replicas the Keyring generation this commit prepares declares
@@ -44,6 +47,9 @@ pub struct CommitPolicy {
     /// How many Journal records past the newest checkpoint a commit tolerates
     /// before writing one (spec: CK-8).
     pub checkpoint_threshold: u64,
+    /// How a checkpoint cuts the catalog into the pieces its manifest lists
+    /// (spec: FM-16): a writer's parameter, which a reader never needs.
+    pub pieces: PiecePolicy,
     /// How many attempts one commit may spend being rebased (spec: CP-4).
     ///
     /// At least one, which is what [`with_attempts`](Self::with_attempts)
@@ -59,6 +65,7 @@ impl Default for CommitPolicy {
         Self {
             replica_count: DEFAULT_REPLICA_COUNT,
             checkpoint_threshold: DEFAULT_CHECKPOINT_THRESHOLD,
+            pieces: PiecePolicy::default(),
             attempts: DEFAULT_ATTEMPTS,
             retry: RetryPolicy::default(),
         }
@@ -76,6 +83,12 @@ impl CommitPolicy {
     /// Sets how much Journal may stand past the newest checkpoint.
     pub fn with_checkpoint_threshold(mut self, checkpoint_threshold: u64) -> Self {
         self.checkpoint_threshold = checkpoint_threshold;
+        self
+    }
+
+    /// Cuts the catalog into checkpoint pieces by `pieces` (spec: FM-16).
+    pub fn with_piece_policy(mut self, pieces: PiecePolicy) -> Self {
+        self.pieces = pieces;
         self
     }
 

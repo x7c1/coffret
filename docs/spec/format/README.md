@@ -356,8 +356,7 @@ fields until a coordinated implementation changes the format.
   An object whose header declares a kind the name it is presented under does
   not admit is rejected before decryption, as is one whose generation or
   replica position disagrees with that name. Heads, Index Snapshots, and
-  pieces use replica position 0, count 1. *(Form: test; not yet implemented:
-  reading a piece listed twice, since no device lists or reads pieces yet)*
+  pieces use replica position 0, count 1. *(Form: test)*
   - The head chain is named without regard to kind because both its kinds
     compete for one position: a head's successor is created by conditional
     create against a single slot (CP-2, CP-3), and naming the two kinds
@@ -373,8 +372,9 @@ fields until a coordinated implementation changes the format.
     the `-` separators the rest of the name is parsed on.
   - A piece's `<generation>` is the generation of the checkpoint that first
     wrote it (FM-13), and its `<digest>` the keyed digest of its content
-    (FM-16), spelled as exactly 64 lowercase hex digits. One content therefore
-    has one name, and a listing says which pieces exist without opening any. A
+    (FM-16), spelled as exactly 64 lowercase hex digits. One name therefore
+    stands for one content, and a listing says which pieces exist without
+    opening any. A
     name shaped like a piece's whose digest is not 64 lowercase hex digits is
     refused for its digest, as a replica's name is for its `<set_digest>`.
   - A `head-*` or `idx-*` name stands for one object. On a Storage that
@@ -426,9 +426,10 @@ fields until a coordinated implementation changes the format.
     (FM-17).
   - An Index Snapshot piece carries, in its header and its name, the
     generation of the checkpoint that first wrote it: the head generation of
-    the manifest it was written for (FM-16). A piece is never rewritten, so a
-    later manifest lists it under that same generation, and a manifest lists
-    no piece of a generation past its own head.
+    the manifest it was written for (FM-16). A piece is written again only
+    under its own name (FM-16), so a later manifest lists it under that same
+    generation, and a manifest lists no piece of a generation past its own
+    head.
     - A Master Key rotation rewrites every piece under the new epoch's keys,
       for the activation Snapshot that takes the new epoch's first head
       (FM-16, MR-2), so every piece of the new epoch carries that head's
@@ -727,9 +728,7 @@ fields until a coordinated implementation changes the format.
   checkpoint (CK-3) is the field FM-13 gives every payload, so it is not
   repeated inside. The ordinary and the activation kind share the manifest's
   schema. Every field, at every level, is carried under the field number the
-  registry gives it in its map kind, on FM-9's terms. *(Form: test; not yet
-  implemented: checkpoints writing manifests and pieces, which still write
-  the whole form below)*
+  registry gives it in its map kind, on FM-9's terms. *(Form: test)*
   - The pieces together hold every current Entry, each in exactly one piece.
     A piece holds a contiguous range of Entries in Entry Path order (EP-3):
     from the Entry at its `first_path`, which is its first Entry's path, up to
@@ -758,7 +757,9 @@ fields until a coordinated implementation changes the format.
     listed in each, with identical content, and a reader refuses two pieces of
     one Snapshot that record one Container differently: they are two
     statements about one Container, and neither is chosen.
-  - A piece is never rewritten once made. A checkpoint that leaves a range as
+  - A piece's content never changes once made: it is written again only
+    under the same name with the same content, where Storage has lost it
+    (CK-8). A checkpoint that leaves a range as
     an earlier checkpoint wrote it lists that earlier piece, under the name it
     was written under, so a checkpoint uploads only the ranges that changed.
     The pieces are written before the manifest, and the manifest last, by the
@@ -847,8 +848,9 @@ fields until a coordinated implementation changes the format.
     manifest and its pieces would assemble into, its one tuple the one live
     segment (KL-20), so a Library checkpointed before pieces is read without a
     rewrite. A reader of the whole form alone refuses a payload naming a
-    `required_schema` above 5 as needing a newer build. This is the form every
-    checkpoint still writes until checkpoints write manifests.
+    `required_schema` above 5 as needing a newer build. No checkpoint writes
+    this form any longer; a Library checkpointed in it moves to manifests at
+    its next checkpoint (CK-8).
   - The maps are forward-open on FM-9's terms, as FM-15's are, and a reader
     adopts a Snapshot of `schema` 4 or above and rejects anything lower. A
     Snapshot of an earlier schema lacks the deposit time of every Entry it

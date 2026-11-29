@@ -101,6 +101,7 @@ mod pieces;
 pub use pieces::{
     a_recut_reaches_the_pieces_a_cut_from_scratch_does, a_replay_marks_the_ranges_it_changes,
     a_restore_marks_only_the_ranges_it_changes,
+    an_adopted_checkpoint_leaves_the_pieces_it_is_made_of,
     no_pieces_are_kept_until_a_list_of_the_checkpoint_is,
     the_entries_between_two_paths_are_listed_in_order,
 };
@@ -172,6 +173,7 @@ macro_rules! index_conformance {
             no_pieces_are_kept_until_a_list_of_the_checkpoint_is,
             a_replay_marks_the_ranges_it_changes,
             a_restore_marks_only_the_ranges_it_changes,
+            an_adopted_checkpoint_leaves_the_pieces_it_is_made_of,
             the_entries_between_two_paths_are_listed_in_order,
             a_recut_reaches_the_pieces_a_cut_from_scratch_does,
             a_restore_round_trips_through_a_checkpoint,
