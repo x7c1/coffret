@@ -28,10 +28,10 @@ pub(super) async fn dispose(
 ) -> SyncResult<Settled> {
     spool.discard(&row.spool_path).await?;
 
-    let disposal = match on_storage(storage, &row) {
+    let disposal = match on_storage(storage, policy, &row).await? {
         Some(object) => match policy
             .retry
-            .run("trash", || storage.store.trash(object))
+            .run("trash", || storage.store.trash(&object))
             .await
         {
             Ok(()) => {
@@ -78,17 +78,25 @@ pub(super) async fn dispose(
 /// that the Container never left the device: a run records the handle only
 /// after its put returns, so one killed between the two leaves an object no row
 /// names (spec: OC-2). Its name is the one the put used, drawn from the
-/// Container ID (spec: FM-3), and the walk this run's catch-up took is what
-/// turns that name into a handle on a store that mints identifiers, as it is
-/// for a removal (spec: OC-6). Not being in that walk is the absence being
-/// sought, since this device exclusively owns the row and nothing else puts its
+/// Container ID (spec: FM-3), and a lookup of that name is what turns it into a
+/// handle on a store that mints identifiers, as it is for a removal
+/// (spec: OC-6). Storage holding nothing under it is the absence being sought,
+/// since this device exclusively owns the row and nothing else puts its
 /// Container. Only a row still `Spooling` is provably never uploaded, because a
 /// run puts a Container only out of a finished spool.
-fn on_storage<'a>(storage: &'a SettleStorage<'_>, row: &'a PendingRow) -> Option<&'a ObjectRef> {
-    match &row.state {
-        SpoolState::Spooled(Some(object)) => Some(object),
+async fn on_storage(
+    storage: &SettleStorage<'_>,
+    policy: &CommitPolicy,
+    row: &PendingRow,
+) -> SyncResult<Option<ObjectRef>> {
+    Ok(match &row.state {
+        SpoolState::Spooled(Some(object)) => Some(object.clone()),
         SpoolState::Spooled(None) => {
-            let found = storage.caught.listing.container(row.container_id);
+            let found = storage
+                .caught
+                .listing
+                .container_object(storage.store, &policy.retry, row.container_id, None)
+                .await?;
             if found.is_some() {
                 info!(
                     container = %row.container_id,
@@ -99,5 +107,5 @@ fn on_storage<'a>(storage: &'a SettleStorage<'_>, row: &'a PendingRow) -> Option
             found
         }
         SpoolState::Spooling => None,
-    }
+    })
 }

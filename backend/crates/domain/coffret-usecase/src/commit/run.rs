@@ -236,11 +236,19 @@ async fn attempt_until_committed(
         };
         committing.committed();
 
+        // Read before the refresh, which takes the removed Containers out of
+        // the catalog along with the handles it kept for them.
+        let recorded = after_commit::recorded_handles(index, landed.record.removals()).await;
         refresh(index, &landed.record, &batch.materialized, &batch.released).await?;
 
-        let untrashed =
-            after_commit::trash_removals(store, &policy, &caught.listing, landed.record.removals())
-                .await;
+        let untrashed = after_commit::trash_removals(
+            store,
+            &policy,
+            &caught.listing,
+            &recorded,
+            landed.record.removals(),
+        )
+        .await;
 
         let checkpoint = after_commit::write_checkpoint(
             store,

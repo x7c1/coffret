@@ -183,6 +183,12 @@ pub use control_head::ControlHead;
 #[cfg(feature = "conformance")]
 mod removing_rival;
 
+// How a run enumerated Storage, which the fetch and sync suites hold the flows
+// that read control state to: the control prefixes alone, and a Container by
+// its name (spec: FM-3, FM-12).
+#[cfg(feature = "conformance")]
+mod listing_witness;
+
 pub mod device_state;
 
 // Whether a new path makes one Entry Path both an Entry and a folder of

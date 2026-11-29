@@ -49,10 +49,10 @@ use crate::fetch::TRANSFER_BUFFER;
 /// itself — those Entries are placed nowhere and the mapping is reported once,
 /// while the Container's other Entries are placed as usual (spec: EP-13).
 ///
-/// The handle comes from the Index where this device has one and from the walk
-/// the catch-up made otherwise. A device that replayed a record has never seen
-/// the object, so its summary caches no handle and the name its ID gives it is
-/// how it is reached (spec: FM-3).
+/// The handle comes from the Index where this device has one and from a lookup
+/// by name otherwise. A device that replayed a record has never seen the
+/// object, so its summary caches no handle and the name its ID gives it is how
+/// it is reached (spec: FM-3).
 pub(super) async fn fetch<'a>(
     reading: &Reading<'a>,
     summary: &ContainerSummary,
@@ -60,10 +60,15 @@ pub(super) async fn fetch<'a>(
     wanted: &'a [Target],
 ) -> FetchResult<Placed<'a>> {
     let container_id = summary.id;
-    let object: &ObjectRef = summary
-        .object_ref
-        .as_ref()
-        .or_else(|| reading.listing.container(container_id))
+    let object: ObjectRef = reading
+        .listing
+        .container_object(
+            reading.store,
+            reading.retry,
+            container_id,
+            summary.object_ref.as_ref(),
+        )
+        .await?
         .ok_or(FetchError::ContainerUnreachable { container_id })?;
     let key = unwrap_container_key(reading.keys.container_wrap(), &container_id, envelope)?;
 
@@ -74,7 +79,7 @@ pub(super) async fn fetch<'a>(
     let placed = reading
         .retry
         .run("get", || async {
-            let stream = reading.store.get(object, None).await?;
+            let stream = reading.store.get(&object, None).await?;
             decode_into_place(stream, summary, &key, reading.destinations, wanted).await
         })
         .await??;

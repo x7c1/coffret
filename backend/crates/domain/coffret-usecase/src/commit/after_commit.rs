@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use coffret_format::{
     decode_index_snapshot, encode_control_object, encode_index_snapshot, ControlEncodeRequest,
     IndexSnapshotPayload,
@@ -31,6 +33,36 @@ use crate::object_store::ObjectStore;
 /// the next qualifying moment writes one (spec: CK-8).
 const CHECKPOINT_ATTEMPTS: u32 = 3;
 
+/// The handles the catalog keeps for the Containers a batch removes, read
+/// before the batch is applied takes them out of it.
+///
+/// Only a shortcut: a Container the catalog keeps no handle for is looked up
+/// by name when it is trashed, so a catalog that cannot be read here costs
+/// lookups, not the trash, and is only noted. The commit already stands.
+pub(super) async fn recorded_handles(
+    index: &dyn Index,
+    removals: &[ContainerId],
+) -> BTreeMap<ContainerId, ObjectRef> {
+    if removals.is_empty() {
+        return BTreeMap::new();
+    }
+    let ids: BTreeSet<ContainerId> = removals.iter().copied().collect();
+    match index.containers_among(&ids).await {
+        Ok(containers) => containers
+            .into_iter()
+            .filter_map(|container| Some((container.id, container.object_ref?)))
+            .collect(),
+        Err(error) => {
+            warn!(
+                removals = removals.len(),
+                reason = %error.redacted(),
+                "the catalog did not say which handles it keeps for the removed Containers; looking each up by name",
+            );
+            BTreeMap::new()
+        }
+    }
+}
+
 /// Moves what the batch removed out of the way (spec: CP-14, OC-6).
 ///
 /// The record is already the truth about which Containers are current, so a
@@ -44,25 +76,52 @@ const CHECKPOINT_ATTEMPTS: u32 = 3;
 /// Trash and not purge: removing a Container is meant to be recoverable by a
 /// person, and irreversible deletion is what Master Key rotation does to
 /// old-epoch control objects and nothing else (spec: MR-3).
+///
+/// The handle is the one the catalog kept for the Container before the commit,
+/// in `recorded`, and otherwise the one a lookup by its name finds, because a
+/// store that mints identifiers does not name an object by its name and a
+/// Container's name is all a record carries (spec: FM-3). A lookup that fails
+/// leaves the removal untrashed, as a refused trash does.
 pub(super) async fn trash_removals(
     store: &dyn ObjectStore,
     policy: &CommitPolicy,
     listing: &ControlListing,
+    recorded: &BTreeMap<ContainerId, ObjectRef>,
     removals: &[ContainerId],
 ) -> Vec<UntrashedRemoval> {
     let mut untrashed = Vec::new();
     for container_id in removals {
-        // The handle comes from the listing the catch-up already read, because
-        // a store that mints identifiers does not name an object by its name
-        // and a Container's name is all a record carries (spec: FM-3).
-        let Some(object) = listing.container(*container_id) else {
-            debug!(
-                container = %container_id,
-                "the removed Container's object is not in Storage; nothing to trash",
-            );
-            continue;
+        let found = listing
+            .container_object(
+                store,
+                &policy.retry,
+                *container_id,
+                recorded.get(container_id),
+            )
+            .await;
+        let object = match found {
+            Ok(Some(object)) => object,
+            Ok(None) => {
+                debug!(
+                    container = %container_id,
+                    "the removed Container's object is not in Storage; nothing to trash",
+                );
+                continue;
+            }
+            Err(error) => {
+                warn!(
+                    container = %container_id,
+                    reason = %error.redacted(),
+                    "the commit stands, but the removed Container's object could not be looked up",
+                );
+                untrashed.push(UntrashedRemoval {
+                    container_id: *container_id,
+                    cause: error,
+                });
+                continue;
+            }
         };
-        match policy.retry.run("trash", || store.trash(object)).await {
+        match policy.retry.run("trash", || store.trash(&object)).await {
             Ok(()) => {}
             Err(error) => {
                 warn!(

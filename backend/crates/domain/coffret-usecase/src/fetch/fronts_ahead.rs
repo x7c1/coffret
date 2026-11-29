@@ -147,10 +147,15 @@ impl Ahead<'_> {
         let Some(envelope) = envelope(self.key_table, container_id)? else {
             return Ok(false);
         };
-        let object = summary
-            .object_ref
-            .as_ref()
-            .or_else(|| self.listing.container(container_id))
+        let object = self
+            .listing
+            .container_object(
+                self.store,
+                self.retry,
+                container_id,
+                summary.object_ref.as_ref(),
+            )
+            .await?
             .ok_or(FetchError::ContainerUnreachable { container_id })?;
         let key = unwrap_container_key(self.keys.container_wrap(), &container_id, &envelope)?;
         let (_, origin) = front::outline(
@@ -158,7 +163,7 @@ impl Ahead<'_> {
             self.retry,
             Some(self.memory),
             container_id,
-            object,
+            &object,
             summary.ciphertext_len.get(),
             &key,
         )

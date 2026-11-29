@@ -69,6 +69,9 @@ mod coalescing;
 
 mod counting_store;
 
+mod control_walks;
+pub use control_walks::the_control_walks_list_no_container;
+
 mod entry_numbers;
 pub use entry_numbers::{
     a_fetch_relocates_the_files_of_renamed_entries_before_it_places,
@@ -227,6 +230,7 @@ macro_rules! fetch_conformance {
             entries_of_no_bytes_are_each_fetched_whole_after_a_rename,
             entries_of_no_bytes_are_each_read_by_their_parcel_after_a_rename,
             an_entry_number_its_container_does_not_reach_is_refused,
+            the_control_walks_list_no_container,
         );
     };
     (@cases $setup:expr => $($case:ident),+ $(,)?) => {

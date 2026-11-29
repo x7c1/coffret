@@ -272,8 +272,16 @@ async fn a_container_with_no_object_is_unreachable() {
         &[("albums/a.jpg", b"kept"), ("albums/b.jpg", b"gone")],
     )
     .await;
-    // Neither a cached handle nor a listing that names it.
-    summary.object_ref = None;
+    // Storage holds nothing under its name any more, and the catalog keeps no
+    // handle for it.
+    let stored = summary
+        .object_ref
+        .take()
+        .expect("a stored Pack comes with its handle");
+    store
+        .trash(&stored)
+        .await
+        .expect("trashing a stored object must succeed");
 
     let listing = ControlListing::default();
     let retry = RetryPolicy::default();

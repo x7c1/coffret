@@ -2,11 +2,12 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use coffret_model::{ContainerId, ObjectRef};
+use coffret_model::{ContainerId, ControlObjectName, ObjectRef};
 
 use crate::byte_stream::ByteStream;
 use crate::commit_slot::CommitSlot;
 use crate::error::Result;
+use crate::object_info::ObjectInfo;
 use crate::object_page::ObjectPage;
 use crate::object_store::ObjectStore;
 use crate::page_token::PageToken;
@@ -23,7 +24,10 @@ use crate::uploaded_object::UploadedObject;
 ///
 /// A walk and not a page: how many pages one walk takes is the backend's answer
 /// and not the flow's, so a page continuing a walk that is already under way is
-/// not a second reading of the head.
+/// not a second reading of the head. Nor is each control prefix a walk of its
+/// own: the control objects are read one prefix after another
+/// ([`ControlObjectName::NAME_PREFIXES`]), and the reading is counted where it
+/// starts, at the first of them.
 ///
 /// Another is about an upload that must not happen: a file renamed on disk is
 /// carried in as a rename of its Entry, and a Container written under a name it
@@ -48,7 +52,8 @@ impl<'a> CountingStore<'a> {
         }
     }
 
-    /// How many walks of the listing have been started since.
+    /// How many walks of the listing, or of the control objects, have been
+    /// started since.
     pub(super) fn walks(&self) -> usize {
         self.walks.load(Ordering::Relaxed)
     }
@@ -96,6 +101,17 @@ impl ObjectStore for CountingStore<'_> {
             self.walks.fetch_add(1, Ordering::Relaxed);
         }
         self.inner.list(page).await
+    }
+
+    async fn list_by_prefix(&self, prefix: &str, page: Option<&PageToken>) -> Result<ObjectPage> {
+        if page.is_none() && prefix == ControlObjectName::NAME_PREFIXES[0] {
+            self.walks.fetch_add(1, Ordering::Relaxed);
+        }
+        self.inner.list_by_prefix(prefix, page).await
+    }
+
+    async fn objects_named(&self, name: &str) -> Result<Vec<ObjectInfo>> {
+        self.inner.objects_named(name).await
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {
