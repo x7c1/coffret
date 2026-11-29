@@ -6,8 +6,9 @@ use coffret_model::{
 };
 
 use crate::device_state::{
-    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
-    LocalEntryState, LocalObservation, Mapping, PendingRow, Reservation, ReservationId, SpoolState,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope,
+    KeptPieceList, KeptPieces, LocalEntry, LocalEntryState, LocalObservation, Mapping, PendingRow,
+    Reservation, ReservationId, SpoolState,
 };
 use crate::index_error::{IndexError, IndexResult};
 
@@ -51,6 +52,12 @@ pub(super) struct State {
     /// What this device keeps of each current Container's key, as the last
     /// committed Keyring generation it kept left it (spec: KL-19).
     envelopes: BTreeMap<ContainerId, KeptEnvelope>,
+    /// The pieces of the latest Index Snapshot manifest this device wrote or
+    /// adopted, never a list of none (spec: FM-16).
+    pieces: Option<KeptPieceList>,
+    /// The first path of each kept piece whose range the catalog has changed
+    /// in since the list was kept (spec: FM-16).
+    changed_pieces: BTreeSet<EntryPath>,
     /// The drops waiting for their Pack, keyed and so ordered by the
     /// identifier each was drawn (spec: PK-17).
     reservations: BTreeMap<ReservationId, Reservation>,
@@ -318,6 +325,42 @@ impl State {
             .iter()
             .filter_map(|id| self.envelopes.get(id).map(|kept| (*id, *kept)))
             .collect()
+    }
+
+    /// The kept piece list and the ranges of it marked changed (spec: FM-16).
+    pub(super) fn kept_pieces(&self) -> Option<KeptPieces> {
+        self.pieces.clone().map(|list| KeptPieces {
+            list,
+            changed: self.changed_pieces.clone(),
+        })
+    }
+
+    /// Keeps `list` and clears the marks, where the catalog stands at the
+    /// checkpoint it is of (spec: FM-16).
+    pub(super) fn keep_pieces(&mut self, list: KeptPieceList) -> bool {
+        if !self
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.head_generation() == list.generation())
+        {
+            return false;
+        }
+        self.pieces = (!list.is_empty()).then_some(list);
+        self.changed_pieces.clear();
+        true
+    }
+
+    /// Marks the range of the kept list each of `paths` falls in
+    /// (spec: FM-16).
+    fn mark_changed<'a>(&mut self, paths: impl IntoIterator<Item = &'a EntryPath>) {
+        let Some(list) = &self.pieces else {
+            return;
+        };
+        for path in paths {
+            if let Some(first) = list.range_of(path) {
+                self.changed_pieces.insert(first.clone());
+            }
+        }
     }
 
     pub(super) fn hold_parcel(&mut self, parcel: HeldParcel) {

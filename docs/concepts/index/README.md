@@ -9,7 +9,7 @@ files without asking [Storage](../storage/) for every lookup.
 
 ## Mental Model
 
-The Index keeps five kinds of information with different recovery properties:
+The Index keeps six kinds of information with different recovery properties:
 
 | Part | What it records | After loss |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ The Index keeps five kinds of information with different recovery properties:
 | Held parcels | Which parcels of which Containers this device keeps the ciphertext of | Nothing to recover: the parcels are read from Storage again when next wanted |
 | Folder totals | For each folder of the Library, the Library root among them, what the current Entries at every depth below it come to: how many there are and how many are present, the plaintext bytes of each of the two, and the newest modification time among them; and for the whole Library, how many Containers are current | Nothing to recover: counted afresh from the cached Catalog and the materialization records |
 | Kept envelopes | For each current Container, the [Key Envelope](../key-envelope/) or key-lost marker the committed [Keyring](../keyring/) maps it to, with the Keyring generation and Master Key epoch it was taken from | Nothing to recover: read from the committed Keyring again by the next catch-up that moves the catalog, or by the next fetch |
+| Kept pieces | The pieces of the latest Index Snapshot manifest this device wrote or adopted — for each, the Entry Path its range starts at, its object name and its Entry count — and which of their ranges the cached Catalog has changed in since | Nothing to recover: with no list kept every range counts as changed, so the next checkpoint writes every piece |
 
 A new device restores the Catalog and chooses its own mappings. Rebuilding
 only the cache preserves the existing device-local records. Losing the whole
@@ -66,6 +67,17 @@ alone, no Index Snapshot carries them, and nothing of them reaches Storage; an
 envelope is sealed under a key derived from the Master Key, so keeping it here
 keeps nothing in the clear. The replicas on Storage stay what a restore, a
 repair and a commit rely on (spec: KL-19, KL-6, KL-11, KL-13, CK-7, FM-14).
+
+The **kept pieces** are what this device knows of the Index Snapshot it
+stands on: the list of pieces of the latest manifest it wrote or adopted, and
+a mark on each piece whose range the cached Catalog has changed in since. Every
+write of the cached Catalog — a replay, this device's own commit, a restore —
+marks, in the same transaction, the range each Entry Path it changed falls in,
+so a checkpoint cuts afresh only the marked ranges and lists every other piece
+again as it is; keeping a new list clears the marks. Where a piece ends is
+this device's writer parameter and no part of the format. Like the kept
+envelopes they are this device's alone, and no Index Snapshot carries them as
+such (spec: FM-16, CK-7).
 
 A **held parcel** is a parcel of a Container's chunk sequence this device read
 and keeps on its own disk, beside the spool, so that reading a page a second
@@ -194,8 +206,9 @@ Precise spool transitions and cleanup conditions belong to the
 - restore (the cached Catalog from an Index Snapshot)
 - adopt (a checkpoint into an Index)
 - announce (a spool by recording its pending row)
-- mark (a recorded spool complete, a materialized file present or absent, or a
-  materialized file to follow a rename of its Entry)
+- mark (a recorded spool complete, a materialized file present or absent, a
+  materialized file to follow a rename of its Entry, or a range of the kept
+  pieces changed, in the transaction of the catalog write that changes it)
 - carry over (a materialization record to the Entry that replaces its own)
 - re-key (a materialization record to the path its file was relocated to,
   after the file is relocated, or to the path a person renamed its file to on
@@ -208,7 +221,9 @@ Precise spool transitions and cleanup conditions belong to the
   Container current; or this device's own commit, whose record another
   process over the same Index applied before the commit's refresh)
 - keep (the envelopes of the committed Keyring generation the checkpoint
-  names, replacing every envelope kept before)
+  names, replacing every envelope kept before; or the pieces of the manifest
+  of the checkpoint the cached Catalog stands at, replacing the list kept
+  before and clearing its marks)
 - hold (a parcel this device read, by recording it beside its ciphertext)
 - let go (of a held parcel whose mapped Entries are all present or witnessed
   absent, or whose Container left the current set)

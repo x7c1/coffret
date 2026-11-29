@@ -6,8 +6,9 @@ use coffret_model::{
     MasterKeyEpoch, Mtime, ObjectRef,
 };
 use coffret_usecase::device_state::{
-    AttemptedSlot, BatchId, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry, LocalEntryState,
-    LocalObservation, Mapping, PendingRow, ReservationId, RootIdentity, RootMarkerId, SpoolState,
+    AttemptedSlot, BatchId, DeviceTime, HeldParcel, KeptEnvelope, KeptPiece, LocalEntry,
+    LocalEntryState, LocalObservation, Mapping, PendingRow, ReservationId, RootIdentity,
+    RootMarkerId, SpoolState,
 };
 use coffret_usecase::{EntryRef, IndexError, IndexResult};
 use rusqlite::Row;
@@ -130,6 +131,26 @@ pub(crate) fn kept_envelope(row: &Row<'_>) -> IndexResult<(ContainerId, KeptEnve
             .map_err(unreadable_model(OPERATION))?,
         },
     ))
+}
+
+/// One row of `snapshot_pieces` (spec: FM-12, FM-16): the piece, and the
+/// generation of the checkpoint whose manifest lists it.
+pub(crate) fn kept_piece(row: &Row<'_>) -> IndexResult<(KeptPiece, Generation)> {
+    const OPERATION: &str = "reading a kept Index Snapshot piece";
+    let generation = |column| -> IndexResult<Generation> {
+        Generation::new(from_integer(row, column, OPERATION)?).map_err(unreadable_model(OPERATION))
+    };
+    let count: u64 = from_integer(row, "entry_count", OPERATION)?;
+    let entry_count = std::num::NonZeroU64::new(count)
+        .ok_or_else(|| unreadable(OPERATION, "a piece of at least one Entry", "0"))?;
+    let piece = KeptPiece::new(
+        entry_path(row, "first_path", OPERATION)?,
+        generation("generation")?,
+        &text(row, "digest", OPERATION)?,
+        entry_count,
+    )
+    .map_err(unreadable_model(OPERATION))?;
+    Ok((piece, generation("list_generation")?))
 }
 
 /// One row of `pending_rows`.

@@ -5,7 +5,8 @@ use super::{stamp, unsupported, ENVELOPES_DDL, SCHEMA_VERSION};
 use crate::error::classify;
 
 /// Brings a layout-23 file to this one, keeping every row it holds: it gains
-/// the table of the Key Envelopes this device keeps, empty (spec: KL-19).
+/// the table of the Key Envelopes this device keeps, empty (spec: KL-19), and
+/// the tables of kept pieces layout 25 added, empty (spec: FM-16).
 ///
 /// Empty rather than filled: the envelopes are on Storage, in the committed
 /// Keyring, and nothing in the file holds them. The next catch-up that moves
@@ -28,6 +29,7 @@ pub(super) fn upgrade(connection: &mut Connection) -> IndexResult<()> {
         found => return Err(unsupported(found)),
     }
     add_the_table(&transaction)?;
+    super::pieces::add_the_tables(&transaction)?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(classify("stamping the Index file's schema version"))?;

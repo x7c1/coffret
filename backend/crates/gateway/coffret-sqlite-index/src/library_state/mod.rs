@@ -23,8 +23,8 @@ pub(crate) use apply::{apply, complete_applied, refresh};
 
 mod lookup;
 pub(crate) use lookup::{
-    containers, containers_among, containers_under, entries_in, entries_under, entry_at,
-    entry_count,
+    containers, containers_among, containers_under, entries_between, entries_in, entries_under,
+    entry_at, entry_count,
 };
 
 mod restore;
