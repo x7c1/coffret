@@ -152,6 +152,11 @@ mod keyring;
 pub use keyring::ShortKeyring;
 pub(crate) use keyring::{read_committed, shortfall, ShortReport};
 
+// Keeping the envelopes of the committed Keyring on the device, so that a fetch
+// opens a Container without reading the Keyring (spec: KL-19).
+mod kept_envelopes;
+pub(crate) use kept_envelopes::{keep as keep_envelopes, keep_caught_up};
+
 mod keyring_repair;
 pub use keyring_repair::KeyringRepair;
 

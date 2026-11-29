@@ -9,7 +9,7 @@ files without asking [Storage](../storage/) for every lookup.
 
 ## Mental Model
 
-The Index keeps four kinds of information with different recovery properties:
+The Index keeps five kinds of information with different recovery properties:
 
 | Part | What it records | After loss |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ The Index keeps four kinds of information with different recovery properties:
 | Device-local records | Mappings, materializations, pending work, and reservations | Restore the Index from a backup of this device, or re-establish the records on this device |
 | Held parcels | Which parcels of which Containers this device keeps the ciphertext of | Nothing to recover: the parcels are read from Storage again when next wanted |
 | Folder totals | For each folder of the Library, the Library root among them, what the current Entries at every depth below it come to: how many there are and how many are present, the plaintext bytes of each of the two, and the newest modification time among them; and for the whole Library, how many Containers are current | Nothing to recover: counted afresh from the cached Catalog and the materialization records |
+| Kept envelopes | For each current Container, the [Key Envelope](../key-envelope/) or key-lost marker the committed [Keyring](../keyring/) maps it to, with the Keyring generation and Master Key epoch it was taken from | Nothing to recover: read from the committed Keyring again by the next catch-up that moves the catalog, or by the next fetch |
 
 A new device restores the Catalog and chooses its own mappings. Rebuilding
 only the cache preserves the existing device-local records. Losing the whole
@@ -46,6 +47,25 @@ step with what they count; an Index the cached Catalog is restored into counts
 them afresh. Like the device-local records they are this device's alone: no
 Index Snapshot carries them and nothing of them reaches Storage (spec: LA-45,
 CK-7).
+
+The **kept envelopes** are this device's copy of what one committed replica of
+the Keyring maps each current Container to: its envelope, or the key-lost
+marker where the committed control state has none. They are what a fetch opens
+a Container with, so a fetch reads the Keyring from Storage only where the
+device keeps nothing for a Container it wants. They are taken from the
+committed generation the checkpoint names, and only while it names it: a
+catch-up made on its own, or the one a fetch begins with, that moves the
+catalog reads the committed Keyring of the head it reached and replaces every
+one of them, a commit made on this device keeps the generation it selected,
+and a fetch that had to read the Keyring keeps what it read. The catch-up a
+sync or another writing run begins with keeps nothing, so where that run
+commits nothing the next fetch reads the Keyring. Entries of a generation the
+catalog has moved past open nothing, and a Master Key rotation, which brings a
+new epoch, replaces them all. Like the folder totals they are this device's
+alone, no Index Snapshot carries them, and nothing of them reaches Storage; an
+envelope is sealed under a key derived from the Master Key, so keeping it here
+keeps nothing in the clear. The replicas on Storage stay what a restore, a
+repair and a commit rely on (spec: KL-19, KL-6, KL-11, KL-13, CK-7, FM-14).
 
 A **held parcel** is a parcel of a Container's chunk sequence this device read
 and keeps on its own disk, beside the spool, so that reading a page a second
@@ -187,6 +207,8 @@ Precise spool transitions and cleanup conditions belong to the
   a sync's settlement or right after any other catch-up that finds its
   Container current; or this device's own commit, whose record another
   process over the same Index applied before the commit's refresh)
+- keep (the envelopes of the committed Keyring generation the checkpoint
+  names, replacing every envelope kept before)
 - hold (a parcel this device read, by recording it beside its ciphertext)
 - let go (of a held parcel whose mapped Entries are all present or witnessed
   absent, or whose Container left the current set)

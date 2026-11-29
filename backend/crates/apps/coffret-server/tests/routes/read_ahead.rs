@@ -137,14 +137,29 @@ const KEYRING_DEGRADED: &str = "the Library's Keyring is degraded: some of its r
 const PARCEL_UNHELD: &str = "a part of a Container kept on this device was gone or damaged and \
                              was read from Storage again";
 
-// LA-33, KL-15: what a read ahead's fetch read of the committed Keyring is
-// said in the work answer's own findings, since the read armed no fill to
-// carry it — and said there whether or not a fill ever follows. Read ahead
-// again, it is said once.
+// LA-33, KL-15: what a run that read the committed Keyring found of its set is
+// said in the work answer's own findings, since no fill carries it. The
+// catch-up that brought this catalog to the head read the set to keep its
+// envelopes (spec: KL-19) and is that run. A read ahead after it opens its
+// Container with the envelope the device keeps and reads no replica, so it
+// says nothing of the set itself, and the finding stays said once, read ahead
+// twice or not at all.
 #[tokio::test]
-async fn what_a_read_ahead_found_of_the_keyring_is_said_in_the_work_answer() {
+async fn what_the_catch_up_found_of_the_keyring_is_said_in_the_work_answer() {
     let served = Served::library().await;
-    served.degrade_the_keyring().await;
+    served.catch_up_to_a_degraded_keyring().await;
+    let degraded = json!({
+        "path": null,
+        "message": KEYRING_DEGRADED,
+        "reason": "keyring_degraded",
+    });
+    let (_, caught) = body_of(served.get("/api/work").await).await;
+    assert_eq!(
+        found(&caught).iter().map(said).collect::<Vec<_>>(),
+        std::slice::from_ref(&degraded),
+        "said by the catch-up that read the set, before any read ahead: {caught}",
+    );
+    served.forget_reads();
 
     let answer = served
         .get("/api/file?path=books/page-001.png&fill=false")
@@ -158,22 +173,23 @@ async fn what_a_read_ahead_found_of_the_keyring_is_said_in_the_work_answer() {
         200
     );
     served.fill_idle().await;
+    assert_eq!(
+        served.keyring_reads(),
+        0,
+        "the read aheads read no replica: {:?}",
+        served.asked()
+    );
 
     let (_, work) = body_of(served.get("/api/work").await).await;
     assert_eq!(work["fill"], Value::Null, "nothing armed: {work}");
-    assert!(log(&work).is_empty(), "and nothing logged: {work}");
     assert_eq!(
         found(&work).iter().map(said).collect::<Vec<_>>(),
-        [json!({
-            "path": null,
-            "message": KEYRING_DEGRADED,
-            "reason": "keyring_degraded",
-        })],
-        "said once, for both reads: {work}",
+        [degraded],
+        "said once, and nothing more from the read aheads: {work}",
     );
 
     // A fill asked for afterwards is a run of its own, and says what its own
-    // fetches find: the read ahead's finding is not handed to it.
+    // fetches find, which is nothing of a set they did not read.
     served.arm_fill("books");
     served.fill_idle().await;
     let (_, after) = body_of(served.get("/api/work").await).await;

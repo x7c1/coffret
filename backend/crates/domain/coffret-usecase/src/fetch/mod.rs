@@ -184,6 +184,10 @@ pub use cancellation::Cancellation;
 
 mod container;
 
+// What a run opens its Containers with: the envelopes this device keeps, or the
+// committed key table it reads where it keeps none (spec: KL-19).
+mod container_keys;
+
 mod decoding;
 
 mod entry_fetch;

@@ -98,6 +98,15 @@ pub use integrity::{
     a_container_whose_content_is_not_what_the_catalog_names_is_refused,
 };
 
+mod kept_envelopes;
+pub use kept_envelopes::{
+    a_commit_keeps_the_envelopes_of_the_generation_it_selected,
+    a_fetch_after_a_catch_up_reads_no_keyring_replica,
+    a_fetch_that_reads_the_keyring_reports_what_it_found_and_the_next_does_not,
+    a_fetch_where_no_envelope_is_kept_reads_the_keyring_and_keeps_it,
+    a_restore_keeps_the_envelopes_of_the_generation_it_reached,
+};
+
 mod keyring;
 pub use keyring::{
     a_key_lost_container_is_reported_and_the_rest_is_fetched,
@@ -205,6 +214,11 @@ macro_rules! fetch_conformance {
             a_key_lost_container_is_reported_and_the_rest_is_fetched,
             a_mangled_first_keyring_replica_falls_back,
             an_entry_fetch_over_a_short_keyring_says_so,
+            a_fetch_after_a_catch_up_reads_no_keyring_replica,
+            a_fetch_that_reads_the_keyring_reports_what_it_found_and_the_next_does_not,
+            a_fetch_where_no_envelope_is_kept_reads_the_keyring_and_keeps_it,
+            a_commit_keeps_the_envelopes_of_the_generation_it_selected,
+            a_restore_keeps_the_envelopes_of_the_generation_it_reached,
             one_entry_is_read_out_of_a_pack_without_reading_the_pack,
             a_mangled_chunk_in_a_partial_fetch_is_refused,
             a_partial_fetch_of_content_the_catalog_does_not_name_is_refused,

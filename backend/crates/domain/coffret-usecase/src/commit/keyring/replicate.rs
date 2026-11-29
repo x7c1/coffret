@@ -59,6 +59,9 @@ use crate::object_store::ObjectStore;
 /// [`examine`](super::examine)'s to say: the walk that reads the committed set is also the one
 /// that repairs it, and reading it twice per commit would be paying the walk's
 /// price for half of what it establishes.
+///
+/// The key table comes back beside the commitment: once the head selecting it
+/// is committed, it is what this device keeps the envelopes of (spec: KL-19).
 pub(in crate::commit) async fn replicate(
     store: &dyn ObjectStore,
     index: &dyn Index,
@@ -67,9 +70,11 @@ pub(in crate::commit) async fn replicate(
     examined: &Examined,
     batch: &PreparedBatch,
     committing: Committing<'_>,
-) -> CommitResult<KeyringCommitment> {
+) -> CommitResult<(KeyringCommitment, KeyTable)> {
     let key_table = next_generation(index, &examined.held, batch).await?;
-    write_generation(store, keys, policy, examined.next, &key_table, committing).await
+    let commitment =
+        write_generation(store, keys, policy, examined.next, &key_table, committing).await?;
+    Ok((commitment, key_table))
 }
 
 /// Writes every replica of one Keyring generation and reads every one of them

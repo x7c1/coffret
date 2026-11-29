@@ -35,6 +35,13 @@ pub use commit::{
 mod containers;
 pub use containers::the_containers_named_are_looked_up_by_id;
 
+mod envelopes;
+pub use envelopes::{
+    a_new_epoch_replaces_every_kept_envelope,
+    the_envelopes_of_the_generation_the_checkpoint_names_are_kept,
+    the_next_generation_replaces_every_kept_envelope,
+};
+
 mod counts;
 pub use counts::the_current_entries_are_counted;
 
@@ -151,6 +158,9 @@ macro_rules! index_conformance {
     ($setup:expr) => {
         $crate::index_conformance!(@cases $setup =>
             a_fresh_index_stands_at_no_committed_state,
+            the_envelopes_of_the_generation_the_checkpoint_names_are_kept,
+            the_next_generation_replaces_every_kept_envelope,
+            a_new_epoch_replaces_every_kept_envelope,
             a_restore_round_trips_through_a_checkpoint,
             a_restore_replaces_the_whole_catalog,
             a_replay_reaches_what_a_restore_of_the_head_would,

@@ -1,5 +1,7 @@
 use coffret_model::Generation;
 
+use crate::commit::ShortKeyring;
+
 /// What one catalog catch-up moved.
 ///
 /// Two readings of the same run, because they answer two different questions. The
@@ -26,6 +28,11 @@ pub struct CatchUpOutcome {
     pub entries_before: usize,
     /// How many it holds now.
     pub entries_after: usize,
+    /// What the run's one read of the committed Keyring, made where the
+    /// catalog moved so that this device keeps the envelopes a fetch opens
+    /// Containers with, found of the set, where it had to step over a position
+    /// (spec: KL-15, KL-19).
+    pub short: Option<ShortKeyring>,
 }
 
 impl CatchUpOutcome {

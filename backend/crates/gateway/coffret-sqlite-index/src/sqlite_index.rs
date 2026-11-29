@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -8,8 +8,8 @@ use coffret_model::{
     ContainerId, ContainerSummary, EntryLocation, EntryPath, IndexCheckpoint, LibraryName,
 };
 use coffret_usecase::device_state::{
-    AttemptedSlot, BatchId, DeviceTime, HeldParcel, LocalEntry, LocalObservation, Mapping,
-    PendingRow, Reservation, ReservationId,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
+    LocalObservation, Mapping, PendingRow, Reservation, ReservationId,
 };
 use coffret_usecase::filter::DepositedBook;
 use coffret_usecase::folder_figures::{FolderContents, LibrarySummary, Side};
@@ -591,6 +591,24 @@ impl Index for SqliteIndex {
     async fn pending_rows(&self) -> IndexResult<Vec<PendingRow>> {
         self.read("reading the spools", device_state::pending_rows)
             .await
+    }
+
+    async fn keep_envelopes(&self, envelopes: CommittedEnvelopes) -> IndexResult<bool> {
+        self.write("keeping the committed Key Envelopes", move |connection| {
+            device_state::keep_envelopes(connection, &envelopes)
+        })
+        .await
+    }
+
+    async fn kept_envelopes(
+        &self,
+        containers: &BTreeSet<ContainerId>,
+    ) -> IndexResult<BTreeMap<ContainerId, KeptEnvelope>> {
+        let containers = containers.clone();
+        self.read("reading the kept Key Envelopes", move |connection| {
+            device_state::kept_envelopes(connection, &containers)
+        })
+        .await
     }
 
     async fn hold_parcel(&self, parcel: HeldParcel) -> IndexResult<()> {

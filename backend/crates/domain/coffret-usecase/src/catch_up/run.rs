@@ -3,7 +3,7 @@ use std::sync::Arc;
 use coffret_model::Generation;
 use tracing::info;
 
-use crate::commit::{catch_up, CommitResult};
+use crate::commit::{catch_up, keep_caught_up, CommitResult};
 use crate::index::Index;
 use crate::sync::{complete_after_catch_up, PendingWork};
 
@@ -18,9 +18,13 @@ use super::catch_up_request::CatchUpRequest;
 /// the mapped folders, no spool written, no Container read, no file placed —
 /// because a Journal record carries what the Containers it adds hold
 /// (spec: CP-11), which is exactly what makes catching a catalog up cost the
-/// control objects alone.
+/// control objects alone, and the one Keyring read below.
 ///
-/// Save one thing, which is this device's own bookkeeping rather than anything
+/// Where the catalog moved, the committed Keyring the head it reached selects
+/// is read once and its envelopes kept on this device, so that a fetch after
+/// it opens a Container without reading the Keyring (spec: KL-19).
+///
+/// Save one thing more, which is this device's own bookkeeping rather than anything
 /// of the Library's: a batch of this device's whose record landed and whose
 /// refresh did not is committed, and a catalog the replay has just brought to
 /// the head says so. Its pending rows are completed then and there, as a sync's
@@ -58,6 +62,10 @@ pub async fn catch_up_catalog(request: CatchUpRequest<'_>) -> CommitResult<Catch
     let entries_before = entry_count(index).await?;
 
     let caught = catch_up(store, index, keys.control(), &policy.retry).await?;
+    // Where the catalog moved, the envelopes of the generation it now stands
+    // at are kept on this device, so that the fetches after it open their
+    // Containers without reading the Keyring (spec: KL-19).
+    let short = keep_caught_up(store, index, keys.control(), &policy.retry, &caught).await?;
     let to = head_of(index).await?;
     if let Some(memory) = memory {
         // Kept with the head it brought the catalog to, which is what makes it
@@ -78,6 +86,7 @@ pub async fn catch_up_catalog(request: CatchUpRequest<'_>) -> CommitResult<Catch
         to,
         entries_before,
         entries_after: entry_count(index).await?,
+        short,
     };
     finished(&outcome);
     Ok(outcome)

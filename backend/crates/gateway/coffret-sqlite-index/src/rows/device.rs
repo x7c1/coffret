@@ -1,17 +1,20 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use coffret_model::{EntryNumber, EntryPath, Generation, Mtime, ObjectRef};
+use coffret_model::{
+    ContainerId, ContainerKeyStatus, EntryNumber, EntryPath, Generation, KeyEnvelope,
+    MasterKeyEpoch, Mtime, ObjectRef,
+};
 use coffret_usecase::device_state::{
-    AttemptedSlot, BatchId, DeviceTime, HeldParcel, LocalEntry, LocalEntryState, LocalObservation,
-    Mapping, PendingRow, ReservationId, RootIdentity, RootMarkerId, SpoolState,
+    AttemptedSlot, BatchId, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry, LocalEntryState,
+    LocalObservation, Mapping, PendingRow, ReservationId, RootIdentity, RootMarkerId, SpoolState,
 };
 use coffret_usecase::{EntryRef, IndexError, IndexResult};
 use rusqlite::Row;
 
 use super::columns::{
-    container_id, entry_path, from_integer, integer, optional_content_hash, optional_entry_path,
-    optional_text, text,
+    container_id, entry_path, from_integer, integer, optional_blob, optional_content_hash,
+    optional_entry_path, optional_text, text,
 };
 use crate::error::{classify, object_on_spooling_row, unreadable, unreadable_model};
 
@@ -99,6 +102,34 @@ pub(crate) fn held_parcel(row: &Row<'_>) -> IndexResult<HeldParcel> {
             ..from_integer(row, "plaintext_end", OPERATION)?,
         path: PathBuf::from(text(row, "file_path", OPERATION)?),
     })
+}
+
+/// One row of `container_envelopes` (spec: KL-19): the Container it is about,
+/// and what this device keeps of its key.
+///
+/// No envelope is the key-lost marker (spec: KL-7, KL-17).
+pub(crate) fn kept_envelope(row: &Row<'_>) -> IndexResult<(ContainerId, KeptEnvelope)> {
+    const OPERATION: &str = "reading a kept Key Envelope";
+    let key = match optional_blob(row, "envelope", OPERATION)? {
+        Some(bytes) => ContainerKeyStatus::Envelope(
+            KeyEnvelope::from_slice(&bytes).map_err(unreadable_model(OPERATION))?,
+        ),
+        None => ContainerKeyStatus::KeyLost,
+    };
+    Ok((
+        container_id(row, "container_id", OPERATION)?,
+        KeptEnvelope {
+            key,
+            generation: Generation::new(from_integer(row, "keyring_generation", OPERATION)?)
+                .map_err(unreadable_model(OPERATION))?,
+            master_key_epoch: MasterKeyEpoch::new(from_integer(
+                row,
+                "master_key_epoch",
+                OPERATION,
+            )?)
+            .map_err(unreadable_model(OPERATION))?,
+        },
+    ))
 }
 
 /// One row of `pending_rows`.

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -12,6 +13,9 @@ use crate::object_page::ObjectPage;
 use crate::object_store::ObjectStore;
 use crate::page_token::PageToken;
 use crate::uploaded_object::UploadedObject;
+
+/// How a Keyring replica's name begins (spec: FM-12).
+const KEYRING_REPLICA_PREFIX: &str = "key-";
 
 /// A store that counts what a run asks of it, wrapped around the real one.
 ///
@@ -43,6 +47,12 @@ pub(super) struct CountingStore<'a> {
     /// Every read, in the order it was made: the object and the range asked for,
     /// `None` being a read of the whole object.
     ranges: Mutex<Vec<(ObjectRef, Option<Range<u64>>)>>,
+    /// The name each object a listing through this store handed back was
+    /// stored under, so that a read can be told for a read of a Keyring
+    /// replica whatever form the backend's handles take.
+    names: Mutex<BTreeMap<ObjectRef, String>>,
+    /// How many of the reads were of a Keyring replica.
+    keyring_reads: AtomicUsize,
 }
 
 impl<'a> CountingStore<'a> {
@@ -54,6 +64,8 @@ impl<'a> CountingStore<'a> {
             writes: AtomicUsize::new(0),
             listings: AtomicUsize::new(0),
             ranges: Mutex::new(Vec::new()),
+            names: Mutex::new(BTreeMap::new()),
+            keyring_reads: AtomicUsize::new(0),
         }
     }
 
@@ -90,6 +102,16 @@ impl<'a> CountingStore<'a> {
         self.writes.load(Ordering::Relaxed)
     }
 
+    /// How many of the objects read since were Keyring replicas, as a listing
+    /// through this store named them (spec: FM-12, KL-19).
+    ///
+    /// Every run a case counts with this lists Storage before it reads a
+    /// replica — its catch-up's walk is how it reaches one — so every replica
+    /// read is one whose name the store has seen.
+    pub(super) fn keyring_reads(&self) -> usize {
+        self.keyring_reads.load(Ordering::Relaxed)
+    }
+
     /// How many listing pages have been asked for since.
     pub(super) fn listings(&self) -> usize {
         self.listings.load(Ordering::Relaxed)
@@ -118,6 +140,15 @@ impl ObjectStore for CountingStore<'_> {
 
     async fn get(&self, object: &ObjectRef, range: Option<Range<u64>>) -> Result<ByteStream> {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        let replica = self
+            .names
+            .lock()
+            .expect("the counting store's own lock is never poisoned")
+            .get(object)
+            .is_some_and(|name| name.starts_with(KEYRING_REPLICA_PREFIX));
+        if replica {
+            self.keyring_reads.fetch_add(1, Ordering::Relaxed);
+        }
         self.ranges
             .lock()
             .expect("the counting store's own lock is never poisoned")
@@ -127,7 +158,17 @@ impl ObjectStore for CountingStore<'_> {
 
     async fn list(&self, page: Option<&PageToken>) -> Result<ObjectPage> {
         self.listings.fetch_add(1, Ordering::Relaxed);
-        self.inner.list(page).await
+        let listed = self.inner.list(page).await?;
+        self.names
+            .lock()
+            .expect("the counting store's own lock is never poisoned")
+            .extend(
+                listed
+                    .objects
+                    .iter()
+                    .map(|object| (object.object_ref.clone(), object.name.clone())),
+            );
+        Ok(listed)
     }
 
     async fn trash(&self, object: &ObjectRef) -> Result<()> {

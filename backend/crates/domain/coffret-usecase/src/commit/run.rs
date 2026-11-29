@@ -12,7 +12,9 @@ use crate::commit::control_keys::ControlKeys;
 use crate::commit::journal::Attempted;
 use crate::commit::keyring_repair::KeyringRepair;
 use crate::commit::prepared_batch::PreparedBatch;
-use crate::commit::{after_commit, candidate, catch_up, first_head, journal, keyring, rebase};
+use crate::commit::{
+    after_commit, candidate, catch_up, first_head, journal, keep_envelopes, keyring, rebase,
+};
 use crate::committed_batch::CommittedBatch;
 use crate::device_state::{LocalObservation, ReservationId};
 use crate::index::Index;
@@ -212,8 +214,11 @@ async fn attempt_until_committed(
             None => keyring::Examined::first(),
         };
         repairs.extend(examined.take_repair());
-        let commitment =
+        let (commitment, key_table) =
             keyring::replicate(store, index, keys, &policy, &examined, &batch, committing).await?;
+        // What this device keeps the envelopes of once the head selecting it
+        // is committed (spec: KL-19).
+        let kept = commitment.clone();
 
         let Some(aim) = journal::aim(store, &policy, &caught, committed.as_ref()).await? else {
             debug!(
@@ -240,6 +245,10 @@ async fn attempt_until_committed(
         // the catalog along with the handles it kept for them.
         let recorded = after_commit::recorded_handles(index, landed.record.removals()).await;
         refresh(index, &landed.record, &batch.materialized, &batch.released).await?;
+        // The generation this commit selected maps every Container the catalog
+        // now holds, the ones it added included, so the device keeps it whole
+        // and a fetch here opens them without reading it back (spec: KL-19).
+        keep_envelopes(index, keys.master_key_epoch(), kept, key_table).await;
 
         let untrashed = after_commit::trash_removals(
             store,

@@ -98,6 +98,12 @@ replicas that survive; the next write examines the set and repairs it afresh
 it cannot read and carries on (spec: RV-2) — because a repair is a write, and
 a run asked only to hand files over does not make one.
 
+A device keeps, in its [Index](../index/), what the committed generation its
+checkpoint names maps each current Container to, so a fetch opens a Container
+with the envelope it keeps and reads the Keyring only where it keeps none. That
+copy is a cache of one committed replica: the replicas on Storage stay what a
+restore, a repair and a commit read (spec: KL-19).
+
 Neither the loss nor the repair is ever silent: a run reports every position it
 put back, whether it commits or fails after the repair, and a write the gate
 refuses reports them on the refusal that stops it (spec: KL-15). What such a
@@ -111,7 +117,12 @@ wrote — still says the set is short and awaits a writer, so the finding does
 not wait on the run that made it succeeding. A run of any kind — sync, freeze,
 or the [explorer](../library/#browsing-surface)'s fill — reports its health
 event among its findings, as one nobody has to act on; a set left short is said
-again by each later run that reads through it until a writer repairs it.
+again by each later run that reads through it until a writer repairs it. A
+fetch that opens its Containers with the envelopes the device keeps reads no
+replica, so it has nothing to say about the set: a replica lost since the last
+read is said by the next run that reads the set — a catch-up that moves the
+catalog, the examination before a commit, a restore, or a fetch that has to
+read the Keyring (spec: KL-15, KL-19).
 
 A run knows the set only through what it read, so its report keeps what it
 found apart from what is so. **Short** is a run's finding: the set is short,

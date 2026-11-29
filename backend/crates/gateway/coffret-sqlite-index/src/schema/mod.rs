@@ -22,6 +22,11 @@ mod library_name;
 // layout-22 file takes in place (spec: LA-41).
 mod folder_totals;
 
+// The upgrade that adds the table of the Key Envelopes this device keeps,
+// which a layout-23 file takes in place and every older one beside its own
+// upgrade (spec: KL-19).
+mod envelopes;
+
 use std::ops::Range;
 
 use coffret_usecase::{IndexError, IndexResult};
@@ -53,15 +58,20 @@ use crate::error::classify;
 /// rows rather than the subtree under it (spec: LA-45), and version 23 the
 /// newest deposit time among the files directly in each folder, so that the
 /// most recent books are read off the folders' rows rather than grouped out
-/// of every Entry (spec: LA-41).
-pub(crate) const SCHEMA_VERSION: i64 = 23;
+/// of every Entry (spec: LA-41), and version 24 the Key Envelope of each
+/// current Container, copied from the committed Keyring, so that a fetch opens
+/// a Container without reading the Keyring from Storage (spec: KL-19).
+pub(crate) const SCHEMA_VERSION: i64 = 24;
 
 /// The device-local layout floor: the oldest layout whose device-local group is
 /// the one this build writes.
 ///
 /// Layout 20 last changed the device-local group, so the floor is layout 20,
-/// and layouts 21 to 23 changed the catalog alone. A layout-22 file keeps
-/// every row it holds and has its folders' totals laid out afresh, each
+/// and layouts 21 to 24 changed the catalog and what is kept beside it alone.
+/// A layout-23 file keeps every row it holds and gains the table of kept Key
+/// Envelopes, empty: a fetch that finds no row for a Container reads the
+/// Keyring and fills the table (spec: KL-19). A layout-22 file keeps every row
+/// it holds and has its folders' totals laid out afresh, each
 /// folder now dated by its own files (spec: LA-41). A layout-21 file keeps
 /// every row it holds, catalog included; each of its Entries gains the folder
 /// it stands directly in, and every folder's totals and the count of current
@@ -275,6 +285,30 @@ CREATE TABLE catalog_counts (
 INSERT INTO catalog_counts (only_row, containers) VALUES (0, 0);
 "#;
 
+/// The Key Envelope of each current Container, which layout 24 added
+/// (spec: KL-19).
+///
+/// A copy of what the committed Keyring maps each current Container to, and
+/// so a cache beside the catalog like the folders' totals: no Index Snapshot
+/// carries it, nothing of it reaches Storage (spec: CK-7), and losing it costs
+/// a read of the Keyring and nothing else, so it is laid out, and dropped, with
+/// the catalog.
+pub(crate) const ENVELOPES_DDL: &str = r#"
+CREATE TABLE container_envelopes (
+    -- One row per current Container whose key this device keeps, taken from
+    -- the committed Keyring generation `keyring_generation` of the Master Key
+    -- epoch `master_key_epoch` (spec: KL-10). `envelope` is the 72-byte Key
+    -- Envelope, NULL for the key-lost marker (spec: KL-7, KL-17). Every row is
+    -- replaced at once, from the generation the checkpoint names, so they share
+    -- one generation; no foreign key, since a restore replaces the Containers
+    -- under them, and a row of an earlier generation opens nothing.
+    container_id       BLOB PRIMARY KEY,
+    envelope           BLOB CHECK (envelope IS NULL OR length(envelope) = 72),
+    keyring_generation INTEGER NOT NULL,
+    master_key_epoch   INTEGER NOT NULL
+) STRICT;
+"#;
+
 /// The group that is this device's alone and is never uploaded (spec: EP-9,
 /// EP-10, OC-2).
 ///
@@ -446,8 +480,9 @@ CREATE TABLE reserved_paths (
 /// as it is. An older one is decided by how old it is: down to
 /// [`DEVICE_SCHEMA_VERSION`] its device-local group is one this build reads, so
 /// the catalog alone would be discarded and the next catch-up rebuild it from
-/// Storage (spec: RV-5); in this build that window holds layouts 20 to 22,
-/// each met first by an upgrade of its own that keeps its catalog: layout 22's
+/// Storage (spec: RV-5); in this build that window holds layouts 20 to 23,
+/// each met first by an upgrade of its own that keeps its catalog: layout 23's
+/// adds the table of kept Key Envelopes, empty, layout 22's
 /// lays its folders' totals out afresh with each folder dated, layout 21's
 /// lays out every folder's totals from the rows the file holds, and layout
 /// 20's gives the checkpoint row the Library's name before taking layout 21's
@@ -471,6 +506,7 @@ pub(crate) fn prepare(connection: &mut Connection) -> IndexResult<()> {
     match stamp(connection)? {
         0 => create(connection),
         SCHEMA_VERSION => Ok(()),
+        23 => envelopes::upgrade(connection),
         22 => folder_totals::date_the_books(connection),
         21 => folder_totals::upgrade(connection),
         20 => library_name::add(connection),
@@ -515,6 +551,9 @@ fn create(connection: &Connection) -> IndexResult<()> {
         .map_err(classify(OPERATION))?;
     connection
         .execute_batch(FOLDER_TOTALS_DDL)
+        .map_err(classify(OPERATION))?;
+    connection
+        .execute_batch(ENVELOPES_DDL)
         .map_err(classify(OPERATION))?;
     connection
         .execute_batch(DEVICE_LOCAL_DDL)
@@ -585,7 +624,8 @@ pub(super) fn replace_the_catalog(transaction: &Connection) -> IndexResult<()> {
     transaction
         .execute_batch(
             "DROP TABLE entries; DROP TABLE containers; DROP TABLE checkpoint;
-             DROP TABLE IF EXISTS folder_totals; DROP TABLE IF EXISTS catalog_counts;",
+             DROP TABLE IF EXISTS folder_totals; DROP TABLE IF EXISTS catalog_counts;
+             DROP TABLE IF EXISTS container_envelopes;",
         )
         .map_err(classify("dropping the catalog of an older Index layout"))?;
     transaction
@@ -593,6 +633,9 @@ pub(super) fn replace_the_catalog(transaction: &Connection) -> IndexResult<()> {
         .map_err(classify("recreating the Index catalog"))?;
     transaction
         .execute_batch(FOLDER_TOTALS_DDL)
+        .map_err(classify("recreating the Index catalog"))?;
+    transaction
+        .execute_batch(ENVELOPES_DDL)
         .map_err(classify("recreating the Index catalog"))?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -657,20 +700,20 @@ mod tests {
         );
     }
 
-    /// This build's own window holds layouts 20 to 22: layouts 21 to 23
-    /// changed the catalog and nothing of the device-local group, so a
-    /// layout-20, -21 or -22 file's device group is this build's — and `prepare`
-    /// meets each first with an upgrade that keeps its catalog too, while every
-    /// layout from 7 to 19 takes an upgrade of its own
-    /// (spec: OC-2, EP-10, PK-17, FM-15, LA-45, LA-41).
+    /// This build's own window holds layouts 20 to 23: layouts 21 to 24
+    /// changed the catalog and what is kept beside it, and nothing of the
+    /// device-local group, so a layout-20, -21, -22 or -23 file's device group
+    /// is this build's — and `prepare` meets each first with an upgrade that
+    /// keeps its catalog too, while every layout from 7 to 19 takes an upgrade
+    /// of its own (spec: OC-2, EP-10, PK-17, FM-15, LA-45, LA-41, KL-19).
     #[test]
     fn this_builds_window_holds_the_layouts_before_the_folder_totals() {
         assert_eq!(DEVICE_SCHEMA_VERSION, 20);
-        assert_eq!(SCHEMA_VERSION, 23);
+        assert_eq!(SCHEMA_VERSION, 24);
         for found in 0..=SCHEMA_VERSION + 1 {
             assert_eq!(
                 carries_a_readable_device_group(found),
-                (20..=22).contains(&found),
+                (20..=23).contains(&found),
                 "layout {found}"
             );
         }
