@@ -109,16 +109,19 @@ have taken — because the two compete for that one position (spec: FM-12).
   and can be rebuilt. Once `prune` (deletion of covered Journal records;
   spec: CK-6) deletes that history, the snapshot becomes the required
   baseline for a restore until a newer valid checkpoint supersedes it
-  (spec: RV-1).
+  (spec: RV-1). A `prune` resting on the newer one moves the older one to the
+  trash, with the pieces the newer one no longer lists (spec: CK-6).
   - Losing that baseline does not alter Container ciphertext, but it limits
     recovery to [salvage](../journal/#domain-rules) rather than a restore
     (spec: RV-4).
 - `prune` may delete the records a Snapshot applies only while the Snapshot
   records the exact committed
   [Keyring commitment](../keyring/#keyring-commitment) and the replica set it
-  names is complete: after `prune`, the Keyring replicas are the envelopes' only
-  carriers, and the Snapshot's Keyring commitment is the only proof of which
-  replica set was selected (spec: CK-4, CK-5).
+  names is complete, and only while every piece it lists is there and is the
+  piece it names: after `prune`, the Keyring replicas are the envelopes' only
+  carriers, the Snapshot's Keyring commitment is the only proof of which
+  replica set was selected, and the Snapshot is the only checkpoint to restore
+  from (spec: CK-4, CK-5, CK-6).
 - The Index Snapshot is an object on Storage with a recognizable name, so
   that recovery can find it without help. Its identity being visible to the
   provider is an accepted leak; what the provider still sees despite the

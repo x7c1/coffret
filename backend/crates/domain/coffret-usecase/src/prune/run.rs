@@ -1,23 +1,25 @@
-use coffret_model::{
-    ControlObjectKind, ControlObjectName, Generation, MasterKeyEpoch, ObjectRef, Redacted,
-};
+use coffret_model::{ControlObjectKind, ControlObjectName, Generation, MasterKeyEpoch, Redacted};
 use tracing::{debug, info, warn};
 
 use crate::commit::{
     catch_up, checkpoint_head, fetch_header, read_records, shortfall, Checkpointed, CommitError,
-    CommitPolicy, ControlListing,
+    CommitPolicy, ControlListing, PieceListing,
 };
 use crate::error::Error;
 use crate::object_store::ObjectStore;
+use crate::prune::piece_gate::check_pieces;
 use crate::prune::prune_error::PruneResult;
 use crate::prune::prune_outcome::PruneOutcome;
 use crate::prune::prune_refusal::PruneRefusal;
 use crate::prune::prune_request::PruneRequest;
+use crate::prune::snapshot_disposal::{dispose_of_older_snapshots, dispose_of_unused_pieces};
+use crate::prune::trash_copies::trash_copies;
 use crate::prune::unremoved_record::UnremovedRecord;
 use crate::prune::unremoved_replica::UnremovedReplica;
 
 /// Removes the Journal records the Snapshot of the current head covers, all
-/// but the head itself, and then the Keyring generations that head superseded
+/// but the head itself, then the Keyring generations that head superseded, and
+/// then the Snapshots older than it and the pieces it does not list
 /// (spec: CK-4, CK-5, CK-6, CK-8, KL-18).
 ///
 /// The steps, and the rule each answers to, are listed in the
@@ -27,7 +29,9 @@ use crate::prune::unremoved_replica::UnremovedReplica;
 /// before anything is removed; the Snapshot the run made sure of stands either
 /// way. Once removing has begun nothing stops it: a record that will not go is
 /// reported in [`PruneOutcome::unremoved`], a replica that will not go in
-/// [`PruneOutcome::unremoved_replicas`], and the run goes on to the next.
+/// [`PruneOutcome::unremoved_replicas`], an older Snapshot or a piece in
+/// [`PruneOutcome::unremoved_snapshots`] or [`PruneOutcome::unremoved_pieces`],
+/// and the run goes on to the next.
 pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcome> {
     let PruneRequest {
         store,
@@ -56,6 +60,7 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
         object: snapshot,
         written,
         checkpoint,
+        manifest,
     } = checkpoint_head(store, index, keys, &policy, &listing, &record).await?;
 
     let committed = record.checkpoint();
@@ -83,6 +88,12 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
         short.report();
         return Err(PruneRefusal::KeyringIncomplete { snapshot, short }.into());
     }
+    // Listed after the checkpoint stands, so the pieces this run wrote for it
+    // are among them; and once, for the gate and the disposal alike.
+    let pieces = PieceListing::read(store, &policy.retry).await?;
+    if let Some(manifest) = &manifest {
+        check_pieces(store, &policy.retry, keys, &pieces, &snapshot, manifest).await?;
+    }
 
     let covered_through = checkpoint.journal_generation();
     let mut outcome = PruneOutcome {
@@ -96,6 +107,10 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
         unremoved: Vec::new(),
         removed_replicas: Vec::new(),
         unremoved_replicas: Vec::new(),
+        removed_snapshots: Vec::new(),
+        unremoved_snapshots: Vec::new(),
+        removed_pieces: Vec::new(),
+        unremoved_pieces: Vec::new(),
     };
     // At or before what the Snapshot applies, and older than the head, which is
     // never eligible (spec: CK-4). Only names in the head chain are looked at,
@@ -143,6 +158,23 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
             "Journal records were left in place; the superseded Keyring generations wait for the next prune",
         ),
     }
+
+    // Then the older checkpoints, and last the pieces, so that a run stopped
+    // between the two leaves no older manifest naming a piece already gone
+    // (an older one Storage would not trash is still left naming them).
+    // Neither waits on the records, and the pieces do not wait on the older
+    // checkpoints: the Snapshot of the head has passed the gate, and a
+    // catch-up starts from it whatever older objects are left (spec: CK-9).
+    dispose_of_older_snapshots(store, &policy, &listing, head, &mut outcome).await;
+    dispose_of_unused_pieces(
+        store,
+        &policy,
+        &pieces,
+        head,
+        manifest.as_ref(),
+        &mut outcome,
+    )
+    .await;
 
     finished(&outcome);
     Ok(outcome)
@@ -216,35 +248,6 @@ async fn dispose_of_superseded(
     }
 }
 
-/// Trashes every object listed under one replica name, and says whether any
-/// was there to trash.
-///
-/// Every copy, because on a Storage whose names are not unique a name can
-/// carry several (spec: KL-14), and a copy left behind is a replica left
-/// behind. One already gone is where the run was taking it; the first failure
-/// is what the replica is reported with, after the rest have been tried.
-async fn trash_copies(
-    store: &dyn ObjectStore,
-    policy: &CommitPolicy,
-    copies: &[ObjectRef],
-) -> Result<bool, CommitError> {
-    let mut trashed = false;
-    let mut failed = None;
-    for object in copies {
-        match policy.retry.run("trash", || store.trash(object)).await {
-            Ok(()) => trashed = true,
-            Err(Error::NotFound { .. }) => {}
-            Err(error) => {
-                failed.get_or_insert(CommitError::from(error));
-            }
-        }
-    }
-    match failed {
-        Some(cause) => Err(cause),
-        None => Ok(trashed),
-    }
-}
-
 /// What became of one eligible head position.
 enum Removal {
     /// The Journal record there was moved to the trash.
@@ -314,6 +317,11 @@ fn finished(outcome: &PruneOutcome) {
         unremoved = outcome.unremoved.len(),
         removed_replicas = outcome.removed_replicas.len(),
         unremoved_replicas = outcome.unremoved_replicas.len(),
-        "pruned the Journal records the checkpoint covers and the Keyring generations it superseded",
+        removed_snapshots = outcome.removed_snapshots.len(),
+        unremoved_snapshots = outcome.unremoved_snapshots.len(),
+        removed_pieces = outcome.removed_pieces.len(),
+        unremoved_pieces = outcome.unremoved_pieces.len(),
+        "pruned the Journal records the checkpoint covers, the Keyring generations it \
+         superseded, the older checkpoints and the pieces no longer listed",
     );
 }

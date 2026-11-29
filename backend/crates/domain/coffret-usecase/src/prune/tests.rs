@@ -5,8 +5,10 @@
 //! commit wrote, and the records a prune removes are the ones a catch-up would
 //! otherwise replay. What a case asserts about Storage is read off its listing
 //! afterwards, by name, because what `prune` promises is which objects are
-//! still there: every one but the eligible Journal records and the replicas of
-//! the Keyring generations older than the one the Snapshot records.
+//! still there: every one but the eligible Journal records, the replicas of
+//! the Keyring generations older than the one the Snapshot records, the older
+//! Snapshots, and the pieces the Snapshot does not list. The pieces have cases
+//! of their own, in `snapshot_tests`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -40,13 +42,13 @@ use crate::page_token::PageToken;
 use crate::uploaded_object::UploadedObject;
 
 /// The keys of the Library's first epoch, under the suite's Master Key.
-fn keys() -> LibraryKeys {
+pub(super) fn keys() -> LibraryKeys {
     LibraryKeys::derive(&master_key(), MasterKeyEpoch::FIRST)
 }
 
 /// Two replicas, so a case can lose one and still hold a set; and a threshold
 /// no case reaches, so a Snapshot is on Storage only where a case asked for one.
-fn policy() -> CommitPolicy {
+pub(super) fn policy() -> CommitPolicy {
     CommitPolicy::default()
         .with_replica_count(2)
         .with_checkpoint_threshold(1_000)
@@ -96,7 +98,7 @@ async fn library(store: &InMemoryStore, index: &dyn Index, keys: &LibraryKeys, c
 }
 
 /// Stores `bytes` under `name`, unconditionally.
-async fn put(store: &dyn ObjectStore, name: &str, bytes: &[u8]) {
+pub(super) async fn put(store: &dyn ObjectStore, name: &str, bytes: &[u8]) {
     store
         .put(name, ByteStream::from(bytes.to_vec()))
         .await
@@ -104,7 +106,7 @@ async fn put(store: &dyn ObjectStore, name: &str, bytes: &[u8]) {
 }
 
 /// Every name the listing holds.
-async fn names(store: &dyn ObjectStore) -> BTreeSet<String> {
+pub(super) async fn names(store: &dyn ObjectStore) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut token = None;
     loop {
@@ -121,7 +123,7 @@ async fn names(store: &dyn ObjectStore) -> BTreeSet<String> {
 }
 
 /// The names of the heads at `generations`.
-fn heads(generations: Range<u64>) -> BTreeSet<String> {
+pub(super) fn heads(generations: Range<u64>) -> BTreeSet<String> {
     generations
         .map(|number| ControlObjectName::head(generation(number)).to_string())
         .collect()
@@ -130,7 +132,8 @@ fn heads(generations: Range<u64>) -> BTreeSet<String> {
 /// The names in `names` of the pieces of Index Snapshots (spec: FM-12).
 ///
 /// What a Snapshot written by the prune brings beside its manifest: the
-/// pieces the manifest lists, which no prune removes (spec: CK-6, FM-16).
+/// pieces the manifest lists, which the prune resting on it keeps
+/// (spec: CK-6, FM-16).
 fn pieces(names: &BTreeSet<String>) -> BTreeSet<String> {
     names
         .iter()
@@ -190,7 +193,7 @@ async fn keyring_generation(index: &dyn Index) -> Generation {
 }
 
 /// The checkpoint a catalog stands at.
-async fn checkpoint(index: &dyn Index) -> IndexCheckpoint {
+pub(super) async fn checkpoint(index: &dyn Index) -> IndexCheckpoint {
     index
         .checkpoint()
         .await
@@ -224,7 +227,7 @@ async fn refused(store: &dyn ObjectStore, index: &dyn Index, keys: &LibraryKeys)
 
 /// Seals `content` as an ordinary Snapshot and stores it at `name`, as a
 /// writer other than the flow under test would.
-async fn store_snapshot(
+pub(super) async fn store_snapshot(
     store: &dyn ObjectStore,
     name: &ControlObjectName,
     content: SnapshotContent,
@@ -353,10 +356,11 @@ async fn a_snapshot_already_written_is_the_one_rested_on() {
     );
 }
 
-// CK-4, CK-6: an older Snapshot is not a Journal record, and stays where it is
-// once a newer one covers it: no rule says when a superseded Snapshot may go.
+// CK-4, CK-6: an older Snapshot is not a Journal record, and no record goes
+// for it; once a newer one is rested on, it goes to the trash on its own
+// account, and the newer one stays.
 #[tokio::test]
-async fn an_older_snapshot_stays() {
+async fn an_older_snapshot_goes_and_the_one_rested_on_stays() {
     let keys = keys();
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
@@ -376,9 +380,18 @@ async fn an_older_snapshot_stays() {
     let outcome = pruned(&store, &index, &keys).await;
 
     assert_eq!(outcome.removed, generations(0..3));
+    assert_eq!(
+        outcome.removed_snapshots,
+        vec![ControlObjectName::index_snapshot(generation(2))]
+    );
+    assert!(outcome.unremoved_snapshots.is_empty(), "{outcome:?}");
     let after = names(&store).await;
-    assert!(after.contains("idx-2.cfrt"), "{after:?}");
+    assert!(!after.contains("idx-2.cfrt"), "{after:?}");
     assert!(after.contains("idx-3.cfrt"), "{after:?}");
+    store
+        .get(&ObjectRef::new("idx-2.cfrt"), None)
+        .await
+        .expect("the older Snapshot is in the trash, not purged");
 }
 
 // CK-6: a head position holding an activation Snapshot is not a Journal
@@ -570,6 +583,9 @@ async fn a_second_prune_removes_nothing() {
     assert!(again.already_gone.is_empty(), "{again:?}");
     assert!(again.removed_replicas.is_empty(), "{again:?}");
     assert!(again.unremoved_replicas.is_empty(), "{again:?}");
+    assert!(again.removed_snapshots.is_empty(), "{again:?}");
+    assert!(again.removed_pieces.is_empty(), "{again:?}");
+    assert!(!again.left_work(), "{again:?}");
     assert_eq!(names(&store).await, before);
 }
 
@@ -783,9 +799,9 @@ async fn a_device_joining_after_a_prune_finds_the_library() {
 /// A store over another that will not trash one object, and trashes every
 /// other: credentials that may not delete it, or a provider that keeps failing
 /// on it.
-struct RefusingOne<'a> {
-    inner: &'a dyn ObjectStore,
-    refused: String,
+pub(super) struct RefusingOne<'a> {
+    pub(super) inner: &'a dyn ObjectStore,
+    pub(super) refused: String,
 }
 
 #[async_trait]

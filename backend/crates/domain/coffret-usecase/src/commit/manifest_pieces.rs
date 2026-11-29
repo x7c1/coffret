@@ -4,6 +4,7 @@
 
 use coffret_format::{
     assemble_snapshot, decode_snapshot_piece, IndexSnapshotManifest, IndexSnapshotPayload,
+    SnapshotPiece,
 };
 use coffret_model::{IndexCheckpoint, LiveKeyringSegments, SnapshotContent};
 
@@ -40,46 +41,10 @@ pub(crate) async fn read_pieces(
     manifest: &IndexSnapshotManifest,
 ) -> CommitResult<Result<IndexSnapshotPayload<LiveKeyringSegments>, PieceDefect>> {
     let mut read = Vec::with_capacity(manifest.pieces().len());
-    for (position, reference) in manifest.pieces().iter().enumerate() {
-        let name = reference.object_name();
-        let copies = pieces.copies(name);
-        let mut refused = None;
-        let mut piece = None;
-        for object in copies {
-            let opened = control_object::read(store, retry, keys, name, object)
-                .await
-                .and_then(|decoded| {
-                    Ok(decode_snapshot_piece(
-                        &decoded.payload,
-                        keys.piece_name(),
-                        reference,
-                        manifest.range_end(position),
-                    )?)
-                });
-            match opened {
-                Ok(opened) => {
-                    piece = Some(opened);
-                    break;
-                }
-                // Listed a moment ago and gone now.
-                Err(CommitError::Storage(Error::NotFound { .. })) => {}
-                Err(error) if skippable(&error) => refused = Some(error),
-                Err(error) => return Err(error),
-            }
-        }
-        match (piece, refused) {
-            (Some(piece), _) => read.push(piece),
-            (None, Some(cause)) => {
-                return Ok(Err(PieceDefect::Refused {
-                    piece: name.clone(),
-                    cause,
-                }))
-            }
-            (None, None) => {
-                return Ok(Err(PieceDefect::Missing {
-                    piece: name.clone(),
-                }))
-            }
+    for position in 0..manifest.pieces().len() {
+        match read_piece(store, retry, keys, pieces, manifest, position).await? {
+            Ok(piece) => read.push(piece),
+            Err(defect) => return Ok(Err(defect)),
         }
     }
     Ok(assemble_snapshot(manifest, read).map_err(PieceDefect::Disagreeing))
@@ -105,6 +70,60 @@ pub(crate) fn whole_keyring(
     };
     let segment = segment.clone();
     Some(content.map_keyring(|_| segment))
+}
+
+/// Reads the piece at `position` of `manifest`'s list: fetched, opened under
+/// the piece purpose key, and held to the digest and the range the manifest
+/// gives it (spec: FM-16).
+///
+/// A piece Storage lists more than once is read copy by copy until one is
+/// valid (spec: FM-12). Answers with the [`PieceDefect`] that makes this one
+/// piece no piece of the manifest — never [`PieceDefect::Disagreeing`], which
+/// only the pieces together can say — and fails only on what says nothing
+/// about the piece, as [`read_pieces`] does.
+///
+/// # Panics
+///
+/// Where `position` is past the end of the manifest's list.
+pub(crate) async fn read_piece(
+    store: &dyn ObjectStore,
+    retry: &RetryPolicy,
+    keys: &ControlKeys,
+    pieces: &PieceListing,
+    manifest: &IndexSnapshotManifest,
+    position: usize,
+) -> CommitResult<Result<SnapshotPiece, PieceDefect>> {
+    let reference = &manifest.pieces()[position];
+    let name = reference.object_name();
+    let mut refused = None;
+    for object in pieces.copies(name) {
+        let opened = control_object::read(store, retry, keys, name, object)
+            .await
+            .and_then(|decoded| {
+                Ok(decode_snapshot_piece(
+                    &decoded.payload,
+                    keys.piece_name(),
+                    reference,
+                    manifest.range_end(position),
+                )?)
+            });
+        match opened {
+            Ok(opened) => return Ok(Ok(opened)),
+            // Listed a moment ago and gone now.
+            Err(CommitError::Storage(Error::NotFound { .. })) => {}
+            Err(error) if skippable(&error) => refused = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Err(match refused {
+        Some(cause) => PieceDefect::Refused {
+            piece: name.clone(),
+            cause,
+        },
+        None => PieceDefect::Missing {
+            piece: name.clone(),
+        },
+    }))
 }
 
 /// [`whole_keyring`], for a checkpoint read without its catalog.

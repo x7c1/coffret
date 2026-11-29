@@ -164,7 +164,8 @@ Concept background: [Keyring](../../concepts/keyring/),
     current Container is mapped by the Snapshot's generation or a later one
     (KL-7), the Journal records that selected the older generations are gone,
     and an older Index Snapshot that records one can no longer be replayed to
-    the head, so it is not a starting point a recovery could use (CK-9, RV-1).
+    the head, so it is not a starting point a recovery could use (CK-9, RV-1);
+    an ordinary one goes in the same `prune` (CK-6).
   - A replica of a superseded generation that is missing is not a degraded
     set (KL-5) and is never repaired (KL-13).
   - A device that read an older head a moment ago has already read its key

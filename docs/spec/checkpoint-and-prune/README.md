@@ -34,15 +34,53 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
   generation and older than the current head become eligible for `prune`;
   the record that is the current head never does (CK-6). *(Form: test)*
 - **CK-5.** `prune` may run only when the Snapshot preserves the exact
-  committed Keyring tuple and that Keyring replica set is complete (KL-2) —
-  otherwise deleting the records could destroy the only evidence or envelopes
-  a recovery still needs. *(Form: test)*
-- **CK-6.** `prune` deletes only eligible Journal records, and the
-  superseded Keyring generations KL-18 disposes of after them; it never
-  deletes Containers or the Entries inside them. Its purpose is to bound
-  retained Journal history, the Keyring generations kept beside it, and
-  recovery replay. *(Form: test)*
+  committed Keyring tuple and that Keyring replica set is complete (KL-2),
+  and, where the Snapshot is a manifest, every piece it lists is on Storage
+  and is the piece the manifest names, and the pieces together make one
+  Snapshot (FM-16) — otherwise deleting the records could destroy the only
+  evidence or envelopes a recovery still needs, or leave the Library with no
+  checkpoint a reader takes (CK-9). *(Form: test)*
+  - Whether a piece is on Storage is read from the listing of the pieces' name
+    prefix, which lists no Container (FM-12); each piece is then held to what
+    a reader adopting the manifest holds it to (CK-9). A refusal names every
+    piece missing and every piece that is not the one named, and removes
+    nothing. A Snapshot in the whole form has no pieces to check.
+  - A Snapshot `prune` writes itself (CK-8) has had every missing piece it
+    lists written again before its manifest, so a refusal is of a Snapshot of
+    the head another device wrote, or of pieces Storage lost or damaged after
+    they were written. `prune` does not write them again: the next `prune`
+    after a commit writes a Snapshot of the later head and rests on that one
+    instead.
+- **CK-6.** `prune` deletes only eligible Journal records, the superseded
+  Keyring generations KL-18 disposes of after them, the ordinary Index
+  Snapshots older than the one it rests on, and the pieces of a generation at
+  or below that one's head which it does not list; it never deletes the
+  Snapshot it rests on, a piece that Snapshot lists, Containers, or the Entries
+  inside them. Its purpose is to bound retained Journal history, the Keyring
+  generations and checkpoints kept beside it, and recovery replay.
+  *(Form: test)*
   - `prune` is the formal operation name in documentation and code.
+  - An older ordinary Snapshot — under an `idx-` name, a manifest or a whole
+    one (FM-16) — goes because the Snapshot `prune` rests on has passed CK-5
+    and is newer, so a catch-up takes that one (CK-9) and no reader starts
+    from the older one again. An activation Snapshot stands in the head chain
+    under a `head-` name and is no Journal record, so it stays (CK-4). The
+    older Snapshots and the pieces go whether or not every eligible record
+    did.
+  - A piece's generation is that of the checkpoint that first wrote it
+    (FM-12). So where a piece is of a generation at or below the head and the
+    Snapshot `prune` rests on does not list it, no Snapshot left at or below
+    the head lists it but an older one `prune` could not trash, which no
+    catch-up takes while the newer one stands (CK-9). A piece of a later
+    generation stays: a device checkpointing a newer head may have written
+    it and be about to create the manifest that lists it (CK-8). A
+    device that listed the pieces before `prune` trashed one, and then creates
+    a newer manifest naming it, has written a manifest readers step over
+    (CK-9); the Snapshot `prune` rested on is still there to start from.
+  - Each goes by the recoverable `trash` that removes a Journal record, every
+    object listed under a piece's name included (FM-12). One already gone
+    when its turn comes is not a failure — another device pruned first — and
+    one Storage will not trash is reported and left for the next `prune`.
   - The current head is excluded from eligibility (CK-4) so that every
     device and every implementation can rely on the head record existing.
     CK-2 lets the Snapshot carry the next commit slot, so the Library could

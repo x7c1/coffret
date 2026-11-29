@@ -130,7 +130,8 @@ pub use happy_path::{
 
 mod library;
 
-mod pieces;
+// Also the piece fixtures `prune`'s own cases build their Libraries with.
+pub(crate) mod pieces;
 pub use pieces::{
     a_checkpoint_writes_only_the_pieces_whose_ranges_changed,
     a_library_checkpointed_whole_moves_to_manifests,

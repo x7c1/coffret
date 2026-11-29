@@ -16,18 +16,31 @@ use crate::retry::RetryPolicy;
 /// its name, and whether the piece is there at all — which is what a
 /// checkpoint asks before it writes a manifest naming it.
 ///
+/// It is also what `prune` reads to find the pieces of a generation at or
+/// below the head that the checkpoint it rests on does not list (spec: CK-6).
+///
 /// Walked under the pieces' own prefix
 /// ([`ControlObjectName::INDEX_SNAPSHOT_PIECE_NAME_PREFIX`]), so the
 /// Containers cost the walk nothing, and only by the flows that read or write
 /// a manifest: a commit that writes no checkpoint, and a catch-up whose walk
-/// down the checkpoint candidates meets no manifest, never walk it.
+/// down the checkpoint candidates meets no manifest, never walk it; `prune`
+/// walks it once a run.
 ///
 /// A piece listed twice is kept twice. Its name fixes its content, so either
 /// copy that reads back valid is the piece (spec: FM-12), and which of them
 /// that is only a read can say.
 #[derive(Debug, Default)]
 pub(crate) struct PieceListing {
-    copies: BTreeMap<String, Vec<ObjectRef>>,
+    pieces: BTreeMap<String, ListedPiece>,
+}
+
+/// One piece name as the listing gave it.
+#[derive(Debug)]
+struct ListedPiece {
+    /// The name, as parsed: its generation and digest.
+    name: ControlObjectName,
+    /// Every object listed under the name, in listing order.
+    copies: Vec<ObjectRef>,
 }
 
 impl PieceListing {
@@ -42,11 +55,10 @@ impl PieceListing {
             retry,
             ControlObjectName::INDEX_SNAPSHOT_PIECE_NAME_PREFIX,
             |name, object_ref| {
-                if matches!(
-                    ControlObjectName::parse(&name),
-                    Ok(ControlObjectName::IndexSnapshotPiece { .. })
-                ) {
-                    listing.copies.entry(name).or_default().push(object_ref);
+                if let Ok(piece @ ControlObjectName::IndexSnapshotPiece { .. }) =
+                    ControlObjectName::parse(&name)
+                {
+                    listing.note(&piece, object_ref);
                 }
                 Ok(())
             },
@@ -58,9 +70,17 @@ impl PieceListing {
     /// Every object listed under one piece's name, in listing order, or none
     /// where the piece is not on Storage.
     pub(crate) fn copies(&self, name: &ControlObjectName) -> &[ObjectRef] {
-        self.copies
+        self.pieces
             .get(&name.to_string())
-            .map_or(&[], Vec::as_slice)
+            .map_or(&[], |listed| listed.copies.as_slice())
+    }
+
+    /// Every piece name the walk saw, with every object listed under it, in
+    /// name order.
+    pub(crate) fn pieces(&self) -> impl Iterator<Item = (&ControlObjectName, &[ObjectRef])> {
+        self.pieces
+            .values()
+            .map(|listed| (&listed.name, listed.copies.as_slice()))
     }
 
     /// Whether Storage lists an object under one piece's name.
@@ -71,9 +91,18 @@ impl PieceListing {
     /// Notes one piece this run has just written, so that a later look-up in
     /// the same run finds it without listing again.
     pub(crate) fn note_written(&mut self, name: &ControlObjectName, object_ref: ObjectRef) {
-        self.copies
+        self.note(name, object_ref);
+    }
+
+    /// Files one object under a piece's name.
+    fn note(&mut self, name: &ControlObjectName, object_ref: ObjectRef) {
+        self.pieces
             .entry(name.to_string())
-            .or_default()
+            .or_insert_with(|| ListedPiece {
+                name: name.clone(),
+                copies: Vec::new(),
+            })
+            .copies
             .push(object_ref);
     }
 }

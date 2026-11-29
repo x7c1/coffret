@@ -397,7 +397,9 @@ fields until a coordinated implementation changes the format.
     alongside the `idx-*` objects (CK-9, RV-1); one whose header says Journal
     record is not. That holds whichever form the Snapshot is in: a manifest
     under `head-` is a candidate as a whole Snapshot is (FM-16). A piece is
-    not discovered by listing but read by the name a manifest gives it.
+    not discovered by listing but read by the name a manifest gives it; the
+    listing of the pieces' own prefix is what a checkpoint writer (CK-8) and
+    `prune` (CK-5, CK-6) read to know which pieces exist.
 - **FM-13.** Every control-object payload carries `master_key_epoch`, the
   number of the Master Key epoch that encrypted it: 1 for the Library's
   first epoch, incremented by 1 at each rotation. The epoch is distinct
@@ -759,7 +761,8 @@ fields until a coordinated implementation changes the format.
     statements about one Container, and neither is chosen.
   - A piece's content never changes once made: it is written again only
     under the same name with the same content, where Storage has lost it
-    (CK-8). A checkpoint that leaves a range as
+    (CK-8), and removed only by `prune`, once the Snapshot it rests on does
+    not list it (CK-6). A checkpoint that leaves a range as
     an earlier checkpoint wrote it lists that earlier piece, under the name it
     was written under, so a checkpoint uploads only the ranges that changed.
     The pieces are written before the manifest, and the manifest last, by the

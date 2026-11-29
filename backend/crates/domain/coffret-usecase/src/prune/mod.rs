@@ -1,5 +1,6 @@
-//! Removing the Journal records an Index Snapshot covers, and the Keyring
-//! generations superseded before it.
+//! Removing the Journal records an Index Snapshot covers, the Keyring
+//! generations superseded before it, and the older Snapshots and unused
+//! pieces it makes unreachable.
 //!
 //! Every commit adds one Journal record and nothing else ever takes one away,
 //! so without this a Library's Journal holds every sync, freeze, rename and
@@ -22,8 +23,14 @@
 //!    the head committed (spec: CK-3), and that tuple's replica set must be
 //!    complete on Storage (spec: KL-2): once the records are gone, the replicas
 //!    are the envelopes' only carriers and the Snapshot's tuple the only proof
-//!    of which set was selected. Either failing refuses the run with
-//!    [`PruneRefusal`] before anything is deleted.
+//!    of which set was selected. Where the Snapshot is a manifest, every piece
+//!    it lists must be on Storage — by the walk of the pieces' own prefix,
+//!    never of the Containers — and be the piece the manifest names, and the
+//!    pieces must make one Snapshot together (spec: FM-16): a manifest that
+//!    fails that is one a reader steps over (spec: CK-9), and once the records
+//!    were gone the Library would have no checkpoint to restore from. Any of
+//!    these failing refuses the run with [`PruneRefusal`] before anything is
+//!    deleted.
 //! 4. **Delete** (spec: CK-4, CK-6). The Journal records at or before the
 //!    Snapshot's last applied Journal generation and older than the current
 //!    head go, through the store's recoverable
@@ -35,10 +42,22 @@
 //!    replica of every generation older than the one the Snapshot records is
 //!    trashed too — never that generation, the one the head selects, or
 //!    another epoch's; a Library past its first epoch keeps every generation
-//!    until rotation is implemented. Nothing else on Storage is touched.
+//!    until rotation is implemented.
+//! 6. **Dispose of older checkpoints and unused pieces** (spec: CK-6). Every
+//!    ordinary Snapshot older than the one rested on, in either form, is
+//!    trashed: a catch-up starts from the newest valid one (spec: CK-9), which
+//!    has just passed the gate. Then every piece of a generation at or below
+//!    the head that the Snapshot rested on does not list: a piece's
+//!    generation is that of the checkpoint that first wrote it (spec: FM-12),
+//!    so no Snapshot left at or below the head lists it but an older one the
+//!    run could not trash, which no catch-up takes. A piece of a later
+//!    generation stays, since a device checkpointing a newer head may be about
+//!    to create the manifest listing it. Activation Snapshots, which stand in
+//!    the head chain, Containers and the rest of Storage are not touched.
 //!
 //! What it answers with is [`PruneOutcome`]: the Snapshot it rested on, the
-//! generations it removed, and the Keyring replicas it trashed.
+//! generations it removed, the Keyring replicas, the older Snapshots and the
+//! pieces it trashed.
 //!
 //! # The current head stays
 //!
@@ -53,9 +72,18 @@
 //! stretch a moment before — is not a failure: it is where the run was taking
 //! it. A record Storage will not trash is reported in the outcome and the run
 //! goes on, and what it did remove stays removed, so running `prune` again
-//! finishes the job. The same holds for a Keyring replica; and where a record
-//! was left in place no Keyring generation goes, since the record still
-//! selects the one it committed.
+//! finishes the job. The same holds for a Keyring replica, an older Snapshot
+//! and a piece; and where a record was left in place no Keyring generation
+//! goes, since the record still selects the one it committed. The older
+//! Snapshots and the pieces do not wait on the records: what a catch-up
+//! starts from is the Snapshot rested on, whatever is left beside it.
+//!
+//! A device that listed the pieces before this run trashed one of a
+//! generation at or below the head, and creates a manifest of a newer head
+//! naming it, has written a manifest a reader steps over (spec: CK-9); the
+//! Snapshot this run rested on is still there to start from, and that
+//! device's next checkpoint writes the piece again or cuts its range afresh
+//! (spec: CK-8).
 //!
 //! A device that read an older head a moment ago has already read the key
 //! table it selected, so a generation trashed under it does not stop the
@@ -78,13 +106,15 @@
 //! It never runs on its own. Nothing calls it after a commit or a checkpoint:
 //! whether and when a device prunes without being asked is a policy choice,
 //! like CK-8's threshold, and this is the operation a policy would call rather
-//! than the policy. It removes no Index Snapshot — not the one it rests on,
-//! and not an older ordinary one a newer Snapshot supersedes, since no rule
-//! says when one of those may go — and no Container. It keeps no number of
-//! older Keyring generations back and waits no grace period: a superseded
-//! generation older than the Snapshot's goes on the first prune after the
-//! records that selected it. It purges nothing: whatever it removes stays in
-//! the provider's trash.
+//! than the policy. It never removes the Snapshot it rests on or a piece that
+//! Snapshot lists, and no Container. It does not write again a piece missing
+//! from a Snapshot of the head another device wrote; it refuses, and the
+//! prune after the next commit rests on a checkpoint of that later head
+//! instead. It keeps no number of older Keyring generations or Snapshots
+//! back and waits no grace period: a superseded generation older than the
+//! Snapshot's goes on the first prune after the records that selected it, and
+//! an older Snapshot on the first prune resting on a newer one. It purges
+//! nothing: whatever it removes stays in the provider's trash.
 
 mod prune_error;
 pub use prune_error::{PruneError, PruneResult};
@@ -98,6 +128,9 @@ pub use prune_refusal::PruneRefusal;
 mod prune_request;
 pub use prune_request::PruneRequest;
 
+mod refused_piece;
+pub use refused_piece::RefusedPiece;
+
 mod run;
 pub use run::prune_journal;
 
@@ -107,5 +140,22 @@ pub use unremoved_record::UnremovedRecord;
 mod unremoved_replica;
 pub use unremoved_replica::UnremovedReplica;
 
+mod unremoved_snapshot_object;
+pub use unremoved_snapshot_object::UnremovedSnapshotObject;
+
+// Checking every piece the checkpoint a prune rests on lists (spec: CK-5).
+mod piece_gate;
+
+// Trashing the Snapshots older than that checkpoint, and the pieces it does
+// not list (spec: CK-6).
+mod snapshot_disposal;
+
+// Trashing every copy listed under one name, for the replicas, the older
+// Snapshots and the pieces alike (spec: KL-14, FM-12).
+mod trash_copies;
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod snapshot_tests;
