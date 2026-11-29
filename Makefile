@@ -235,8 +235,9 @@ e2e-it:
 # (`desktop-dev-build`, so the Node-API addon and the app's code), driven by
 # Playwright's Electron driver. One journey — a Library opened through the
 # Passphrase window, the explorer listing it, a file dropped onto a folder by
-# its path, the idle lock bringing the Passphrase window back and the unlock
-# landing in place, and a quit that leaves no process running. It waits out a
+# its path, the idle lock leaving the Passphrase window hidden until *Unlock* is
+# pressed in the explorer, the unlock landing in place, and a quit that leaves
+# no process running. It waits out a
 # one-minute idle interval, so it takes a few minutes.
 #
 # It needs Docker and the frontend's dependencies; the first run fetches the

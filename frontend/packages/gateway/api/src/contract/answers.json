@@ -419,7 +419,7 @@
     },
     "unlocking": {
       "library": "locked",
-      "message": "the Coffret app is asking for the Passphrase in its own window"
+      "message": "enter the Passphrase in the Coffret app's Passphrase window"
     }
   },
   "uploads": {

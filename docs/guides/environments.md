@@ -367,10 +367,14 @@ and shows the explorer in a window of its own rather than in the system
 browser. The Passphrase is typed into a second, small window,
 served by the app's Passphrase door: the page there submits to the door
 directly, and no page of the app reaches the app's own process. Once the
-Library is open that window goes and the explorer's comes. When the explorer
-asks for the Library to be unlocked — a press of *Unlock*, or the idle lock
-seen — the Passphrase window comes back to take the Passphrase, and goes again
-once the Library is unlocked; the explorer comes back in place.
+Library is open that window goes and the explorer's comes. When the Library
+locks itself after the idle interval, the explorer shows its locked state with
+*Unlock*, and nothing else announces it: no window comes forward and no
+notification is shown. The Passphrase window comes back to take the
+Passphrase only when the person asks for it — a press of *Unlock* in the
+explorer, the tray's *Unlock…*, or bringing the explorer back while the
+Library is locked (below) — and goes again once the Library is unlocked; the
+explorer comes back in place.
 The windows' title bars and other native chrome are drawn in the colour
 scheme chosen in the explorer's header (System follows the operating system),
 from when the explorer's window opens and again as soon as another is chosen;

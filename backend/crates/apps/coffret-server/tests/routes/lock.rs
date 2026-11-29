@@ -126,6 +126,10 @@ async fn a_server_in_the_app_asks_the_app_for_the_passphrase() {
     let (status, answer) = route(&served, "POST", "/api/unlock").await;
     assert_eq!(status, 202, "{answer}");
     assert_eq!(answer["library"], "locked", "the asking unlocked nothing");
+    assert_eq!(
+        answer["message"], "enter the Passphrase in the Coffret app's Passphrase window",
+        "the answer to a press says where to enter the Passphrase"
+    );
     assert!(served.prompt_woken(), "the app's window was woken");
 
     let (status, refusal) = route(&served, "GET", "/api/folders").await;

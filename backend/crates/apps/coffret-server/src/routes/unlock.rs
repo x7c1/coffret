@@ -36,7 +36,7 @@ pub struct UnlockingDto {
 ///
 /// - the Library is open already: `200`, saying so
 /// - it is locked and the app has a window to ask in: `202`, the window woken,
-///   saying the app is asking for the Passphrase; the work answer's `library`
+///   saying to enter the Passphrase there; the work answer's `library`
 ///   turns to `unlocked` once it has been given
 /// - it is locked and nothing can be asked — a server started from the command
 ///   line: the locked refusal, whose sentence says to start the server again,
@@ -58,7 +58,7 @@ pub async fn unlock(
             StatusCode::ACCEPTED,
             Json(UnlockingDto {
                 library: "locked",
-                message: "the Coffret app is asking for the Passphrase in its own window",
+                message: "enter the Passphrase in the Coffret app's Passphrase window",
             }),
         )),
         // A prompt whose window end has gone is no window to send anybody to,
