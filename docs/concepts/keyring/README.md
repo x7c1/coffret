@@ -59,11 +59,12 @@ committed and complete and it is no longer a live segment. Nothing current
 needs it any more — every current Container is mapped by a live segment
 (spec: KL-7) — but the Journal records that named it still do, so it stays
 until those records go. `prune` removes them and then moves every replica of
-each generation older than the oldest live segment its checkpoint records to
-the provider's trash; there is no number of older generations kept back and
-no grace period (spec: KL-18). A superseded generation is never repaired: a
-device repairs only the live segments of its head once it has caught up
-(spec: KL-13).
+each generation up to the newest live segment its checkpoint records, other
+than the live segments themselves — below the oldest live one, or a segment a
+record removed between or above them — to the provider's trash; there is no
+number of older generations kept back and no grace period (spec: KL-18). A
+superseded generation is never repaired: a device repairs only the live
+segments of its head once it has caught up (spec: KL-13).
 
 ### Keyring commitment
 

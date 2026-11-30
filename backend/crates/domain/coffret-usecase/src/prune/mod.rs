@@ -37,10 +37,12 @@
 //!    [`trash`](crate::ObjectStore::trash), as a commit's removed Containers
 //!    do.
 //! 5. **Dispose of superseded Keyring generations** (spec: KL-18). A
-//!    commit adds Keyring segments, and nothing else ever takes an older
-//!    generation away. Once the records that named them are gone, every
-//!    replica of every generation older than the oldest live segment the
-//!    Snapshot records is trashed too — never a live segment's, or another
+//!    commit adds Keyring segments and removes the ones it merges, rebuilds or
+//!    replaces, and nothing else ever takes a generation away. Once the
+//!    records that named them are gone, every replica of every generation up
+//!    to the newest live segment the Snapshot records, other than the live
+//!    segments themselves, is trashed too — never a live segment's, a set
+//!    past the newest live one, which a commit may be writing, or another
 //!    epoch's; a Library past its first epoch keeps every generation until
 //!    rotation is implemented.
 //! 6. **Dispose of older checkpoints and unused pieces** (spec: CK-6). Every
@@ -111,10 +113,10 @@
 //! from a Snapshot of the head another device wrote; it refuses, and the
 //! prune after the next commit rests on a checkpoint of that later head
 //! instead. It keeps no number of older Keyring generations or Snapshots
-//! back and waits no grace period: a superseded generation older than the
-//! Snapshot's goes on the first prune after the records that selected it, and
-//! an older Snapshot on the first prune resting on a newer one. It purges
-//! nothing: whatever it removes stays in the provider's trash.
+//! back and waits no grace period: a superseded generation goes on the first
+//! prune after the records that selected it, and an older Snapshot on the
+//! first prune resting on a newer one. It purges nothing: whatever it
+//! removes stays in the provider's trash.
 
 mod prune_error;
 pub use prune_error::{PruneError, PruneResult};
@@ -143,6 +145,10 @@ pub use unremoved_replica::UnremovedReplica;
 mod unremoved_snapshot_object;
 pub use unremoved_snapshot_object::UnremovedSnapshotObject;
 
+// Trashing the Keyring generations superseded by the live segments of the
+// checkpoint a prune rests on (spec: KL-18).
+mod keyring_disposal;
+
 // Checking every piece the checkpoint a prune rests on lists (spec: CK-5).
 mod piece_gate;
 
@@ -159,3 +165,6 @@ mod tests;
 
 #[cfg(test)]
 mod snapshot_tests;
+
+#[cfg(test)]
+mod segment_tests;

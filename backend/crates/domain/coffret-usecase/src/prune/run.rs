@@ -1,4 +1,4 @@
-use coffret_model::{ControlObjectKind, ControlObjectName, Generation, MasterKeyEpoch, Redacted};
+use coffret_model::{ControlObjectKind, ControlObjectName, Generation, Redacted};
 use tracing::{debug, info, warn};
 
 use crate::commit::{
@@ -7,15 +7,14 @@ use crate::commit::{
 };
 use crate::error::Error;
 use crate::object_store::ObjectStore;
+use crate::prune::keyring_disposal::{dispose_of_superseded, Superseded};
 use crate::prune::piece_gate::check_pieces;
 use crate::prune::prune_error::PruneResult;
 use crate::prune::prune_outcome::PruneOutcome;
 use crate::prune::prune_refusal::PruneRefusal;
 use crate::prune::prune_request::PruneRequest;
 use crate::prune::snapshot_disposal::{dispose_of_older_snapshots, dispose_of_unused_pieces};
-use crate::prune::trash_copies::trash_copies;
 use crate::prune::unremoved_record::UnremovedRecord;
-use crate::prune::unremoved_replica::UnremovedReplica;
 
 /// Removes the Journal records the Snapshot of the current head covers, all
 /// but the head itself, then the Keyring generations that head superseded, and
@@ -150,20 +149,15 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
     // left in place still selects the generations it committed, and they go
     // after it (spec: KL-18). The next prune takes both.
     match outcome.unremoved.is_empty() {
-        true => {
-            let oldest = checkpoint
-                .keyring()
-                .segments()
-                .first()
-                .map(|segment| segment.generation());
-            match oldest.and_then(|oldest| superseded_below(checkpoint.master_key_epoch(), oldest)) {
-                Some(bound) => dispose_of_superseded(store, &policy, &listing, bound, &mut outcome).await,
-                None => info!(
-                    epoch = checkpoint.master_key_epoch().get(),
-                    "the Library is past its first Master Key epoch; no Keyring generation is disposed of",
-                ),
+        true => match Superseded::of(checkpoint.master_key_epoch(), checkpoint.keyring()) {
+            Some(superseded) => {
+                dispose_of_superseded(store, &policy, &listing, &superseded, &mut outcome).await
             }
-        }
+            None => info!(
+                epoch = checkpoint.master_key_epoch().get(),
+                "the Library is past its first Master Key epoch; no Keyring generation is disposed of",
+            ),
+        },
         false => info!(
             unremoved = outcome.unremoved.len(),
             "Journal records were left in place; the superseded Keyring generations wait for the next prune",
@@ -189,72 +183,6 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
 
     finished(&outcome);
     Ok(outcome)
-}
-
-/// The generation below which every listed Keyring replica belongs to a
-/// generation of the current epoch that a later one superseded, or `None`
-/// where the run cannot tell which older generations are the epoch's own
-/// (spec: KL-10, KL-18).
-///
-/// Below the oldest live segment the Snapshot records — the head's live
-/// segments, since the gate has just shown the Snapshot records them
-/// (spec: CK-5) — so no replica of a live segment is ever disposed of. Every
-/// generation below is superseded: the live segments, each complete, are the
-/// key table (spec: KL-2, KL-3, KL-20). A segment a record removed above the
-/// oldest live one is left: disposing of removed segments is not implemented
-/// yet (spec: KL-18).
-///
-/// Only in the first epoch. A generation's number determines its epoch and
-/// never restarts (spec: KL-10), so in the first epoch every older generation
-/// is the epoch's own; past a rotation the older numbers include the previous
-/// epochs' generations, whose replicas no name tells apart from the current
-/// epoch's, and rotation — which deletes those outright (spec: MR-3) — is not
-/// implemented. A Library past its first epoch keeps every generation.
-///
-/// Every set listed under an older number goes, whatever its digest: a
-/// candidate that lost its commit slot at that number is no more reachable
-/// than the committed set beside it, and which digest the records committed is
-/// nothing the names say (spec: KL-14).
-fn superseded_below(epoch: MasterKeyEpoch, oldest_live: Generation) -> Option<Generation> {
-    (epoch == MasterKeyEpoch::FIRST).then_some(oldest_live)
-}
-
-/// Trashes every replica of every Keyring generation below `bound`
-/// (spec: KL-18).
-///
-/// Trash and not purge, for the reason a record is trashed: only a Master Key
-/// rotation deletes Keyring replicas irreversibly (spec: MR-3). A replica that
-/// will not go is reported and the run goes on to the next.
-async fn dispose_of_superseded(
-    store: &dyn ObjectStore,
-    policy: &CommitPolicy,
-    listing: &ControlListing,
-    bound: Generation,
-    outcome: &mut PruneOutcome,
-) {
-    for (replica, copies) in listing.keyring_replicas() {
-        if replica.generation() >= bound {
-            continue;
-        }
-        match trash_copies(store, policy, copies).await {
-            Ok(true) => outcome.removed_replicas.push(replica.clone()),
-            Ok(false) => debug!(
-                object = %replica,
-                "a superseded Keyring replica was already gone",
-            ),
-            Err(cause) => {
-                warn!(
-                    object = %replica,
-                    reason = %cause.redacted(),
-                    "a superseded Keyring replica was not trashed; the next prune takes it",
-                );
-                outcome.unremoved_replicas.push(UnremovedReplica {
-                    replica: replica.clone(),
-                    cause,
-                });
-            }
-        }
-    }
 }
 
 /// What became of one eligible head position.

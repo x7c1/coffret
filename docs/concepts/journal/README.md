@@ -155,8 +155,9 @@ would fence nobody (spec: FM-12).
     place holds a Library asks for any head or Snapshot, never for one by
     name (spec: CK-4, CK-6).
   - Once those records are gone, `prune` also disposes of the superseded
-    [Keyring](../keyring/) generations they selected, every one older than
-    the oldest live segment the Snapshot records (spec: KL-18).
+    [Keyring](../keyring/) generations they selected: every one up to the
+    newest live segment the Snapshot records, other than the live segments
+    themselves (spec: KL-18).
 
 ## Technical Constraints
 
