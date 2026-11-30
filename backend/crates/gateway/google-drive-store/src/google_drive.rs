@@ -377,7 +377,8 @@ impl ObjectStore for GoogleDrive {
         // token, which is the paging contract's own. What it cannot do is
         // bring back a name the query left out: that the narrowed listing
         // holds every name, one created a moment ago included, is observed for
-        // `head-`, `idx-` and `key-` (`tests/narrowed_listing_after_create.rs`),
+        // `head-`, `idx-` and `key-`, and asked for `piece-` as well
+        // (`tests/narrowed_listing_after_create.rs`),
         // and the conformance suite holds it to a prefix ending inside a word.
         listed
             .objects
