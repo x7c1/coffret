@@ -22,9 +22,13 @@
 //! create, the trashed one was out of it on the first read after its trash, and
 //! no Container's name came back. The case pins that answer: a narrowed listing
 //! that lags would make it unfit to read a Library's control objects through.
-//! The pieces of an Index Snapshot joined the prefixes after that run: a
-//! catch-up and a checkpoint list them under their own prefix, and a piece
-//! the listing leaves out is a checkpoint a device steps over.
+//!
+//! Observed again 2026-11-30, with the pieces of an Index Snapshot among the
+//! prefixes — a catch-up and a checkpoint list them under their own prefix,
+//! and a piece the listing leaves out is a checkpoint a device steps over.
+//! Each of twenty control objects, five of each role, was in the listing on
+//! the first read after its create, the trashed one was out of it on the
+//! first read after its trash, and no Container's name came back.
 //!
 //! A name the query returns that no prefix starts is reported and not failed:
 //! the query narrows a listing without deciding it, and a caller reads each
