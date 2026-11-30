@@ -121,8 +121,8 @@
 //! once the Snapshot of the head stands, the committed Keyring set is
 //! complete and every piece the Snapshot lists is there and intact, it moves
 //! the Journal records that Snapshot covers to the trash, all but the head
-//! itself, then every replica of the Keyring generations older than the one
-//! the Snapshot records, and then the older Snapshots and the pieces it does
+//! itself, then every replica of the Keyring generations the live segments
+//! the Snapshot records superseded, and then the older Snapshots and the pieces it does
 //! not list (spec: CK-4, CK-5, CK-6, KL-18).
 //!
 //! Behind the `conformance` feature, the `conformance`, `index_conformance`,
@@ -247,7 +247,7 @@ pub mod rename;
 
 // Removing the Journal records an Index Snapshot covers, once the Snapshot of
 // the head stands and the committed Keyring set is complete, and then the
-// superseded Keyring generations older than its own (spec: CK-4, CK-5, CK-6,
+// Keyring generations its live segments superseded (spec: CK-4, CK-5, CK-6,
 // KL-18).
 pub mod prune;
 

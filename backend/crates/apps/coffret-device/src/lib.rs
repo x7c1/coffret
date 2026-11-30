@@ -105,8 +105,8 @@
 //!
 //! [`run_prune`] takes away rather than brings over: it removes the Journal
 //! records the Snapshot of the head covers, once that Snapshot stands and the
-//! committed Keyring set is complete, and then the Keyring generations older
-//! than the one that Snapshot records (spec: CK-4, CK-5, CK-6, KL-18). It runs
+//! committed Keyring set is complete, and then the Keyring generations the
+//! live segments that Snapshot records superseded (spec: CK-4, CK-5, CK-6, KL-18). It runs
 //! only when somebody asks for it.
 //!
 //! [`run_repack`] neither brings anything over nor takes anything away: it

@@ -180,18 +180,29 @@ Concept background: [Keyring](../../concepts/keyring/),
     whose content differs is stamped with a new one.
 - **KL-18.** A Keyring generation is **superseded** once a later generation
   of the same epoch is committed and complete (KL-2, KL-3) and it is no live
-  segment. `prune` disposes of every replica of each generation older than the
-  oldest live segment its Snapshot records (CK-3, CK-5), after it has deleted
-  the Journal records that Snapshot covers (CK-4, CK-6), and never of a live
-  segment's. Disposal is a
+  segment. `prune` disposes of every replica of each generation up to the
+  newest live segment its Snapshot records, other than the live segments
+  themselves (CK-3, CK-5) — the generations below the oldest live one, and
+  the segments a record removed between or above live ones
+  (FM-15, KL-20) — after it has deleted the Journal records that Snapshot
+  covers (CK-4, CK-6), and never of a live segment's. Disposal is a
   recoverable `trash`, the same removal `prune` applies to Journal records;
   only a Master Key rotation deletes Keyring replicas irreversibly (MR-3).
   *(Form: test; not yet implemented: disposal in a Library past its first
-  epoch, which keeps every generation until rotation is implemented, and of a
-  segment a record removed while an older one stays live)*
+  epoch, which keeps every generation until rotation is implemented)*
+  - The bound is the newest live segment, whatever the head's generation. A
+    Keyring generation is the Keyring's own counter, apart from the head
+    chain's (FM-13): a commit adds several segments or none. Every segment a
+    record adds is numbered past the newest one live before it, and no
+    record removes the newest live segment without adding a newer one
+    (FM-15), so the newest live segment is the newest generation any record
+    has committed, and no later record commits a number at or below it. A
+    set past it may be the candidate another device is writing for its next
+    commit, or one a prepared Master Key epoch wrote ahead of its activation,
+    and stays.
   - Nothing left on Storage after `prune` reaches such a generation: every
     current Container is mapped by a live segment the Snapshot records
-    (KL-7), the Journal records that selected the older generations are gone,
+    (KL-7), the Journal records that selected the superseded ones are gone,
     and an older Index Snapshot that records one can no longer be replayed to
     the head, so it is not a starting point a recovery could use (CK-9, RV-1);
     an ordinary one goes in the same `prune` (CK-6).
