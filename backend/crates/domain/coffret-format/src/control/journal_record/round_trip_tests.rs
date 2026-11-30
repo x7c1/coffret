@@ -362,7 +362,9 @@ fn every_key_on_the_wire_is_an_integer() {
 }
 
 /// `record`, naming the Library `books`.
-fn named(record: coffret_model::JournalRecord) -> coffret_model::JournalRecord {
+fn named(
+    record: coffret_model::JournalRecord<coffret_model::KeyringCommitment>,
+) -> coffret_model::JournalRecord<coffret_model::KeyringCommitment> {
     record.with_library_name(Some(
         coffret_model::LibraryName::parse("books").expect("a fixture's name is one"),
     ))

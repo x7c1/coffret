@@ -219,7 +219,7 @@ pub async fn an_interrupted_commit_leaves_the_head_unchanged(fixture: &CommitUnd
     assert_eq!(outcome.record.prev(), Some(Generation::FIRST));
 
     let library = Library::read(store).await;
-    let keyring = library.keyring(store, outcome.record.keyring()).await;
+    let keyring = library.key_table(store, outcome.record.generation()).await;
     assert_eq!(mapped(&keyring), vec![container_id(1)]);
 }
 

@@ -231,7 +231,7 @@ fn an_entry_carries_its_deposit_time() {
     let snapshot = ordinary();
     let payload = encode(&snapshot).expect("encoding succeeds");
     let decoded = read(&payload, ControlObjectKind::IndexSnapshot).expect("it reads back");
-    let times = |content: &coffret_model::SnapshotContent| {
+    let times = |content: &coffret_model::SnapshotContent<coffret_model::KeyringCommitment>| {
         content
             .entries()
             .iter()

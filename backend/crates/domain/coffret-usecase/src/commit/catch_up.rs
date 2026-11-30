@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
 use coffret_format::{
-    decode_checkpoint, decode_journal_record, DecodedCheckpoint, DecodedControlObject,
+    decode_checkpoint, decode_segmented_journal_record, DecodedCheckpoint, DecodedControlObject,
 };
 use coffret_model::{
-    ControlObjectKind, ControlObjectName, Generation, JournalRecord, Redacted, SnapshotContent,
+    ControlObjectKind, ControlObjectName, Generation, JournalRecord, LiveKeyringSegments, Redacted,
+    SnapshotContent,
 };
 use tracing::{debug, warn};
 
@@ -12,7 +13,7 @@ use crate::commit::commit_error::{CommitError, CommitResult, ControlObjectFault}
 use crate::commit::control_keys::ControlKeys;
 use crate::commit::control_listing::ControlListing;
 use crate::commit::control_object;
-use crate::commit::manifest_pieces::{kept_pieces, read_pieces, whole_keyring};
+use crate::commit::manifest_pieces::{kept_pieces, read_pieces};
 use crate::commit::piece_listing::PieceListing;
 use crate::control_head::ControlHead;
 use crate::device_state::{KeptPiece, KeptPieceList};
@@ -159,6 +160,10 @@ pub(crate) struct CaughtUp {
     /// catch-up began, whoever brought it there: what says the envelopes this
     /// device keeps may be of a generation it has moved past (spec: KL-19).
     pub(super) moved: bool,
+    /// The live Keyring segments the catalog stood on when the catch-up began,
+    /// or `None` where it stood at no committed state: what says which live
+    /// segments the catch-up brought in (spec: KL-19, KL-20).
+    pub(super) live_before: Option<LiveKeyringSegments>,
 }
 
 impl CaughtUp {
@@ -199,7 +204,8 @@ pub(crate) async fn catch_up(
     let listing = ControlListing::read(store, retry).await?;
     let newest_head = listing.newest_head();
     let mut newest_checkpoint = listing.newest_snapshot();
-    let held = index.checkpoint().await?.map(|at| at.head_generation());
+    let before = index.checkpoint().await?;
+    let held = before.as_ref().map(|at| at.head_generation());
     let reading = Reading {
         store,
         keys,
@@ -259,6 +265,7 @@ pub(crate) async fn catch_up(
         head: newest_head.map(ControlHead::at),
         newest_checkpoint,
         moved: reached != held,
+        live_before: before.map(|at| at.keyring().clone()),
     })
 }
 
@@ -311,9 +318,9 @@ async fn adopt(
 /// (spec: FM-16). A manifest is valid only with its pieces: each is read and
 /// held to the digest and the range the manifest gives it, and together they
 /// have to make one Snapshot ([`read_pieces`]). One whose pieces do not is
-/// stepped over like any candidate that does not open. So is one whose live
-/// Keyring is several segments, which a later build writes and this one's
-/// catalog, keeping one Keyring tuple, cannot hold.
+/// stepped over like any candidate that does not open. A manifest may name
+/// several live Keyring segments, and is adopted with all of them
+/// (spec: FM-16, KL-20).
 ///
 /// A candidate that does not open is skipped rather than reported: CK-9 takes
 /// the newest *valid* checkpoint, so one that is corrupt leaves an older one
@@ -377,6 +384,8 @@ async fn adoptable(
                         fault: ControlObjectFault::Unopenable(error),
                     })?;
                 let (payload, listed) = match decoded {
+                    // A whole Snapshot's one Keyring tuple is the one live
+                    // segment it is read as (spec: FM-16).
                     DecodedCheckpoint::Whole(payload) => (payload, None),
                     DecodedCheckpoint::Manifest(manifest) => {
                         if pieces.is_none() {
@@ -404,19 +413,9 @@ async fn adoptable(
                         }
                     }
                 };
-                let segments = payload.content.checkpoint().keyring().segments().len();
-                let Some(content) = whole_keyring(payload.content) else {
-                    warn!(
-                        object = %spelling,
-                        segments,
-                        "skipping a checkpoint of several live Keyring segments, which this \
-                         build's catalog does not hold",
-                    );
-                    continue;
-                };
                 return Ok(Some(Adoptable {
                     object: name,
-                    content,
+                    content: payload.content,
                     pieces: listed,
                 }));
             }
@@ -535,7 +534,7 @@ async fn replay(
                     stepped_over += 1;
                     continue;
                 }
-                let record = decode_journal_record(&decoded.payload, generation)?;
+                let record = decode_segmented_journal_record(&decoded.payload, generation)?;
                 match replay_record(index, record).await? {
                     Replayed::Applied => replayed += 1,
                     Replayed::AlreadyApplied => stepped_over += 1,
@@ -610,7 +609,10 @@ pub(crate) async fn read_records(
             .ok_or(CommitError::MissingHead { generation })?;
         match decoded.kind {
             ControlObjectKind::Journal => {
-                records.push(decode_journal_record(&decoded.payload, generation)?);
+                records.push(decode_segmented_journal_record(
+                    &decoded.payload,
+                    generation,
+                )?);
             }
             ControlObjectKind::ActivationSnapshot => {
                 return Err(CommitError::EpochActivated { generation })
@@ -814,7 +816,7 @@ mod tests {
             Generation::FIRST,
             None,
             MasterKeyEpoch::FIRST,
-            commitment(),
+            commitment().into(),
             None,
             None,
             vec![one_file(0x21, "inbox/a.jpg"), one_file(0x31, "inbox/b.jpg")],
@@ -830,7 +832,7 @@ mod tests {
             generation(number),
             Some(generation(number - 1)),
             MasterKeyEpoch::FIRST,
-            commitment(),
+            commitment().into(),
             None,
             None,
             Vec::new(),

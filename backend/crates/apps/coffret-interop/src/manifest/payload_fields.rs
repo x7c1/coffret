@@ -28,7 +28,7 @@ use super::{BodyField, BodyValue};
 
 /// The fields FM-15 gives the payload of `record`, a record of the
 /// whole-Keyring form, naming one Keyring tuple.
-pub fn journal_record_fields(record: &JournalRecord) -> Vec<BodyField> {
+pub fn journal_record_fields(record: &JournalRecord<KeyringCommitment>) -> Vec<BodyField> {
     let mut fields = vec![BodyField::uint("schema", 5)];
     fields.push(BodyField::uint(
         "keyring_generation",

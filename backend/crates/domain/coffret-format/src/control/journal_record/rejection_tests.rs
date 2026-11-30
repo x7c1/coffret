@@ -21,7 +21,7 @@ fn tampered(change: impl FnOnce(&mut Vec<(Value, Value)>)) -> ControlPayload {
 
 /// The same, starting from the record handed in.
 fn tampered_from(
-    record: &coffret_model::JournalRecord,
+    record: &coffret_model::JournalRecord<coffret_model::KeyringCommitment>,
     change: impl FnOnce(&mut Vec<(Value, Value)>),
 ) -> ControlPayload {
     let payload = encode(record).expect("encoding succeeds");
@@ -34,7 +34,9 @@ fn tampered_from(
     )
 }
 
-fn read(payload: &ControlPayload) -> crate::Result<coffret_model::JournalRecord> {
+fn read(
+    payload: &ControlPayload,
+) -> crate::Result<coffret_model::JournalRecord<coffret_model::KeyringCommitment>> {
     decode(payload, generation(GENERATION))
 }
 

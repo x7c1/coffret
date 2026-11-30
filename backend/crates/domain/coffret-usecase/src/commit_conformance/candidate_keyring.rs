@@ -10,7 +10,7 @@ use crate::commit_conformance::faulty_store::FaultyStore;
 use crate::commit_conformance::fixtures::{
     container_id, control_keys, prepared, purpose_key, request,
 };
-use crate::commit_conformance::library::{mapped, Library};
+use crate::commit_conformance::library::{added, mapped, Library};
 use crate::error::Error;
 use crate::generations::generation;
 
@@ -24,8 +24,8 @@ use crate::generations::generation;
 /// it: the committed generation maps it to an envelope that unwraps to its
 /// key, and its object is where it was, trashing coming only after a commit
 /// (spec: OC-6). The candidate, read back under the tuple its names carry,
-/// maps exactly the post-commit set and not the Container being removed
-/// (spec: CP-8).
+/// maps exactly what the batch adds and not the Container being removed
+/// (spec: CP-8, FM-15).
 pub async fn a_candidate_without_a_removal_leaves_the_committed_keyring_readable(
     fixture: &CommitUnderTest,
 ) {
@@ -40,12 +40,13 @@ pub async fn a_candidate_without_a_removal_leaves_the_committed_keyring_readable
         prepared(1, ContainerKind::OneFile, &["albums/a.jpg"]),
         prepared(2, ContainerKind::OneFile, &["albums/b.jpg"]),
     ]);
-    let committed = commit_batch(request(store, index, &keys, first))
-        .await
-        .expect("the first commit must succeed")
-        .record
-        .keyring()
-        .clone();
+    let committed = added(
+        &commit_batch(request(store, index, &keys, first))
+            .await
+            .expect("the first commit must succeed")
+            .record,
+    )
+    .clone();
 
     let second =
         PreparedBatch::adding(vec![prepared(3, ContainerKind::OneFile, &["albums/a.jpg"])])
@@ -65,9 +66,9 @@ pub async fn a_candidate_without_a_removal_leaves_the_committed_keyring_readable
         "the batch never reached its Journal commit",
     );
     assert_eq!(
-        library.record(store, generation(1)).await.keyring(),
+        added(&library.record(store, generation(1)).await),
         &committed,
-        "the head still names the generation committed before the batch",
+        "the head still names the segment committed before the batch",
     );
 
     let elements = library.keyring(store, &committed).await;
@@ -102,8 +103,8 @@ pub async fn a_candidate_without_a_removal_leaves_the_committed_keyring_readable
     let candidate = candidate_at(&library, generation(2));
     assert_eq!(
         mapped(&library.keyring(store, &candidate).await),
-        vec![container_id(2), container_id(3)],
-        "the candidate maps (current - removals) union additions and not the removal",
+        vec![container_id(3)],
+        "the candidate maps the batch's additions and not the removal",
     );
 }
 

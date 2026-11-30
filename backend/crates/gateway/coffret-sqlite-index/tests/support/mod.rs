@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use coffret_model::{
     Btime, CiphertextLenClaim, ContainerId, ContainerKind, ContainerSummary, ContentHash,
     ControlObjectName, DepositedAt, DerivedFrom, EntryExtent, EntryMetadata, EntryPath, Generation,
-    IndexCheckpoint, KeyringCommitment, MasterKeyEpoch, Mtime, ObjectRef,
+    IndexCheckpoint, KeyringCommitment, KeyringSelection, MasterKeyEpoch, Mtime, ObjectRef,
 };
 use coffret_usecase::{ContainerAddition, JournalRecord, SnapshotContent};
 
@@ -76,7 +76,8 @@ pub fn checkpoint(number: u64) -> IndexCheckpoint {
         // head (spec: CP-2) — and the one that has to survive the file.
         Some(format!("minted-{number}")),
         KeyringCommitment::new(generation(number), 3, "beef")
-            .expect("a lowercase hex digest and a non-zero count are a valid commitment"),
+            .expect("a lowercase hex digest and a non-zero count are a valid commitment")
+            .into(),
     )
 }
 
@@ -154,7 +155,7 @@ pub fn record(number: u64) -> JournalRecord {
         checkpoint.head_generation(),
         number.checked_sub(1).map(generation),
         checkpoint.master_key_epoch(),
-        checkpoint.keyring().clone(),
+        KeyringSelection::Whole(checkpoint.keyring().segments()[0].clone()),
         checkpoint.next_commit_slot().map(str::to_owned),
         // The other slot a head reserves, in the same minted form
         // (spec: CK-10).

@@ -2,11 +2,12 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
-use coffret_model::{ContainerId, ControlObjectName, Generation, KeyringCommitment, ObjectRef};
+use coffret_model::{ContainerId, ControlObjectName, Generation, LiveKeyringSegments, ObjectRef};
 use tracing::{debug, warn};
 
 use crate::commit::commit_error::{CommitError, CommitResult};
 use crate::object_store::ObjectStore;
+use crate::provider_hash::ProviderHash;
 use crate::retry::RetryPolicy;
 
 /// The control objects on Storage, read for what the commit flow needs from
@@ -60,6 +61,9 @@ struct ListedReplica {
     name: ControlObjectName,
     /// Every object listed under the name, in listing order.
     copies: Vec<ObjectRef>,
+    /// The digest Storage reported for each of `copies`, in the same order,
+    /// or `None` for a copy it reported none for.
+    hashes: Vec<Option<ProviderHash>>,
 }
 
 /// How many pages a listing may take before the walk calls Storage broken.
@@ -91,8 +95,8 @@ impl ControlListing {
         retry: &RetryPolicy,
         prefix: &str,
     ) -> CommitResult<()> {
-        walk_prefix(store, retry, prefix, |name, object_ref| {
-            self.record(name, object_ref)
+        walk_prefix(store, retry, prefix, |name, object_ref, hash| {
+            self.record_listed(name, object_ref, hash)
         })
         .await
     }
@@ -122,7 +126,19 @@ impl ControlListing {
     /// one would leave which copy is read to the order the provider lists in,
     /// and a provider that lists the corrupt copy last would have every commit
     /// find the position lost and repair it again.
+    #[cfg(test)]
     fn record(&mut self, name: String, object_ref: ObjectRef) -> CommitResult<()> {
+        self.record_listed(name, object_ref, None)
+    }
+
+    /// [`record`](Self::record), with the digest Storage reported for the
+    /// object, which a Keyring replica's copy keeps (spec: KL-11).
+    fn record_listed(
+        &mut self,
+        name: String,
+        object_ref: ObjectRef,
+        hash: Option<ProviderHash>,
+    ) -> CommitResult<()> {
         let parsed = ControlObjectName::parse(&name);
         if let Ok(replica @ ControlObjectName::KeyringReplica { .. }) = parsed {
             let listed = match self.keyring_replicas.entry(name) {
@@ -137,9 +153,11 @@ impl ControlListing {
                 Entry::Vacant(unlisted) => unlisted.insert(ListedReplica {
                     name: replica,
                     copies: Vec::new(),
+                    hashes: Vec::new(),
                 }),
             };
             listed.copies.push(object_ref);
+            listed.hashes.push(hash);
             return Ok(());
         }
         let listed_before = self.handles.get(&name);
@@ -262,6 +280,15 @@ impl ControlListing {
             .map_or(&[], |listed| listed.copies.as_slice())
     }
 
+    /// The digest Storage reported for each object under one Keyring replica
+    /// name, in the order [`replica_copies`](Self::replica_copies) gives the
+    /// objects, `None` for one it reported none for (spec: KL-11).
+    pub(crate) fn replica_hashes(&self, name: &str) -> &[Option<ProviderHash>] {
+        self.keyring_replicas
+            .get(name)
+            .map_or(&[], |listed| listed.hashes.as_slice())
+    }
+
     /// Every Keyring replica name the walk saw, with every object listed under
     /// it, in name order (spec: KL-14).
     ///
@@ -277,18 +304,18 @@ impl ControlListing {
     }
 
     /// How many listed Keyring replica objects no head names, by generation
-    /// (spec: OC-4), where `committed` is the Keyring the head this listing
-    /// was caught up to names.
+    /// (spec: OC-4), where `live` is the live Keyring segments the head this
+    /// listing was caught up to stands on.
     ///
-    /// Read off the names alone, which say only so much. A commit writes its
-    /// candidate at the generation after the committed one, and only a head
-    /// selecting that exact tuple commits it (spec: CP-8, KL-3), so no head
-    /// names a generation past `committed`'s, and none names a set at
-    /// `committed`'s own generation under another digest — which is what a
-    /// candidate a rebase lost its slot with leaves. Below that the names
-    /// cannot say which digest each head named without reading every head, so
-    /// nothing there is counted. In a Library with no head every replica is
-    /// one no head names.
+    /// Read off the names alone, which say only so much. A commit writes the
+    /// segments it adds at generations past the newest live one, and only a
+    /// head selecting that exact tuple commits it (spec: CP-8, KL-3), so no
+    /// head names a generation past the newest live one, and none names a set
+    /// at a live generation under another digest — which is what a candidate a
+    /// rebase lost its slot with leaves. Below the newest live generation the
+    /// names cannot say which digest each head named without reading every
+    /// head, so nothing else there is counted. In a Library with no head every
+    /// replica is one no head names.
     ///
     /// Objects and not names: on a Storage whose names are not unique one
     /// replica name can carry several copies (spec: KL-14), and each is an
@@ -298,15 +325,20 @@ impl ControlListing {
     /// put its replicas and not yet its head, and is counted the same way.
     pub(crate) fn unnamed_keyring_replicas(
         &self,
-        committed: Option<&KeyringCommitment>,
+        live: Option<&LiveKeyringSegments>,
     ) -> BTreeMap<Generation, usize> {
         let mut unnamed = BTreeMap::new();
         for listed in self.keyring_replicas.values() {
             let generation = listed.name.generation();
-            let named = committed.is_some_and(|committed| {
-                generation < committed.generation()
-                    || (generation == committed.generation()
-                        && listed.name.set_digest() == Some(committed.set_digest()))
+            let named = live.is_some_and(|live| {
+                match live
+                    .segments()
+                    .iter()
+                    .find(|segment| segment.generation() == generation)
+                {
+                    Some(segment) => listed.name.set_digest() == Some(segment.set_digest()),
+                    None => live.newest().is_some_and(|newest| generation < newest),
+                }
             });
             if !named {
                 *unnamed.entry(generation).or_insert(0) += listed.copies.len();
@@ -372,7 +404,8 @@ impl ControlListing {
 }
 
 /// Walks every object whose name starts with `prefix`, page by page to its
-/// end, handing each to `each` in listing order.
+/// end, handing each, with the digest Storage reported for it, to `each` in
+/// listing order.
 ///
 /// One prefix of the control objects at a time, so that the Containers, whose
 /// names start with none of them (spec: FM-3), cost the walk nothing.
@@ -380,7 +413,7 @@ pub(super) async fn walk_prefix(
     store: &dyn ObjectStore,
     retry: &RetryPolicy,
     prefix: &str,
-    mut each: impl FnMut(String, ObjectRef) -> CommitResult<()>,
+    mut each: impl FnMut(String, ObjectRef, Option<ProviderHash>) -> CommitResult<()>,
 ) -> CommitResult<()> {
     let mut token = None;
     let mut pages = 0;
@@ -391,7 +424,7 @@ pub(super) async fn walk_prefix(
             })
             .await?;
         for object in page.objects {
-            each(object.name, object.object_ref)?;
+            each(object.name, object.object_ref, object.hash)?;
         }
         token = page.next;
         pages += 1;

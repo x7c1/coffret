@@ -1,13 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_format::{
-    assemble_snapshot, decode_checkpoint, decode_control_object, decode_journal_record,
-    decode_keyring, decode_snapshot_piece, encode_control_object, encode_keyring,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_keyring,
+    decode_segmented_journal_record, decode_snapshot_piece, encode_control_object, encode_keyring,
     keyring_set_digest, ControlEncodeRequest, DecodedCheckpoint, IndexSnapshotManifest, Purpose,
 };
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, Generation, JournalRecord, KeyTable,
-    KeyringCommitment, KeyringElement, MasterKeyEpoch, ObjectRef, ReplicaPosition, SnapshotContent,
+    KeyringCommitment, KeyringElement, KeyringSelection, LiveKeyringSegments, MasterKeyEpoch,
+    ObjectRef, ReplicaPosition, SnapshotContent,
 };
 
 use crate::byte_stream::ByteStream;
@@ -156,9 +157,68 @@ impl Library {
         assert_eq!(decoded.kind, ControlObjectKind::Journal);
         assert_eq!(decoded.generation, generation);
         assert_eq!(decoded.replica, ReplicaPosition::SINGLE);
-        decode_journal_record(&decoded.payload, generation).unwrap_or_else(|error| {
+        decode_segmented_journal_record(&decoded.payload, generation).unwrap_or_else(|error| {
             panic!("{spelling:?} must decode as FM-15: {}", every_link(&error))
         })
+    }
+
+    /// The live Keyring segments the head at `head` stands on, and the
+    /// Containers current there, by applying every record from the first to
+    /// it (spec: FM-15, KL-20).
+    pub(super) async fn live(
+        &self,
+        store: &dyn ObjectStore,
+        head: Generation,
+    ) -> (LiveKeyringSegments, BTreeSet<ContainerId>) {
+        let mut live = LiveKeyringSegments::default();
+        let mut current = BTreeSet::new();
+        for number in 0..=head.get() {
+            let generation = Generation::new(number).expect("a number below a head is one");
+            let record = self.record(store, generation).await;
+            live = live
+                .after(record.keyring())
+                .unwrap_or_else(|error| panic!("record {number} must apply: {error}"));
+            for removed in record.removals() {
+                current.remove(removed);
+            }
+            current.extend(
+                record
+                    .additions()
+                    .iter()
+                    .map(|addition| addition.container().id),
+            );
+        }
+        (live, current)
+    }
+
+    /// The Library's key table at the head `head`: the union of the live
+    /// segments over the current Containers, each segment checked whole as
+    /// [`keyring`](Self::keyring) checks one, in Container ID order, refusing a
+    /// current Container two of them map or none does (spec: KL-1, KL-2,
+    /// KL-7, KL-20).
+    pub(super) async fn key_table(
+        &self,
+        store: &dyn ObjectStore,
+        head: Generation,
+    ) -> Vec<KeyringElement> {
+        let (live, current) = self.live(store, head).await;
+        let mut union: BTreeMap<ContainerId, KeyringElement> = BTreeMap::new();
+        for segment in live.segments() {
+            for element in self.keyring(store, segment).await {
+                if !current.contains(&element.container_id) {
+                    continue;
+                }
+                assert!(
+                    union.insert(element.container_id, element).is_none(),
+                    "{} is mapped by two live segments",
+                    element.container_id,
+                );
+            }
+        }
+        for id in &current {
+            assert!(union.contains_key(id), "{id} is mapped by no live segment");
+        }
+        union.into_values().collect()
     }
 
     /// The ordinary Index Snapshot checkpointing one head, whichever form it
@@ -239,11 +299,7 @@ impl Library {
                 (payload, Some(manifest))
             }
         };
-        let [segment] = payload.content.checkpoint().keyring().segments() else {
-            panic!("{spelling:?} must name one live Keyring segment");
-        };
-        let segment = segment.clone();
-        (payload.content.map_keyring(|_| segment), manifest)
+        (payload.content, manifest)
     }
 
     /// The Containers the committed Keyring maps, having checked the whole set.
@@ -345,6 +401,34 @@ fn valid_replica(
         return Err("it carries a key table its name does not promise".to_owned());
     }
     Ok(key_table)
+}
+
+/// The one segment a record adds (spec: FM-15).
+///
+/// # Panics
+///
+/// Where the record is not of the segment form or adds another number of
+/// segments than one.
+pub(super) fn added(record: &JournalRecord) -> &KeyringCommitment {
+    let KeyringSelection::Segments(change) = record.keyring() else {
+        panic!("a record this build commits is of the segment form");
+    };
+    let [segment] = change.added() else {
+        panic!("the record adds {} segments, not one", change.added().len());
+    };
+    segment
+}
+
+/// The segments a record adds and the generations it removes (spec: FM-15).
+///
+/// # Panics
+///
+/// Where the record is not of the segment form.
+pub(super) fn change(record: &JournalRecord) -> (&[KeyringCommitment], &[Generation]) {
+    let KeyringSelection::Segments(change) = record.keyring() else {
+        panic!("a record this build commits is of the segment form");
+    };
+    (change.added(), change.removed())
 }
 
 /// The Containers a key table covers, in the order the wire form fixes.

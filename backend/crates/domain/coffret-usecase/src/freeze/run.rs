@@ -365,11 +365,19 @@ async fn read_keyring(
             ..KeyringFindings::default()
         });
     };
-    let read = read_committed(store, keys, retry, &caught.listing, checkpoint.keyring()).await?;
+    let read = read_committed(
+        store,
+        index,
+        keys,
+        retry,
+        &caught.listing,
+        checkpoint.keyring(),
+    )
+    .await?;
     Ok(KeyringFindings {
         base,
         key_lost: lost(&read.key_table),
-        short: read.short,
+        short: read.short(),
     })
 }
 

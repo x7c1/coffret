@@ -53,19 +53,23 @@ The **kept envelopes** are this device's copy of what one committed replica of
 the Keyring maps each current Container to: its envelope, or the key-lost
 marker where the committed control state has none. They are what a fetch opens
 a Container with, so a fetch reads the Keyring from Storage only where the
-device keeps nothing for a Container it wants. They are taken from the
-committed generation the checkpoint names, and only while it names it: a
-catch-up made on its own, or the one a fetch begins with, that moves the
-catalog reads the committed Keyring of the head it reached and replaces every
-one of them, a commit made on this device keeps the generation it selected,
-and a fetch that had to read the Keyring keeps what it read. The catch-up a
-sync or another writing run begins with keeps nothing, so where that run
-commits nothing the next fetch reads the Keyring. Entries of a generation the
-catalog has moved past open nothing, and a Master Key rotation, which brings a
-new epoch, replaces them all. Like the folder totals they are this device's
-alone, no Index Snapshot carries them, and nothing of them reaches Storage; an
-envelope is sealed under a key derived from the Master Key, so keeping it here
-keeps nothing in the clear. The replicas on Storage stay what a restore, a
+device keeps nothing for a Container it wants. Each is taken from the live
+Keyring segment that maps its Container, and used only while the checkpoint
+names that segment as live: a catch-up made on its own, or the one a fetch
+begins with, that moves the catalog reads the segments that became live while
+it caught up and keeps theirs, a commit made on this device keeps the segments
+it added and the ones it read, and a fetch that had to read the Keyring keeps
+what it read. The catch-up a sync or another writing run begins with keeps
+nothing, so where that run commits nothing the next fetch reads the Keyring.
+Entries of a segment no longer live open nothing and go when the next ones are
+kept, and a Master Key rotation, which brings a new epoch, replaces them all.
+Beside them the device keeps, for each Keyring replica it read and verified,
+the digest the provider listed it under, so the check before a commit reads
+only the replicas whose listed digest changed. Like the folder totals, the
+kept envelopes and these digests are this device's alone, no Index Snapshot
+carries them, and nothing of them reaches Storage; an envelope is sealed
+under a key derived from the Master Key, so keeping it here keeps nothing in
+the clear. The replicas on Storage stay what a restore, a
 repair and a commit rely on (spec: KL-19, KL-6, KL-11, KL-13, CK-7, FM-14).
 
 The **kept pieces** are what this device knows of the Index Snapshot it

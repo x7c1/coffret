@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use coffret_model::{
-    ContainerId, ContainerSummary, EntryLocation, EntryPath, IndexCheckpoint, LibraryName,
+    ContainerId, ContainerSummary, EntryLocation, EntryPath, Generation, IndexCheckpoint,
+    LibraryName,
 };
 use coffret_usecase::device_state::{
     AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope,
     KeptPieceList, KeptPieces, LocalEntry, LocalObservation, Mapping, PendingRow, Reservation,
-    ReservationId,
+    ReservationId, VerifiedReplica,
 };
 use coffret_usecase::filter::DepositedBook;
 use coffret_usecase::folder_figures::{FolderContents, LibrarySummary, Side};
@@ -620,6 +621,32 @@ impl Index for SqliteIndex {
         let containers = containers.clone();
         self.read("reading the kept Key Envelopes", move |connection| {
             device_state::kept_envelopes(connection, &containers)
+        })
+        .await
+    }
+
+    async fn kept_envelope_counts(&self) -> IndexResult<BTreeMap<Generation, u64>> {
+        self.read(
+            "counting the kept Key Envelopes",
+            device_state::kept_envelope_counts,
+        )
+        .await
+    }
+
+    async fn verified_replicas(&self) -> IndexResult<BTreeMap<String, VerifiedReplica>> {
+        self.read(
+            "reading the verified Keyring replicas",
+            device_state::verified_replicas,
+        )
+        .await
+    }
+
+    async fn keep_verified_replicas(
+        &self,
+        replicas: BTreeMap<String, VerifiedReplica>,
+    ) -> IndexResult<()> {
+        self.write("keeping the verified Keyring replicas", move |connection| {
+            device_state::keep_verified_replicas(connection, &replicas)
         })
         .await
     }

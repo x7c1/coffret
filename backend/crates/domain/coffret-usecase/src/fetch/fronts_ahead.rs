@@ -77,6 +77,7 @@ pub async fn read_fronts(
         container_keys(index, &checkpoint, &wanted_ids, || {
             key_table(
                 store,
+                index,
                 keys,
                 &policy.retry,
                 &listing,

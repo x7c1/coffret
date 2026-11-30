@@ -471,8 +471,7 @@ fields until a coordinated implementation changes the format.
   The header carries the record's own generation and the payload carries
   `master_key_epoch` (FM-11, FM-13), so neither is repeated here. Every
   field, at every level, is carried under the field number the registry gives
-  it in its map kind, on FM-9's terms. *(Form: test; not yet implemented:
-  commits writing schema 6, which still write the whole-Keyring form below)*
+  it in its map kind, on FM-9's terms. *(Form: test)*
   - `keyring_added` is ordered by generation and `keyring_removed` likewise,
     each strictly, and both are carried, empty where the commit adds or removes
     no segment. A reader verifies both orders and rejects a payload that is not
@@ -487,11 +486,14 @@ fields until a coordinated implementation changes the format.
     removed generation names a live segment, and every added segment's
     generation is past the newest live one, since a Keyring's generations are a
     counter every new set takes the next number of (FM-13). A record that
-    breaks either is refused there whole.
-  - A commit adds a segment holding the elements of the Containers it adds,
-    and a commit that adds no Container adds no segment — except the record at
-    generation 0, which adds the Library's first segment, mapping nothing
-    (CP-2).
+    breaks either is refused there whole. A writer never removes the newest
+    live segment in a record that adds none, so no later segment takes the
+    number it had (KL-10).
+  - A commit adds a segment holding the elements of the Containers it adds —
+    several, where they are more than the writer puts in one (FM-17) — and a
+    commit that adds no Container adds no segment unless it replaces one that
+    lost every replica (below), except the record at generation 0, which adds
+    the Library's first segment, mapping nothing (CP-2).
   - One record may add and remove segments in one commit, and that is how a
     segment is replaced. A Container is mapped by one live segment only
     (KL-20), so turning its envelope into a key-lost marker (KL-7) is a commit
@@ -499,8 +501,14 @@ fields until a coordinated implementation changes the format.
     the marker in place of that envelope — and removes the one replaced. A
     segment that lost every replica is replaced the same way: the commit adds
     a segment with the current elements it can recover and removes the lost
-    one. Which such commits a device may make while the Keyring is short of a
-    complete set is the commit's gate, not this rule's (KL-16).
+    one. So are the small segments a writer merges and a mostly stale segment
+    it rebuilds (FM-17): the commit adds a segment of their current elements
+    and removes them. A writer merges and rebuilds only in a commit that adds
+    a Container, so a commit that adds none writes no Keyring object beyond
+    the replacement of a lost segment and the replicas a repair puts back
+    (KL-13). Which such commits a device may make
+    while the Keyring is short of a complete set is the commit's gate, not
+    this rule's (KL-16).
   - **The whole-Keyring form.** A record of schema 4 or 5 carries, in place of the two
     lists, `keyring_generation`, `keyring_replica_count`, and
     `keyring_set_digest`: the one committed Keyring tuple the commit selects
@@ -508,8 +516,9 @@ fields until a coordinated implementation changes the format.
     record as saying that the live segments are exactly that one (KL-20), so a
     Library written before segments is read without a rewrite of its Keyring.
     A record of schema 6 or above is read by its lists alone, whatever else it
-    carries. This is the form every commit still writes until commits write
-    schema 6, naming 4 in `required_schema` as below.
+    carries. No commit writes this form any more; a reader takes it, naming 4
+    in `required_schema` as below, so that a Library written before segments
+    is read.
   - `prev` is the record's own statement of the head it was built on, so a
     replay can confirm that record *g* follows head *g − 1* from the
     authenticated payload rather than from the name the object was fetched
@@ -882,9 +891,7 @@ fields until a coordinated implementation changes the format.
   which is why every replica of one generation carries an identical payload
   (KL-6) and two of them differ only in their header and their nonce. Every
   field, at every level, is carried under the field number the registry gives
-  it in its map kind, on FM-9's terms. *(Form: test; not yet implemented:
-  commits writing segments; a commit still writes a generation holding every
-  current Container)*
+  it in its map kind, on FM-9's terms. *(Form: test)*
   - A reader rejects an element carrying both `envelope` and `key_lost`, and one
     carrying neither. A Container is mapped to exactly one of the two: the marker
     records that no envelope is reachable, so an element carrying one beside an
@@ -933,10 +940,14 @@ fields until a coordinated implementation changes the format.
     table at all. An element of a Container that is no longer current may stay
     in a segment, which is never rewritten to drop it, and is ignored
     (KL-20).
-  - How many elements a writer puts in one segment, and when it coalesces
-    small segments into one, are the writer's parameters and no part of this
-    format. The parameters this version is built around are 4,096 elements a
-    segment and at most 16 small segments live at once.
+  - How many elements a writer puts in one segment, when it coalesces
+    small segments into one, and when it rebuilds a segment out of its current
+    elements, are the writer's parameters and no part of this format, beyond
+    FM-15's bar on merging or rebuilding in a commit that adds no Container. The
+    parameters this version is built around are 4,096 elements a segment, at
+    most 16 small segments — each holding fewer than half that — live at once,
+    and rebuilding a segment more than half of whose elements are of
+    Containers no longer current.
   - The maps are forward-open on FM-9's terms, as FM-15's are.
 - **FM-18.** A Library's Storage Objects live flat in one **app folder**, whose
   name is `coffret-` followed by the **Library ID**: 64 bits drawn from a

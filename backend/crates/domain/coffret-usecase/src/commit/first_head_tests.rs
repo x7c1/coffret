@@ -8,7 +8,10 @@
 //! (spec: CP-2, FM-13, RV-1, CK-9).
 
 use coffret_format::{encode_index_snapshot, IndexSnapshotPayload};
-use coffret_model::{ControlObjectKind, ControlObjectName, Generation, JournalRecord};
+use coffret_model::{
+    ControlObjectKind, ControlObjectName, Generation, JournalRecord, KeyringSelection,
+    LiveKeyringSegments,
+};
 
 use super::control_fixtures::{control_keys, once, store_control, PAGE_SIZE};
 use super::{catch_up, write_first_head, CommitPolicy};
@@ -55,13 +58,21 @@ async fn created(store: &dyn ObjectStore) -> JournalRecord {
 
 /// What every first head is, whatever Storage it went to: the record at
 /// generation 0, succeeding nothing, adding and removing nothing, and
-/// selecting the Keyring's first generation (spec: FM-13, FM-15).
+/// adding the Keyring's first segment, which maps nothing (spec: FM-13,
+/// FM-15).
 fn assert_empty_first_head(record: &JournalRecord) {
     assert_eq!(record.generation(), Generation::FIRST);
     assert_eq!(record.prev(), None);
     assert!(record.additions().is_empty());
     assert!(record.removals().is_empty());
-    assert_eq!(record.keyring().generation(), Generation::FIRST);
+    let KeyringSelection::Segments(change) = record.keyring() else {
+        panic!("the first head is written in the segment form");
+    };
+    assert!(change.removed().is_empty());
+    let [segment] = change.added() else {
+        panic!("the first head adds one segment");
+    };
+    assert_eq!(segment.generation(), Generation::FIRST);
 }
 
 // CP-2, CP-15, FM-13: on a Storage that keys objects by name the first head
@@ -125,7 +136,12 @@ async fn a_library_just_created_recovers_to_nothing() {
         .snapshot()
         .await
         .expect("a caught-up catalog stands somewhere");
-    assert_eq!(standing.checkpoint(), &first.checkpoint());
+    assert_eq!(
+        standing.checkpoint(),
+        &first
+            .checkpoint_after(&LiveKeyringSegments::default())
+            .expect("the first head adds its segment to none"),
+    );
     assert!(standing.containers().is_empty());
     assert!(standing.entries().is_empty());
     assert_eq!(
@@ -141,8 +157,12 @@ async fn a_library_just_created_recovers_to_nothing() {
         &keys,
         &ControlObjectName::index_snapshot(Generation::FIRST),
         ControlObjectKind::IndexSnapshot,
-        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(standing.clone()))
-            .expect("the Snapshot of a Library of nothing encodes"),
+        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(
+            standing
+                .clone()
+                .map_keyring(|live| live.segments()[0].clone()),
+        ))
+        .expect("the Snapshot of a Library of nothing encodes"),
     )
     .await;
     let adopting = InMemoryIndex::new();

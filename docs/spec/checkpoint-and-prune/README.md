@@ -26,15 +26,17 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
   the Journal record it reflects; once that record is pruned, the Snapshot
   remains the source of the slot. *(Form: test)*
 - **CK-3.** An Index Snapshot belongs to one Master Key epoch and records the
-  exact committed Keyring tuple it depends on: `master_key_epoch`,
-  generation, replica count, and `set_digest` (KL-3). A manifest records the
-  tuple of every live Keyring segment in its place (FM-16, KL-20).
+  exact committed Keyring tuples it depends on: `master_key_epoch`, and the
+  generation, replica count, and `set_digest` of every live Keyring segment
+  its head stands on (KL-3, KL-20) — in a manifest, as `keyring_segments`
+  (FM-16); in a whole Snapshot, the one tuple that is its one live segment.
   *(Form: test)*
 - **CK-4.** Journal records at or before the Snapshot's last applied Journal
   generation and older than the current head become eligible for `prune`;
   the record that is the current head never does (CK-6). *(Form: test)*
 - **CK-5.** `prune` may run only when the Snapshot preserves the exact
-  committed Keyring tuple and that Keyring replica set is complete (KL-2),
+  live Keyring segments its head stands on and every live segment's replica
+  set is complete (KL-2),
   and, where the Snapshot is a manifest, every piece it lists is on Storage
   and is the piece the manifest names, and the pieces together make one
   Snapshot (FM-16) — otherwise deleting the records could destroy the only
@@ -196,14 +198,12 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
       which still says what the next checkpoint has to write. Where another
       process carries the Catalog past the adopted checkpoint in between, the
       pieces are not kept, for the reason CK-8 gives.
-  - A Snapshot whose `keyring_segments` holds more than one live segment
-    (FM-16) is stepped over as a candidate that does not open is, while this
-    build's Catalog holds one Keyring tuple: it is a checkpoint a later build
-    writes, whose content this one cannot restore.
+  - A Snapshot is adopted with every live segment its `keyring_segments`
+    names (FM-16): the device then stands on those segments (KL-20).
   - Adopting a Snapshot another device wrote is safe for the same reason
     restoring from one is: it is authenticated under a purpose key derived
     from the Master Key (RV-3), and its checkpoint names the committed
-    Keyring tuple it depends on (CK-3).
+    Keyring tuples it depends on (CK-3).
   - An Index records which checkpoint it adopted — the name of the Snapshot
     object its Library-wide content came from (FM-12) — so that a later
     catch-up reads its own starting point off the Index instead of going back
@@ -240,12 +240,6 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
   head would leave readers two checkpoints to choose between. *(Form: test)*
   - A slot holding nothing is not "anything else": the refusal decided
     nothing (CP-3), so the upload is attempted again rather than reported.
-  - A Snapshot of the same head whose `keyring_segments` holds more than one
-    live segment (FM-16) is, while this build's Catalog holds one Keyring
-    tuple, reported as Storage corruption with the number of segments it
-    holds, as anything else at the slot is: every record this build commits
-    names one Keyring tuple (FM-15), so a checkpoint of its head names one
-    too.
 - **CK-12.** A device catching up holds at most 256 decoded control objects,
   and at most 64 MiB of their payloads, out of the walk down the checkpoint
   candidates it makes to find its starting point (CK-9). The walk keeps the

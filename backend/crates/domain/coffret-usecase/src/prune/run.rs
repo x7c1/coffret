@@ -2,8 +2,8 @@ use coffret_model::{ControlObjectKind, ControlObjectName, Generation, MasterKeyE
 use tracing::{debug, info, warn};
 
 use crate::commit::{
-    catch_up, checkpoint_head, fetch_header, read_records, shortfall, Checkpointed, CommitError,
-    CommitPolicy, ControlListing, PieceListing,
+    catch_up, checkpoint_head, fetch_header, moved_past, read_records, shortfall, Checkpointed,
+    CommitError, CommitPolicy, ControlListing, PieceListing,
 };
 use crate::error::Error;
 use crate::object_store::ObjectStore;
@@ -47,9 +47,8 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
     };
     let listing = caught.listing;
 
-    // The head's own record, for the two things only it holds: the slot its
-    // Snapshot goes in, and the Keyring tuple it committed (spec: CK-10,
-    // CP-10). An activation standing at the head is reported as the replay
+    // The head's own record, for the slot its Snapshot goes in (spec: CK-10).
+    // An activation standing at the head is reported as the replay
     // reports one, rather than handled (spec: CP-5).
     let record = read_records(store, keys, &policy.retry, &listing, [head])
         .await?
@@ -63,15 +62,24 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
         manifest,
     } = checkpoint_head(store, index, keys, &policy, &listing, &record).await?;
 
-    let committed = record.checkpoint();
+    // The live Keyring segments the head stands on are the catalog's, caught
+    // up to it: the records before the head are what says them, and the
+    // checkpoint has to record them before those go (spec: CK-3, KL-20). A
+    // catalog another process moved past the head since is refused as the
+    // checkpoint's own pieces are: the head is on Storage, the catalog is not
+    // at it.
+    let committed = match index.checkpoint().await.map_err(CommitError::from)? {
+        Some(at) if at.head_generation() == head => at,
+        other => return Err(moved_past(&record, other.as_ref()).into()),
+    };
     if checkpoint.master_key_epoch() != committed.master_key_epoch()
         || checkpoint.keyring() != committed.keyring()
     {
         warn!(
             object = %snapshot,
-            recorded = checkpoint.keyring().generation().get(),
-            committed = committed.keyring().generation().get(),
-            "the checkpoint does not record the committed Keyring tuple; pruning nothing",
+            recorded = checkpoint.keyring().segments().len(),
+            committed = committed.keyring().segments().len(),
+            "the checkpoint does not record the live Keyring segments; pruning nothing",
         );
         return Err(PruneRefusal::KeyringNotCommitted {
             snapshot,
@@ -139,13 +147,16 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
     }
 
     // Last, and only once every record the Snapshot covers is gone: a record
-    // left in place still selects the generation it committed, and the
-    // generation goes after it (spec: KL-18). The next prune takes both.
+    // left in place still selects the generations it committed, and they go
+    // after it (spec: KL-18). The next prune takes both.
     match outcome.unremoved.is_empty() {
         true => {
-            let recorded = checkpoint.keyring().generation();
-            let selected = committed.keyring().generation();
-            match superseded_below(checkpoint.master_key_epoch(), recorded, selected) {
+            let oldest = checkpoint
+                .keyring()
+                .segments()
+                .first()
+                .map(|segment| segment.generation());
+            match oldest.and_then(|oldest| superseded_below(checkpoint.master_key_epoch(), oldest)) {
                 Some(bound) => dispose_of_superseded(store, &policy, &listing, bound, &mut outcome).await,
                 None => info!(
                     epoch = checkpoint.master_key_epoch().get(),
@@ -185,11 +196,13 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
 /// where the run cannot tell which older generations are the epoch's own
 /// (spec: KL-10, KL-18).
 ///
-/// Below both the generation the Snapshot records and the one the head selects
-/// — one and the same, since the gate has just shown the Snapshot records the
-/// head's tuple (spec: CK-5), but each is a generation KL-18 never disposes of,
-/// so both bound it. Every generation below is superseded: a later one, the
-/// head's, is committed and complete (spec: KL-2, KL-3).
+/// Below the oldest live segment the Snapshot records — the head's live
+/// segments, since the gate has just shown the Snapshot records them
+/// (spec: CK-5) — so no replica of a live segment is ever disposed of. Every
+/// generation below is superseded: the live segments, each complete, are the
+/// key table (spec: KL-2, KL-3, KL-20). A segment a record removed above the
+/// oldest live one is left: disposing of removed segments is not implemented
+/// yet (spec: KL-18).
 ///
 /// Only in the first epoch. A generation's number determines its epoch and
 /// never restarts (spec: KL-10), so in the first epoch every older generation
@@ -202,12 +215,8 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
 /// candidate that lost its commit slot at that number is no more reachable
 /// than the committed set beside it, and which digest the records committed is
 /// nothing the names say (spec: KL-14).
-fn superseded_below(
-    epoch: MasterKeyEpoch,
-    recorded: Generation,
-    selected: Generation,
-) -> Option<Generation> {
-    (epoch == MasterKeyEpoch::FIRST).then_some(recorded.min(selected))
+fn superseded_below(epoch: MasterKeyEpoch, oldest_live: Generation) -> Option<Generation> {
+    (epoch == MasterKeyEpoch::FIRST).then_some(oldest_live)
 }
 
 /// Trashes every replica of every Keyring generation below `bound`

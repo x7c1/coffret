@@ -19,9 +19,8 @@
 //! Keyring: the whole-Keyring form, which names one Keyring tuple
 //! ([`whole_keyring`], schema 4 and 5), and the segment form, which names the
 //! Keyring segments the commit added and removed ([`segments`], schema 6). What
-//! the two spell alike is [`body`]'s. The whole-Keyring form is what every
-//! device still writes; a later build deletes [`whole_keyring`] once no Library
-//! needs reading in it.
+//! the two spell alike is [`body`]'s. Commits write the segment form; a later
+//! build deletes [`whole_keyring`] once no Library needs reading in it.
 //!
 //! Neither half of this module states the order `additions`, `removals`, and
 //! `renames` are written in: [`JournalRecord`](coffret_model::JournalRecord)

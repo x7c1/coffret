@@ -107,7 +107,8 @@ fn record(seed: u8, kind: ContainerKind, paths: &[&str]) -> JournalRecord {
             .map(|prev| generation_of(u64::from(prev))),
         MasterKeyEpoch::FIRST,
         KeyringCommitment::new(generation, 3, "beef")
-            .expect("a lowercase hex digest and a non-zero count are a valid commitment"),
+            .expect("a lowercase hex digest and a non-zero count are a valid commitment")
+            .into(),
         None,
         None,
         vec![addition],

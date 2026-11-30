@@ -2,7 +2,7 @@ use crate::commit::{commit_batch, read_committed, CommitOutcome, ControlListing}
 use crate::commit_conformance::commit_under_test::CommitUnderTest;
 use crate::commit_conformance::counting_store::CountingStore;
 use crate::commit_conformance::fixtures::{container_id, control_keys, policy, request};
-use crate::commit_conformance::library::{lose_replica, replica_name, Library};
+use crate::commit_conformance::library::{added, lose_replica, replica_name, Library};
 use crate::commit_conformance::twinned_store::{Placement, TwinnedStore};
 use crate::generations::generation;
 
@@ -35,7 +35,7 @@ pub async fn a_replica_listed_twice_reads_as_its_valid_copy(fixture: &CommitUnde
         .await
         .expect("a commit into a newly created Library must succeed");
 
-    let mut committed = first.record.keyring().clone();
+    let mut committed = added(&first.record).clone();
     for (seed, placement) in [(2u8, Placement::Last), (3, Placement::First)] {
         let twinned = TwinnedStore::beside(
             store,
@@ -54,13 +54,26 @@ pub async fn a_replica_listed_twice_reads_as_its_valid_copy(fixture: &CommitUnde
         let listing = ControlListing::read(&twinned, &policy.retry)
             .await
             .expect("listing the store must succeed");
-        let read = read_committed(&twinned, &keys, &policy.retry, &listing, &committed)
-            .await
-            .unwrap_or_else(|error| {
-                panic!("a set with a valid copy at every position reads ({placement:?}): {error}")
-            });
+        let read = read_committed(
+            &twinned,
+            fixture.index(),
+            &keys,
+            &policy.retry,
+            &listing,
+            fixture
+                .index()
+                .checkpoint()
+                .await
+                .expect("reading the checkpoint must succeed")
+                .expect("a committed device stands at a committed state")
+                .keyring(),
+        )
+        .await
+        .unwrap_or_else(|error| {
+            panic!("a set with a valid copy at every position reads ({placement:?}): {error}")
+        });
         assert!(
-            read.short.is_none(),
+            read.short().is_none(),
             "a valid copy makes the position valid, so the read stepped over nothing \
              ({placement:?})",
         );
@@ -81,7 +94,7 @@ pub async fn a_replica_listed_twice_reads_as_its_valid_copy(fixture: &CommitUnde
             "nothing of the committed set was rewritten ({placement:?})",
         );
 
-        committed = outcome.record.keyring().clone();
+        committed = added(&outcome.record).clone();
     }
 }
 
@@ -107,7 +120,7 @@ pub async fn two_devices_repairing_one_position_both_commit(fixture: &CommitUnde
     let first = commit_batch(request(store, fixture.index(), &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     lose_replica(store, &committed, 1).await;
     for seed in [2, 3] {

@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::Arc;
 
-use coffret_model::{ContainerId, ContainerKeyStatus, IndexCheckpoint, KeyEnvelope, KeyTable};
+use coffret_model::{ContainerId, ContainerKeyStatus, IndexCheckpoint, KeyEnvelope};
 use tracing::debug;
 
-use crate::commit::{keep_envelopes, ShortKeyring};
+use crate::commit::{keep_envelopes, LiveTables, ShortKeyring};
 use crate::device_state::KeptEnvelope;
 use crate::fetch::fetch_error::{FetchError, FetchResult};
 use crate::fetch::run::envelope;
@@ -13,13 +13,13 @@ use crate::fetch::storage_reads::Origin;
 use crate::index::Index;
 
 /// What a fetch opens its Containers with: the envelopes this device keeps of
-/// the committed Keyring generation its checkpoint names, or the key table it
-/// read of that generation where it keeps none of some of them (spec: KL-19).
+/// the live Keyring segments its checkpoint names, or the key table it read of
+/// those segments where it keeps none of some of them (spec: KL-19, KL-20).
 pub(super) enum ContainerKeys {
     /// Every Container the run wants, as this device keeps it.
     Kept(BTreeMap<ContainerId, KeptEnvelope>),
     /// The committed key table, read.
-    Read(Arc<KeyTable>),
+    Read(Arc<LiveTables>),
 }
 
 impl ContainerKeys {
@@ -38,22 +38,23 @@ impl ContainerKeys {
                 // one these rows say nothing about.
                 None => Err(FetchError::UnmappedContainer { container_id }),
             },
-            Self::Read(key_table) => envelope(key_table, container_id),
+            Self::Read(read) => envelope(&read.key_table, container_id),
         }
     }
 }
 
 /// The keys `wanted` are opened with, out of what this device keeps where it
-/// keeps every one of them from the generation `checkpoint` names, and
-/// otherwise out of `read` — which reads the committed key table as a fetch
-/// always has, and whose table the device then keeps (spec: KL-19).
+/// keeps every one of them from the live Keyring segments `checkpoint` names,
+/// and otherwise out of `read` — which reads the live segments as a fetch
+/// always has, and whose tables the device then keeps (spec: KL-19).
 ///
 /// Nothing kept reads the Keyring, so nothing is found of its set and the
-/// finding is `None` (spec: KL-15). A row taken from another generation or
-/// epoch is not used: the generation the checkpoint names is the one a fetch
-/// answers to (spec: KL-3). An Index an upgrade left without rows, or a
-/// catch-up that could not read the Keyring, is met here, and the fetch reads
-/// what it would have read anyway, so a device is never left unable to fetch.
+/// finding is `None` (spec: KL-15). A row taken from a segment no longer live,
+/// or under another epoch, is not used: the live segments the checkpoint names
+/// are the ones a fetch answers to (spec: KL-3, KL-20). An Index an upgrade
+/// left without rows, or a catch-up that could not read the Keyring, is met
+/// here, and the fetch reads what it would have read anyway, so a device is
+/// never left unable to fetch.
 pub(super) async fn container_keys<Read>(
     index: &dyn Index,
     checkpoint: &IndexCheckpoint,
@@ -61,7 +62,7 @@ pub(super) async fn container_keys<Read>(
     read: impl FnOnce() -> Read,
 ) -> FetchResult<(ContainerKeys, Option<ShortKeyring>, Origin)>
 where
-    Read: Future<Output = FetchResult<(Arc<KeyTable>, Option<ShortKeyring>, Origin)>>,
+    Read: Future<Output = FetchResult<(Arc<LiveTables>, Option<ShortKeyring>, Origin)>>,
 {
     let kept = index.kept_envelopes(wanted).await?;
     let unkept = wanted
@@ -74,19 +75,19 @@ where
     debug!(
         wanted = wanted.len(),
         unkept,
-        generation = checkpoint.keyring().generation().get(),
-        "this device keeps no envelope of the committed Keyring for some of the Containers, so \
-         the fetch reads the Keyring",
+        segments = checkpoint.keyring().segments().len(),
+        "this device keeps no envelope of the live Keyring segments for some of the Containers, \
+         so the fetch reads the Keyring",
     );
-    let (key_table, short, origin) = read().await?;
+    let (read, short, origin) = read().await?;
     keep_envelopes(
         index,
         checkpoint.master_key_epoch(),
         checkpoint.keyring().clone(),
-        KeyTable::clone(&key_table),
+        read.tables.clone(),
     )
     .await;
-    Ok((ContainerKeys::Read(key_table), short, origin))
+    Ok((ContainerKeys::Read(read), short, origin))
 }
 
 /// The one of the run's two findings about the committed Keyring that says the

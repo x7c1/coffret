@@ -1,6 +1,6 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use coffret_model::{ContainerId, Generation, KeyringCommitment};
+use coffret_model::{ContainerId, Generation, LiveKeyringSegments};
 
 mod flights;
 pub(crate) use flights::Turn;
@@ -91,7 +91,7 @@ struct Kept {
     listing_reads: Flights<Option<Generation>, ListingRead>,
     /// The key tables being read, by the commitment they are read under and
     /// the forgetting the read began after.
-    key_table_reads: Flights<(KeyringCommitment, KeyTableGeneration), KeyTableRead>,
+    key_table_reads: Flights<(LiveKeyringSegments, KeyTableGeneration), KeyTableRead>,
     /// The fronts being read, by Container.
     front_reads: Flights<ContainerId, FrontRead>,
 }

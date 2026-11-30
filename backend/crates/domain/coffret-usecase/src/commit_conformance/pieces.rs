@@ -169,6 +169,15 @@ pub async fn a_library_checkpointed_whole_moves_to_manifests(fixture: &CommitUnd
         .snapshot()
         .await
         .expect("a committed catalog snapshots");
+    // A whole Snapshot names one Keyring tuple: the newest live segment, which
+    // holds every Container this case committed, the first head's segment
+    // mapping none (spec: FM-16).
+    let content = content.map_keyring(|live| {
+        live.segments()
+            .last()
+            .expect("a committed Library has a live segment")
+            .clone()
+    });
     let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
         .expect("a Snapshot of a real catalog encodes");
     let name = ControlObjectName::index_snapshot(record.generation());

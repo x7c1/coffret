@@ -19,7 +19,8 @@ four vocabularies:
 - the Entries it renamed, each named by its Container ID and
   [entry number](../container/entry/#mental-model) and given a new current
   Entry Path — the old name is the Catalog's and is not repeated
-- the exact [Keyring](../keyring/) commitment the batch selected
+- the [Keyring](../keyring/) segments the commit added, each by its exact
+  commitment, and the ones it removed
 
 Beside them a record may carry the [Library](../library/) name; the Library's
 name is the one the latest record carrying one gave it, and the first head
@@ -108,10 +109,13 @@ would fence nobody (spec: FM-12).
     order, and its renames in Container ID and then entry number order, so one
     committed state has exactly one encoding whichever device wrote it
     (spec: FM-15).
-- Each commit selects the exact Keyring generation whose key table matches the
-  post-commit Container set; [Key Envelopes](../key-envelope/) never travel
-  in Journal records, because the committed Keyring is their single Storage
-  home (spec: CP-8, CP-9, CP-10, CP-11).
+- Each commit selects the exact Keyring segments it adds, which hold the
+  envelopes of the Containers it adds, and names the ones it removes, so the
+  live segments together cover the post-commit Container set; a commit that
+  adds no Container adds no segment unless it replaces one that lost every
+  replica; [Key Envelopes](../key-envelope/) never travel in Journal
+  records, because the committed Keyring is their single Storage home
+  (spec: CP-8, CP-9, CP-10, CP-11).
 - A record carries each added Entry's **deposit time**: a new time for
   content the batch deposits, stamped once by the device that prepares the
   batch with its own clock, and the existing Entry's time for content it only
@@ -152,7 +156,7 @@ would fence nobody (spec: FM-12).
     name (spec: CK-4, CK-6).
   - Once those records are gone, `prune` also disposes of the superseded
     [Keyring](../keyring/) generations they selected, every one older than
-    the Snapshot's (spec: KL-18).
+    the oldest live segment the Snapshot records (spec: KL-18).
 
 ## Technical Constraints
 

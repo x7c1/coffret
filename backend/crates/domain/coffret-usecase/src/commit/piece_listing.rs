@@ -54,7 +54,7 @@ impl PieceListing {
             store,
             retry,
             ControlObjectName::INDEX_SNAPSHOT_PIECE_NAME_PREFIX,
-            |name, object_ref| {
+            |name, object_ref, _| {
                 if let Ok(piece @ ControlObjectName::IndexSnapshotPiece { .. }) =
                     ControlObjectName::parse(&name)
                 {

@@ -35,7 +35,9 @@ use crate::object_store::ObjectStore;
 
 /// A piece an Entry, and a checkpoint at every commit.
 fn checkpointing() -> CommitPolicy {
-    checkpointing_every_entry().with_replica_count(policy().replica_count)
+    checkpointing_every_entry()
+        .with_replica_count(policy().replica_count)
+        .with_segment_policy(policy().segments)
 }
 
 /// A piece an Entry, and no checkpoint but the one a prune writes.

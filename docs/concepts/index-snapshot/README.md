@@ -115,13 +115,13 @@ have taken — because the two compete for that one position (spec: FM-12).
     recovery to [salvage](../journal/#domain-rules) rather than a restore
     (spec: RV-4).
 - `prune` may delete the records a Snapshot applies only while the Snapshot
-  records the exact committed
-  [Keyring commitment](../keyring/#keyring-commitment) and the replica set it
-  names is complete, and only while every piece it lists is there and is the
-  piece it names: after `prune`, the Keyring replicas are the envelopes' only
-  carriers, the Snapshot's Keyring commitment is the only proof of which
-  replica set was selected, and the Snapshot is the only checkpoint to restore
-  from (spec: CK-4, CK-5, CK-6).
+  records the exact
+  [Keyring commitments](../keyring/#keyring-commitment) of the live segments
+  and every replica set they name is complete, and only while every piece it
+  lists is there and is the piece it names: after `prune`, the Keyring
+  replicas are the envelopes' only carriers, the Snapshot's Keyring
+  commitments are the only proof of which replica sets were selected, and the
+  Snapshot is the only checkpoint to restore from (spec: CK-4, CK-5, CK-6).
 - The Index Snapshot is an object on Storage with a recognizable name, so
   that recovery can find it without help. Its identity being visible to the
   provider is an accepted leak; what the provider still sees despite the

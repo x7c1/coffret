@@ -43,7 +43,8 @@ pub async fn keyring_replicas_no_head_names_are_reported_and_kept(fixture: &Sync
             .expect("the catalog says where it stands")
             .expect("the catalog stands at the Library's first head")
             .keyring()
-            .generation();
+            .newest()
+            .expect("the first head adds a segment");
         let candidate = committed.next().expect("a small generation has a next");
         let replicas = replica_objects(&withheld, candidate).await;
         assert!(

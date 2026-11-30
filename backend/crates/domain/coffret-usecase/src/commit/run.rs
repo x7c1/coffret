@@ -26,9 +26,10 @@ use crate::object_store::ObjectStore;
 /// The whole flow, in the order the commit protocol fixes: catch the Index up
 /// to the current head (spec: CK-9), refuse the batch if a Container it removes
 /// is no longer current (spec: CP-18) or its Entry Paths would collide
-/// (spec: EP-6), repair the committed Keyring if it has lost replicas
-/// (spec: KL-11, KL-13), write and verify the Keyring generation the commit will
-/// select (spec: CP-8, KL-2), and consume the head's commit slot with the Journal
+/// (spec: EP-6), confirm every replica of every live Keyring segment present
+/// and repair the ones that are not (spec: KL-11, KL-13), write and verify the
+/// Keyring segment holding the Containers the batch adds (spec: CP-8, KL-2,
+/// KL-20), and consume the head's commit slot with the Journal
 /// record (spec: CP-2, CP-3) — having first recorded beside the batch's pending
 /// rows that a create into that slot is about to be sent, which is what a later
 /// settle reads to prove the batch did or did not commit there (spec: OC-2,
@@ -53,7 +54,7 @@ use crate::object_store::ObjectStore;
 ///
 /// Losing the slot is a normal outcome and not an error. The attempt rebases —
 /// the same catch-up, the same removal and uniqueness checks, a fresh Keyring
-/// generation over the new current set — and tries again, up to
+/// segment past the new head's live ones — and tries again, up to
 /// [`CommitPolicy::attempts`](super::CommitPolicy::attempts). Nothing is ever
 /// resolved by comparing timestamps (spec: CP-4, CP-7, CP-18, EP-7).
 ///
@@ -192,9 +193,15 @@ async fn attempt_until_committed(
         let committed = index.checkpoint().await?;
         let mut examined = match committed.as_ref() {
             Some(checkpoint) => {
-                let examined =
-                    keyring::examine(store, keys, &policy, &caught.listing, checkpoint.keyring())
-                        .await;
+                let examined = keyring::examine(
+                    store,
+                    index,
+                    keys,
+                    &policy,
+                    &caught.listing,
+                    checkpoint.keyring(),
+                )
+                .await;
                 // The examination is the exhaustive walk of the same committed
                 // generation a caller's earlier read walked, and it says what
                 // it found and what it put back (spec: KL-11, KL-15). So a
@@ -213,12 +220,18 @@ async fn attempt_until_committed(
             // there is nothing to examine and nothing to repair (spec: FM-13).
             None => keyring::Examined::first(),
         };
-        repairs.extend(examined.take_repair());
-        let (commitment, key_table) =
-            keyring::replicate(store, index, keys, &policy, &examined, &batch, committing).await?;
-        // What this device keeps the envelopes of once the head selecting it
-        // is committed (spec: KL-19).
-        let kept = commitment.clone();
+        repairs.extend(examined.take_repairs());
+        let replicated = keyring::replicate(
+            store,
+            index,
+            keys,
+            &policy,
+            &caught.listing,
+            &examined,
+            &batch,
+            committing,
+        )
+        .await?;
 
         let Some(aim) = journal::aim(store, &policy, &caught, committed.as_ref()).await? else {
             debug!(
@@ -231,7 +244,7 @@ async fn attempt_until_committed(
         super::pending_provenance::mark_attempt(index, &batch, &aim.attempted()).await?;
 
         let Attempted::Committed(landed) =
-            journal::commit(store, keys, &policy, aim, commitment, &batch).await?
+            journal::commit(store, keys, &policy, aim, replicated.change, &batch).await?
         else {
             debug!(
                 attempt,
@@ -245,10 +258,12 @@ async fn attempt_until_committed(
         // the catalog along with the handles it kept for them.
         let recorded = after_commit::recorded_handles(index, landed.record.removals()).await;
         refresh(index, &landed.record, &batch.materialized, &batch.released).await?;
-        // The generation this commit selected maps every Container the catalog
-        // now holds, the ones it added included, so the device keeps it whole
-        // and a fetch here opens them without reading it back (spec: KL-19).
-        keep_envelopes(index, keys.master_key_epoch(), kept, key_table).await;
+        // The segments this commit added map the Containers it added, so the
+        // device keeps them and a fetch here opens those without reading them
+        // back (spec: KL-19).
+        if let Some(live) = index.checkpoint().await?.map(|at| at.keyring().clone()) {
+            keep_envelopes(index, keys.master_key_epoch(), live, replicated.tables).await;
+        }
 
         let untrashed = after_commit::trash_removals(
             store,

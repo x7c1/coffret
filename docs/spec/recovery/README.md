@@ -31,9 +31,10 @@ Concept background: [Library](../../concepts/library/),
     restore is not a deposit and stamps nothing of its own, so a device
     restored from a Library holds the same deposit time for every Entry as
     the devices that committed it.
-- **RV-2.** A restore additionally requires at least one committed valid
-  Keyring replica matching the tuple the checkpoint records (KL-3, CK-3) and
-  the current Containers themselves; a degraded replica set permits the
+- **RV-2.** A restore additionally requires, of every live Keyring segment
+  the checkpoint and the records after it name, at least one committed valid
+  replica matching its tuple (KL-3, CK-3, KL-20), and the current Containers
+  themselves; a degraded replica set permits the
   restore, with repair gated by KL-11. The restore reconstructs the exact
   current Container set, but it can open only those mapped to Key Envelopes;
   a Container mapped to a key-lost marker remains current and is reported as

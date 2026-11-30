@@ -10,7 +10,6 @@ use coffret_format::{
 };
 use coffret_model::{
     ControlObjectKind, ControlObjectName, EntryPath, Generation, IndexCheckpoint, JournalRecord,
-    LiveKeyringSegments,
 };
 use tracing::debug;
 
@@ -39,8 +38,8 @@ pub(super) struct WrittenPieces {
     /// The pieces it lists, as this device keeps them once the manifest
     /// stands (spec: FM-16).
     pub(super) pieces: Vec<KeptPiece>,
-    /// The checkpoint it stands at, with the one Keyring tuple this build's
-    /// catalog keeps.
+    /// The checkpoint it stands at, with the live Keyring segments the catalog
+    /// keeps.
     pub(super) checkpoint: IndexCheckpoint,
 }
 
@@ -151,7 +150,7 @@ pub(super) async fn write_pieces(
         );
         let checkpoint = next.checkpoint;
         let manifest = IndexSnapshotManifest::new(
-            checkpoint.clone().map_keyring(LiveKeyringSegments::single),
+            checkpoint.clone(),
             pieces.iter().map(KeptPiece::reference).collect(),
             None,
         )?
@@ -187,7 +186,14 @@ async fn cut(
 
 /// What a checkpoint of `record`'s head is refused with where the catalog no
 /// longer stands there.
-fn moved_past(record: &JournalRecord, stands_at: Option<&IndexCheckpoint>) -> CommitError {
+///
+/// Crate-visible, since `prune` reads the live Keyring segments of the head it
+/// checkpointed off the same catalog, and is refused the same way where that
+/// catalog moved on.
+pub(crate) fn moved_past(
+    record: &JournalRecord,
+    stands_at: Option<&IndexCheckpoint>,
+) -> CommitError {
     match stands_at {
         Some(stands_at) => CommitError::Index(IndexError::AlreadyApplied {
             generation: record.generation(),

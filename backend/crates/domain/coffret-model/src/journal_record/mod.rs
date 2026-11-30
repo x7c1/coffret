@@ -1,10 +1,13 @@
 use crate::container_addition::ContainerAddition;
 use crate::container_id::ContainerId;
 use crate::entry_rename::EntryRename;
+use crate::error::Result;
 use crate::generation::Generation;
 use crate::index_checkpoint::IndexCheckpoint;
 use crate::keyring_commitment::KeyringCommitment;
+use crate::keyring_selection::KeyringSelection;
 use crate::library_name::LibraryName;
+use crate::live_keyring_segments::LiveKeyringSegments;
 use crate::master_key_epoch::MasterKeyEpoch;
 
 mod new;
@@ -33,14 +36,14 @@ mod tests;
 /// under a purpose key, and framed as a control object is the format layer's
 /// business (spec: CP-12, FM-11).
 ///
-/// `K` is what the record says about the Keyring. The whole-Keyring form names the one
-/// [`KeyringCommitment`] that holds the whole key table; a record that may be
-/// of either form holds a [`KeyringSelection`](crate::KeyringSelection), which
-/// is that tuple or the Keyring segments the commit added and removed
-/// (spec: FM-15). [`map_keyring`](Self::map_keyring) reads the first as the
-/// second.
+/// `K` is what the record says about the Keyring. A record that may be of
+/// either form, which is what a reader holds, has a [`KeyringSelection`]: the
+/// Keyring segments the commit added and removed, or the one Keyring tuple of
+/// the whole-Keyring form (spec: FM-15). The whole-Keyring form alone names
+/// the one [`KeyringCommitment`] that holds the whole key table, and
+/// [`map_keyring`](Self::map_keyring) reads it as the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JournalRecord<K = KeyringCommitment> {
+pub struct JournalRecord<K = KeyringSelection> {
     generation: Generation,
     prev: Option<Generation>,
     master_key_epoch: MasterKeyEpoch,
@@ -54,13 +57,36 @@ pub struct JournalRecord<K = KeyringCommitment> {
 }
 
 impl JournalRecord {
-    /// The checkpoint an Index stands at once this record is applied.
+    /// The checkpoint an Index standing on the live Keyring segments `before`
+    /// stands at once this record is applied (spec: CK-1, FM-15, KL-20).
     ///
     /// A Journal record is both a head and the last Journal generation applied
     /// to reach it, so the two generations coincide here; they diverge only at
     /// an epoch activation, whose Snapshot takes a head position without being
-    /// a Journal record (spec: CK-1, CP-6).
-    pub fn checkpoint(&self) -> IndexCheckpoint {
+    /// a Journal record (spec: CK-1, CP-6). The live segments are the ones
+    /// before it with the record's lists applied
+    /// ([`LiveKeyringSegments::after`]); the record at generation 0 is applied
+    /// to none.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveKeyringSegments::after`]'s, where the record's lists are not ones
+    /// a commit on `before` could have written.
+    pub fn checkpoint_after(&self, before: &LiveKeyringSegments) -> Result<IndexCheckpoint> {
+        Ok(IndexCheckpoint::at_head(
+            self.master_key_epoch,
+            self.generation,
+            self.next_commit_slot.clone(),
+            before.after(&self.keyring)?,
+        ))
+    }
+}
+
+impl JournalRecord<KeyringCommitment> {
+    /// The checkpoint an Index stands at once this record of the whole-Keyring
+    /// form is applied: its one Keyring tuple is the whole key table
+    /// (spec: CK-1, CP-6, FM-15).
+    pub fn checkpoint(&self) -> IndexCheckpoint<KeyringCommitment> {
         IndexCheckpoint::at_head(
             self.master_key_epoch,
             self.generation,

@@ -47,11 +47,18 @@ impl OpenLibrary {
     /// of Storage could say, and this asks Storage nothing.
     pub async fn totals(&self) -> Result<LibraryTotals> {
         let summary = self.index.library_summary().await?;
-        // The head and the Keyring replicas it names: a catalog standing at
-        // no committed state names neither, so its Containers are all it
-        // counts (spec: LA-39).
+        // The head and the replicas of the live Keyring segments it stands
+        // on: a catalog standing at no committed state names neither, so its
+        // Containers are all it counts (spec: LA-39, KL-20).
         let control = match self.index.checkpoint().await? {
-            Some(checkpoint) => 1 + u64::from(checkpoint.keyring().replica_count()),
+            Some(checkpoint) => {
+                1 + checkpoint
+                    .keyring()
+                    .segments()
+                    .iter()
+                    .map(|segment| u64::from(segment.replica_count()))
+                    .sum::<u64>()
+            }
             None => 0,
         };
 

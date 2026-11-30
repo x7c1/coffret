@@ -36,13 +36,13 @@
 //!    head go, through the store's recoverable
 //!    [`trash`](crate::ObjectStore::trash), as a commit's removed Containers
 //!    do.
-//! 5. **Dispose of superseded Keyring generations** (spec: KL-18). Every
-//!    commit writes a whole new generation, and nothing else ever takes an
-//!    older one away. Once the records that selected them are gone, every
-//!    replica of every generation older than the one the Snapshot records is
-//!    trashed too — never that generation, the one the head selects, or
-//!    another epoch's; a Library past its first epoch keeps every generation
-//!    until rotation is implemented.
+//! 5. **Dispose of superseded Keyring generations** (spec: KL-18). A
+//!    commit adds Keyring segments, and nothing else ever takes an older
+//!    generation away. Once the records that named them are gone, every
+//!    replica of every generation older than the oldest live segment the
+//!    Snapshot records is trashed too — never a live segment's, or another
+//!    epoch's; a Library past its first epoch keeps every generation until
+//!    rotation is implemented.
 //! 6. **Dispose of older checkpoints and unused pieces** (spec: CK-6). Every
 //!    ordinary Snapshot older than the one rested on, in either form, is
 //!    trashed: a catch-up starts from the newest valid one (spec: CK-9), which

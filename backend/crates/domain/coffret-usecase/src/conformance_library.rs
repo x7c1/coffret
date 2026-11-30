@@ -18,12 +18,12 @@
 use std::collections::BTreeMap;
 
 use coffret_format::{
-    decode, decode_control_object, decode_journal_record, decode_keyring, unwrap_container_key,
-    DecodedContainer, Purpose, PurposeKey,
+    decode, decode_control_object, decode_keyring, decode_segmented_journal_record,
+    unwrap_container_key, DecodedContainer, Purpose, PurposeKey,
 };
 use coffret_model::{
     ContainerId, ContainerKeyStatus, ControlObjectKind, ControlObjectName, Generation,
-    JournalRecord, MasterKey, ObjectRef, ReplicaPosition,
+    JournalRecord, LiveKeyringSegments, MasterKey, ObjectRef, ReplicaPosition,
 };
 
 use crate::byte_stream::ByteStream;
@@ -101,13 +101,13 @@ impl Library {
 
     /// Opens one Container the way another enrolled device would.
     ///
-    /// It goes the long way round on purpose: the Keyring the record's
-    /// commitment names is fetched and opened under a purpose key derived from
-    /// the Master Key alone, the envelope it maps the Container to is unwrapped
-    /// against that Container's own ID, and the object is decoded under the key
-    /// that comes out (spec: CP-10, KL-6, KL-7, FM-14). Nothing the run reported
-    /// is used, because what carrying data into the Library is worth is what a
-    /// second device can open.
+    /// It goes the long way round on purpose: the live Keyring segments the
+    /// records up to `record` leave are fetched and opened under a purpose key
+    /// derived from the Master Key alone, the envelope it maps the Container to
+    /// is unwrapped against that Container's own ID, and the object is decoded
+    /// under the key that comes out (spec: CP-10, KL-6, KL-7, FM-14). Nothing
+    /// the run reported is used, because what carrying data into the Library is
+    /// worth is what a second device can open.
     pub(crate) async fn open(
         &self,
         store: &dyn ObjectStore,
@@ -115,39 +115,56 @@ impl Library {
         container_id: ContainerId,
         master_key: &MasterKey,
     ) -> DecodedContainer {
-        let replica = ReplicaPosition::new(0, record.keyring().replica_count())
-            .expect("a commitment declares at least one replica");
-        let name = ControlObjectName::keyring_replica(
-            record.keyring().generation(),
-            record.keyring().set_digest(),
-            replica,
-        )
-        .expect("a committed digest is a valid one");
-        let spelling = name.to_string();
-
-        let decoded = decode_control_object(
-            &self.bytes(store, &spelling).await,
-            &spelling,
-            &PurposeKey::derive(master_key, Purpose::ControlKeyring),
-        )
-        .unwrap_or_else(|error| {
-            panic!(
-                "{spelling:?} must open as a Keyring: {}",
-                every_link(&error)
+        // The Container is mapped by one of the live segments the records up
+        // to this one leave (spec: FM-15, KL-20).
+        let mut live = LiveKeyringSegments::default();
+        for number in 0..=record.generation().get() {
+            let generation = Generation::new(number).expect("a number below a head is one");
+            let earlier = self.record(store, generation, master_key).await;
+            live = live
+                .after(earlier.keyring())
+                .unwrap_or_else(|error| panic!("record {number} must apply: {error}"));
+        }
+        let mut found = None;
+        for segment in live.segments() {
+            let replica = ReplicaPosition::new(0, segment.replica_count())
+                .expect("a commitment declares at least one replica");
+            let name = ControlObjectName::keyring_replica(
+                segment.generation(),
+                segment.set_digest(),
+                replica,
             )
-        });
-        assert_eq!(decoded.kind, ControlObjectKind::Keyring);
+            .expect("a committed digest is a valid one");
+            let spelling = name.to_string();
 
-        let key_table = decode_keyring(&decoded.payload).unwrap_or_else(|error| {
-            panic!("{spelling:?} must decode as FM-17: {}", every_link(&error))
-        });
-        let element = key_table
-            .elements()
-            .iter()
-            .find(|element| element.container_id == container_id)
-            .unwrap_or_else(|| {
-                panic!("the committed Keyring must map Container {container_id} (spec: KL-7)")
+            let decoded = decode_control_object(
+                &self.bytes(store, &spelling).await,
+                &spelling,
+                &PurposeKey::derive(master_key, Purpose::ControlKeyring),
+            )
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{spelling:?} must open as a Keyring: {}",
+                    every_link(&error)
+                )
             });
+            assert_eq!(decoded.kind, ControlObjectKind::Keyring);
+
+            let key_table = decode_keyring(&decoded.payload).unwrap_or_else(|error| {
+                panic!("{spelling:?} must decode as FM-17: {}", every_link(&error))
+            });
+            found = key_table
+                .elements()
+                .iter()
+                .find(|element| element.container_id == container_id)
+                .copied();
+            if found.is_some() {
+                break;
+            }
+        }
+        let element = found.unwrap_or_else(|| {
+            panic!("the segment the record adds must map Container {container_id} (spec: KL-7)")
+        });
         let ContainerKeyStatus::Envelope(envelope) = element.key else {
             panic!("Container {container_id} was just committed, so its key is not lost");
         };
@@ -192,9 +209,9 @@ impl Library {
             )
         });
         assert_eq!(decoded.kind, ControlObjectKind::Journal);
-        decode_journal_record(&decoded.payload, decoded.generation).unwrap_or_else(|error| {
-            panic!("{spelling:?} must decode as FM-15: {}", every_link(&error))
-        })
+        decode_segmented_journal_record(&decoded.payload, decoded.generation).unwrap_or_else(
+            |error| panic!("{spelling:?} must decode as FM-15: {}", every_link(&error)),
+        )
     }
 }
 

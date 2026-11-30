@@ -2,8 +2,8 @@ use crate::container_summary::ContainerSummary;
 use crate::control_object_name::ControlObjectName;
 use crate::entry_location::EntryLocation;
 use crate::index_checkpoint::IndexCheckpoint;
-use crate::keyring_commitment::KeyringCommitment;
 use crate::library_name::LibraryName;
+use crate::live_keyring_segments::LiveKeyringSegments;
 
 mod new;
 
@@ -39,10 +39,10 @@ mod tests;
 /// (spec: FM-11, RV-3).
 ///
 /// `K` is what its checkpoint says about the Keyring, as on
-/// [`IndexCheckpoint`]: one whole Keyring tuple in the whole form, or the live
-/// Keyring segments a manifest names (spec: FM-16).
+/// [`IndexCheckpoint`]: the live Keyring segments, or the one whole Keyring
+/// tuple a whole-form Snapshot names (spec: FM-16).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnapshotContent<K = KeyringCommitment> {
+pub struct SnapshotContent<K = LiveKeyringSegments> {
     checkpoint: IndexCheckpoint<K>,
     adopted_from: Option<ControlObjectName>,
     containers: Vec<ContainerSummary>,

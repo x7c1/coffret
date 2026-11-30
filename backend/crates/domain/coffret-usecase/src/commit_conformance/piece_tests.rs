@@ -248,8 +248,15 @@ async fn adopting_a_manifest_keeps_its_pieces_and_a_whole_snapshot_none() {
         &name,
         ControlObjectKind::IndexSnapshot,
         &purpose_key(Purpose::ControlIndexSnapshot),
-        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
-            .expect("a Snapshot of a real catalog encodes"),
+        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(content.map_keyring(
+            |live| {
+                live.segments()
+                    .last()
+                    .expect("a committed Library has a live segment")
+                    .clone()
+            },
+        )))
+        .expect("a Snapshot of a real catalog encodes"),
     ))
     .expect("sealing under a real key must succeed");
     replace(&store, &name.to_string(), object.bytes().to_vec()).await;

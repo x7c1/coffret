@@ -39,6 +39,11 @@ impl fmt::Display for IndexError {
             Self::RenameRefused { element, rule } => {
                 write!(f, "rename {element} of the record is refused: {rule}")
             }
+            Self::KeyringSegmentsRefused { generation, .. } => write!(
+                f,
+                "the Keyring segments the Journal record at generation {generation} adds and \
+                 removes are refused"
+            ),
             // The path stays out of the message, and stays in the value: see
             // the variant.
             Self::UnrepresentablePath { operation, .. } => write!(

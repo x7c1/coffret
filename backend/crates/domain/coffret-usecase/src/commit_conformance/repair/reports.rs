@@ -6,7 +6,7 @@ use crate::commit_conformance::faulty_store::FaultyStore;
 use crate::commit_conformance::fixtures::{
     container_id, control_keys, policy, request, request_under,
 };
-use crate::commit_conformance::library::{lose_replica, replica_name, Library};
+use crate::commit_conformance::library::{added, lose_replica, replica_name, Library};
 use crate::commit_conformance::racing_store::RacingStore;
 use crate::error::Error;
 use crate::generations::generation;
@@ -30,7 +30,7 @@ pub async fn a_repair_before_a_lost_slot_is_still_reported(fixture: &CommitUnder
     let first = commit_batch(request(store, fixture.index(), &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     lose_replica(store, &committed, 1).await;
     for seed in [2, 3] {
@@ -81,7 +81,7 @@ pub async fn a_repair_before_the_rebases_ran_out_is_still_reported(fixture: &Com
     let first = commit_batch(request(store, fixture.index(), &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     lose_replica(store, &committed, 1).await;
     for seed in [2, 3] {
@@ -138,7 +138,7 @@ pub async fn a_repair_before_a_refused_record_is_still_reported(fixture: &Commit
     let first = commit_batch(request(store, fixture.index(), &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     lose_replica(store, &committed, 0).await;
     Library::upload_container(store, container_id(2)).await;

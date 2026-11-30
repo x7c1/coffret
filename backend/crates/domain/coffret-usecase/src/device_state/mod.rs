@@ -30,8 +30,14 @@ pub use device_time::DeviceTime;
 mod held_parcel;
 pub use held_parcel::HeldParcel;
 
+mod committed_envelopes;
+pub use committed_envelopes::CommittedEnvelopes;
+
 mod kept_envelope;
-pub use kept_envelope::{CommittedEnvelopes, KeptEnvelope};
+pub use kept_envelope::KeptEnvelope;
+
+mod verified_replica;
+pub use verified_replica::VerifiedReplica;
 
 mod kept_piece;
 pub use kept_piece::KeptPiece;

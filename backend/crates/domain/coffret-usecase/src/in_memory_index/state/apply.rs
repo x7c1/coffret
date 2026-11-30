@@ -27,7 +27,17 @@ impl State {
         }
         // Removals leave first: a path may pass from a replaced Container to
         // its replacement within one record (spec: EP-6).
-        let checkpoint = record.checkpoint();
+        let before = self
+            .checkpoint
+            .as_ref()
+            .map(|at| at.keyring().clone())
+            .unwrap_or_default();
+        let checkpoint = record.checkpoint_after(&before).map_err(|cause| {
+            IndexError::KeyringSegmentsRefused {
+                generation: record.generation(),
+                cause,
+            }
+        })?;
         let added: BTreeSet<ContainerId> = record
             .additions()
             .iter()
