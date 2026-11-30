@@ -19,10 +19,17 @@
 //! out in `large.rs`. Like the seed it takes no counts or sizes, and prints the
 //! folders to freeze on standard output. `large-million` is the same layout at
 //! about a million pages, for `make large-seed LARGE_FILES=1000000`.
+//!
+//! The last, `large-containers`, is a Library of a hundred and fifty thousand
+//! small photos to be synced, a Container each, laid out in `synced.rs`, for
+//! `make large-seed LARGE_FILES=150000`: the other large Libraries freeze
+//! their pages into Packs, and so hold far fewer Containers than files. It
+//! prints the top-level folders to map and sync, one per line.
 
 mod digits;
 mod large;
 mod seed;
+mod synced;
 
 use anyhow::{Context, Result};
 use clap::parser::ValueSource;
@@ -40,10 +47,12 @@ struct Args {
 
     /// What to generate: `benchmark`, the albums and the book the counts and
     /// sizes below describe; `seed`, the varied Library `make local` serves;
-    /// `large`, the hundred thousand files `make large-seed` carries in; or
+    /// `large`, the hundred thousand files `make large-seed` carries in;
     /// `large-million`, the million files `make large-seed LARGE_FILES=1000000`
-    /// carries in. The last three take none of the counts and sizes, and refuse them where
-    /// they are given
+    /// carries in; or `large-containers`, the hundred and fifty thousand files
+    /// `make large-seed LARGE_FILES=150000` syncs, a Container each. All but
+    /// the first take none of the counts and sizes, and refuse them where they
+    /// are given
     #[arg(long, value_enum, default_value_t = Scenario::Benchmark)]
     scenario: Scenario,
 
@@ -70,6 +79,7 @@ enum Scenario {
     Seed,
     Large,
     LargeMillion,
+    LargeContainers,
 }
 
 const PHOTOS_PER_ALBUM: usize = 100;
@@ -146,6 +156,7 @@ where
                     match args.scenario {
                         Scenario::Large => "large",
                         Scenario::LargeMillion => "large-million",
+                        Scenario::LargeContainers => "large-containers",
                         _ => "seed",
                     }
                 ),
@@ -188,6 +199,20 @@ fn main() -> Result<()> {
                 "generated the large Library: {} books of {} pages, under {}",
                 large.books.len(),
                 large.files(),
+                args.out.display()
+            );
+            Ok(())
+        }
+        Scenario::LargeContainers => {
+            let synced = synced::layout();
+            synced::write(&args.out, &synced)?;
+            for unit in &synced.sync_units {
+                println!("{unit}");
+            }
+            eprintln!(
+                "generated the synced Library: {} albums of {} photos, under {}",
+                synced.albums.len(),
+                synced.files(),
                 args.out.display()
             );
             Ok(())
@@ -476,7 +501,7 @@ mod tests {
 
     #[test]
     fn the_seed_and_the_large_library_refuse_the_benchmarks_counts_and_sizes() {
-        for scenario in ["seed", "large", "large-million"] {
+        for scenario in ["seed", "large", "large-million", "large-containers"] {
             for flag in [
                 "--photos=5",
                 "--pages=5",

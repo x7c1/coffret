@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
 #
 # A Library of about a hundred thousand files, or of about a million, and the
-# measurements a filter for the explorer would rest on, taken against it.
+# measurements a filter for the explorer would rest on, taken against it; and
+# what a change to such a Library transfers to Storage.
 #
 #   scripts/large.sh seed <minio-port>
 #   scripts/large.sh measure <port> <web-port> <minio-port>
+#   scripts/large.sh transfer <minio-port>
 #   scripts/large.sh down
 #   scripts/large.sh reset
 #
 # Two variables choose which Library and which measurements:
 #
-#   LARGE_FILES    100000 (the default) or 1000000: the size of the Library.
-#                  Each size is a Library of its own, in a directory of its
-#                  own (.tmp/large/ and .tmp/large-million/), with a MinIO
-#                  container of its own, so the two never mix and either can
-#                  be kept while the other is made or removed. Every command
-#                  works on the one LARGE_FILES names.
+#   LARGE_FILES    100000 (the default), 1000000 or 150000: the Library.
+#                  100000 and 1000000 are books frozen into Packs; 150000 is
+#                  small photos synced, a Container each, for the commit's
+#                  Keyring transfer to be measured against a Library of that
+#                  many Containers. Each is a Library of its own, in a
+#                  directory of its own (.tmp/large/, .tmp/large-million/ and
+#                  .tmp/large-containers/), with a MinIO container of its own,
+#                  so they never mix and any can be kept while another is made
+#                  or removed. Every command works on the one LARGE_FILES
+#                  names.
 #   LARGE_MEASURE  all (the default) or filter: `filter` takes the
 #                  measurements of the filter alone (1 to 3 below) and leaves
 #                  out the browser's (4 and 5), so it runs where no browser
@@ -30,8 +36,12 @@
 # are what a device holds. The freezes run one series, author, magazine year
 # or archive collection at a time (the loose scans in one), in an order
 # mixing the parts, and each commits at its own moment, which is what spreads
-# the Library's deposit times. Where the Library
-# is seeded already, `seed` says so and does nothing.
+# the Library's deposit times. With LARGE_FILES=150000 it fills it with the
+# `large-containers` scenario instead
+# (backend/crates/apps/coffret-fixtures/src/synced.rs): a hundred and fifty
+# thousand tiny photos, a top-level folder a year, each year mapped and synced
+# in its own run, so that every photo is a Container of its own. Where the
+# Library is seeded already, `seed` says so and does nothing.
 #
 # `measure` takes the measurements and prints them as one report:
 #
@@ -56,7 +66,14 @@
 # them again when it is done, however it ends. The report is also left in
 # report.txt in the Library's directory.
 #
-# `down` stops whatever an interrupted `seed` or `measure` left running and
+# `transfer` adds one book to the Library and measures what that change
+# transfers: what the commit wrote, the Keyring among it; what the checkpoint
+# that follows wrote; and how long a new device takes to join and catch up —
+# each beside the total it is to be compared with. scripts/lib/large-transfer.sh
+# is where it is, and says how.
+#
+# `down` stops whatever an interrupted `seed`, `measure` or `transfer` left
+# running and
 # keeps the Library, and `reset` is `down`, then the Library's directory
 # removed.
 #
@@ -71,6 +88,7 @@
 #   minio-port    the port MinIO was published on when the Library was created,
 #                 which its settings name as the endpoint
 #   freeze-units  the folders the seed freezes, one per line, in order
+#                 (sync-units, the top-level folders it syncs, for 150000)
 #   seeded        there once the seed has finished; it holds how many seconds
 #                 the seed took
 #   largest-folder  the folder with the most rows, as `coffret-measure` found
@@ -78,6 +96,8 @@
 #   playwright/   Playwright's own traces and failure shots from `measure`
 #   filter-answer.json  the last answer of `GET /api/filter` `measure` read
 #   report.txt    the last report `measure` printed
+#   transfer/     what `transfer` keeps: the listings of the bucket it took
+#                 and the last report it printed, transfer/report.txt
 #
 # The Passphrase is fixed and in the clear, for the reason scripts/local.sh
 # gives for its own: the Library holds nothing but generated pictures, in a
@@ -97,6 +117,7 @@ source "$ROOT/scripts/lib/minio.sh"
 usage() {
   echo "usage: scripts/large.sh seed <minio-port>
        scripts/large.sh measure <port> <web-port> <minio-port>
+       scripts/large.sh transfer <minio-port>
        scripts/large.sh down | scripts/large.sh reset" >&2
   exit 2
 }
@@ -112,7 +133,7 @@ PORT=""
 WEB_PORT=""
 MINIO_PORT=""
 case "$COMMAND" in
-  seed)
+  seed | transfer)
     [ $# -eq 2 ] || usage
     MINIO_PORT="$2"
     ;;
@@ -131,13 +152,15 @@ case "$COMMAND" in
 esac
 readonly PORT WEB_PORT MINIO_PORT
 
-# Which Library: its directory, the scenario that fills it, its container, and
-# what to add to a `make` command to name it again.
+# Which Library: its directory, the scenario that fills it and how the seed
+# carries it in (`freeze` or `sync`), its container, and what to add to a
+# `make` command to name it again.
 FILES="${LARGE_FILES:-100000}"
 case "$FILES" in
   100000)
     WORK="$ROOT/.tmp/large"
     SCENARIO="large"
+    CARRY="freeze"
     DEFAULT_CONTAINER="coffret-minio-large"
     SIZE="a hundred thousand files"
     NAMED=""
@@ -145,16 +168,25 @@ case "$FILES" in
   1000000)
     WORK="$ROOT/.tmp/large-million"
     SCENARIO="large-million"
+    CARRY="freeze"
     DEFAULT_CONTAINER="coffret-minio-large-million"
     SIZE="a million files"
     NAMED=" LARGE_FILES=1000000"
     ;;
+  150000)
+    WORK="$ROOT/.tmp/large-containers"
+    SCENARIO="large-containers"
+    CARRY="sync"
+    DEFAULT_CONTAINER="coffret-minio-large-containers"
+    SIZE="a hundred and fifty thousand files, a Container each"
+    NAMED=" LARGE_FILES=150000"
+    ;;
   *)
-    fail "LARGE_FILES is $FILES; it is 100000 (the default) or 1000000, the two Libraries
-the fixture generator lays out."
+    fail "LARGE_FILES is $FILES; it is 100000 (the default), 1000000 or 150000, the three
+Libraries the fixture generator lays out."
     ;;
 esac
-readonly FILES WORK SCENARIO SIZE NAMED
+readonly FILES WORK SCENARIO CARRY SIZE NAMED
 
 MEASURING="${LARGE_MEASURE:-all}"
 case "$MEASURING" in
@@ -174,7 +206,7 @@ readonly RUN_DIR="$WORK/run"
 readonly SEEDED="$WORK/seeded"
 readonly SEED_LOG="$LOG_DIR/seed.log"
 readonly SEEDED_PORT="$WORK/minio-port"
-readonly UNITS="$WORK/freeze-units"
+readonly UNITS="$WORK/$CARRY-units"
 readonly REPORT="$WORK/report.txt"
 readonly FILTER_ANSWER="$WORK/filter-answer.json"
 readonly LARGEST="$WORK/largest-folder"
@@ -230,6 +262,8 @@ container_is_ours() {
   [ "$mounted" = "$DATA" ]
 }
 
+# Any arguments go to `docker run` ahead of the image, as minio_run takes
+# them.
 start_minio() {
   if [ -n "$(container_state)" ]; then
     container_is_ours ||
@@ -244,7 +278,8 @@ COFFRET_LARGE_MINIO_CONTAINER to another name."
   minio_run "$CONTAINER" "$MINIO_PORT" "$ACCESS_KEY" "$SECRET_KEY" \
     --user "$(id -u):$(id -g)" \
     --env "HOME=/tmp" \
-    --volume "$DATA:$MINIO_DATA_IN_CONTAINER" ||
+    --volume "$DATA:$MINIO_DATA_IN_CONTAINER" \
+    "$@" ||
     fail "MinIO could not be started, and the line above is docker's own account of why."
   minio_await "$CONTAINER" "$MINIO_PORT" "$STARTUP_TIMEOUT_SECONDS" ||
     fail "MinIO did not become healthy within ${STARTUP_TIMEOUT_SECONDS}s, and its own output is above."
@@ -291,7 +326,7 @@ seed() {
   need docker curl cargo
   if [ -e "$SEEDED" ]; then
     echo "The large Library under $WORK is seeded already ($(cat "$SEEDED")s, when it was)."
-    echo "\`make large-measure$NAMED\` measures it; \`make large-reset$NAMED\` removes it."
+    echo "\`make large-measure$NAMED\` and \`make large-transfer$NAMED\` measure it; \`make large-reset$NAMED\` removes it."
     return 0
   fi
   if [ -e "$WORK" ]; then
@@ -326,19 +361,34 @@ seed() {
   echo "Generating what goes in it: $SIZE."
   "$FIXTURES" --scenario "$SCENARIO" --out "$FOLDERS" >"$UNITS"
 
-  for dir in "$FOLDERS"/*/; do
-    dir="${dir%/}"
-    run_cli map --library "$LIBRARY" --prefix "$(basename "$dir")" "$dir"
-  done
-
   total="$(grep -c . "$UNITS")"
-  while IFS= read -r unit <&3; do
-    [ -n "$unit" ] || continue
-    run_cli freeze --library "$LIBRARY" --under "$unit" --passphrase-stdin
-    units=$((units + 1))
-    printf '\rFroze %d of %d folders into Packs (%ds so far).' \
-      "$units" "$total" "$(($(date +%s) - started))"
-  done 3<"$UNITS"
+  case "$CARRY" in
+    freeze)
+      for dir in "$FOLDERS"/*/; do
+        dir="${dir%/}"
+        run_cli map --library "$LIBRARY" --prefix "$(basename "$dir")" "$dir"
+      done
+      while IFS= read -r unit <&3; do
+        [ -n "$unit" ] || continue
+        run_cli freeze --library "$LIBRARY" --under "$unit" --passphrase-stdin
+        units=$((units + 1))
+        printf '\rFroze %d of %d folders into Packs (%ds so far).' \
+          "$units" "$total" "$(($(date +%s) - started))"
+      done 3<"$UNITS"
+      ;;
+    sync)
+      # A top-level folder mapped and synced at a time: each sync carries in
+      # every mapped folder, so the ones before have nothing left to carry.
+      while IFS= read -r unit <&3; do
+        [ -n "$unit" ] || continue
+        run_cli map --library "$LIBRARY" --prefix "$unit" "$FOLDERS/$unit"
+        run_cli sync --library "$LIBRARY" --passphrase-stdin
+        units=$((units + 1))
+        printf '\rSynced %d of %d folders, a Container a file (%ds so far).' \
+          "$units" "$total" "$(($(date +%s) - started))"
+      done 3<"$UNITS"
+      ;;
+  esac
   echo
 
   echo "$(($(date +%s) - started))" >"$SEEDED"
@@ -530,9 +580,13 @@ reset() {
   echo "Removed $WORK; the next \`make large-seed$NAMED\` seeds a fresh Library."
 }
 
+# shellcheck source=scripts/lib/large-transfer.sh
+source "$ROOT/scripts/lib/large-transfer.sh"
+
 case "$COMMAND" in
   seed) seed ;;
   measure) measure ;;
+  transfer) transfer ;;
   down) down ;;
   reset) reset ;;
 esac

@@ -51,18 +51,22 @@ LOCAL_PORT ?= 8797
 LOCAL_WEB_PORT ?= 5183
 LOCAL_MINIO_PORT ?= 19030
 
-# The three loopback ports `large-seed` and `large-measure` bind, apart from
+# The three loopback ports `large-seed`, `large-measure` and `large-transfer`
+# bind (`large-seed` and `large-transfer` MinIO's alone), apart from
 # `local`'s, `dev`'s and `e2e-it`'s, so that `make local` can stay up beside
 # them. MinIO's port is written into the large Library's settings when it is
-# seeded, so a later `large-measure` has to be given the same one.
+# seeded, so a later `large-measure` or `large-transfer` has to be given the
+# same one.
 LARGE_PORT ?= 8807
 LARGE_WEB_PORT ?= 5193
 LARGE_MINIO_PORT ?= 19040
 
 # Which large Library the large-* targets work on, and what large-measure
-# takes. LARGE_FILES is 100000 (the default) or 1000000, each a Library of its
-# own under .tmp/large/ or .tmp/large-million/; LARGE_MEASURE is all (the
-# default) or filter, the filter's measurements alone, with no browser.
+# takes. LARGE_FILES is 100000 (the default) or 1000000, books frozen into
+# Packs, or 150000, small files synced a Container each; each is a Library of
+# its own under .tmp/large/, .tmp/large-million/ or .tmp/large-containers/.
+# LARGE_MEASURE is all (the default) or filter, the filter's measurements
+# alone, with no browser.
 LARGE_FILES ?= 100000
 LARGE_MEASURE ?= all
 
@@ -734,14 +738,16 @@ local-down:
 local-reset:
 	./scripts/local.sh reset
 
-## large-seed: create a Library of about a hundred thousand tiny files on a local MinIO (Docker) under .tmp/large/ (LARGE_FILES=1000000: a million, under .tmp/large-million/), to measure the explorer against; does nothing where it is seeded already
+## large-seed: create a Library of about a hundred thousand tiny files on a local MinIO (Docker) under .tmp/large/ (LARGE_FILES=1000000: a million, under .tmp/large-million/; LARGE_FILES=150000: a hundred and fifty thousand synced a Container each, under .tmp/large-containers/), to measure the explorer and the transfer against; does nothing where it is seeded already
 #
 # The same machinery as `local` — MinIO in a container, a device state under
 # .tmp/, a fixed Passphrase — over a Library of its own, filled by
 # `coffret-fixtures --scenario large` (`large-million` with LARGE_FILES=1000000)
-# and frozen into Packs one series, author or year at a time, so that `local`'s Library is not disturbed. MinIO is
-# stopped again once the seed is done. Not part of `check`: it needs Docker,
-# and takes some minutes (docs/guides/environments.md says how many).
+# and frozen into Packs one series, author or year at a time, so that `local`'s Library is not disturbed.
+# With LARGE_FILES=150000, `--scenario large-containers`, synced a year at a
+# time, a Container a file. MinIO is stopped again once the seed is done.
+# Not part of `check`: it needs Docker, and takes some minutes
+# (docs/guides/environments.md says how many).
 .PHONY: large-seed
 large-seed:
 	LARGE_FILES=$(LARGE_FILES) ./scripts/large.sh seed $(LARGE_MINIO_PORT)
@@ -758,12 +764,22 @@ large-measure:
 	LARGE_FILES=$(LARGE_FILES) LARGE_MEASURE=$(LARGE_MEASURE) \
 		./scripts/large.sh measure $(LARGE_PORT) $(LARGE_WEB_PORT) $(LARGE_MINIO_PORT)
 
-## large-down: stop anything large-seed or large-measure left running, keeping the Library under .tmp/large/ (or .tmp/large-million/ with LARGE_FILES=1000000)
+## large-transfer: against the Library large-seed made, add one book and report what its commit wrote (the Keyring among it, beside the live Keyring), what the checkpoint after it wrote (beside the current Snapshot), and how long a new device takes to join, with the bytes it read
+#
+# Opt-in, a target of its own rather than part of large-measure: it changes
+# the Library, pruning it and adding a book under Added/ every run. Starts
+# MinIO, lists the bucket before and after each step, and stops MinIO when it
+# is done. Not part of `check`: it needs Docker.
+.PHONY: large-transfer
+large-transfer:
+	LARGE_FILES=$(LARGE_FILES) ./scripts/large.sh transfer $(LARGE_MINIO_PORT)
+
+## large-down: stop anything large-seed, large-measure or large-transfer left running, keeping the Library under .tmp/large/ (or the one LARGE_FILES names)
 .PHONY: large-down
 large-down:
 	LARGE_FILES=$(LARGE_FILES) ./scripts/large.sh down
 
-## large-reset: stop anything large-seed or large-measure left running, and remove .tmp/large/ (or .tmp/large-million/ with LARGE_FILES=1000000)
+## large-reset: stop anything large-seed, large-measure or large-transfer left running, and remove .tmp/large/ (or the Library LARGE_FILES names)
 .PHONY: large-reset
 large-reset:
 	LARGE_FILES=$(LARGE_FILES) ./scripts/large.sh reset
