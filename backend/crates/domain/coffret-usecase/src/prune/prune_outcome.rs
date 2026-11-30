@@ -7,7 +7,7 @@ use crate::prune::unremoved_snapshot_object::UnremovedSnapshotObject;
 /// What a prune did.
 ///
 /// What it rested on, and what it removed: Journal records, the replicas of
-/// the Keyring generations older than the one the Snapshot records, the
+/// the Keyring generations the Snapshot's live segments superseded, the
 /// ordinary Snapshots older than it, and the pieces it does not list. A run
 /// that removed nothing — the Library's Journal holds only its head, or a
 /// prune a moment earlier took the rest — is an ordinary success, and every
@@ -40,8 +40,9 @@ pub struct PruneOutcome {
     /// Those it did remove stay removed, and the next prune takes these.
     pub unremoved: Vec<UnremovedRecord>,
     /// The replicas of superseded Keyring generations this run moved to the
-    /// trash, in name order: every one older than the generation the Snapshot
-    /// records (spec: KL-18).
+    /// trash, in name order: every one of a generation up to the newest live
+    /// segment the Snapshot records, other than the live segments themselves
+    /// (spec: KL-18).
     ///
     /// Empty where any eligible record was left in place, since a generation
     /// goes only after the records that selected it.

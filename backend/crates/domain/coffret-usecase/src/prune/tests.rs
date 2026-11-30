@@ -6,9 +6,10 @@
 //! otherwise replay. What a case asserts about Storage is read off its listing
 //! afterwards, by name, because what `prune` promises is which objects are
 //! still there: every one but the eligible Journal records, the replicas of
-//! the Keyring generations older than the one the Snapshot records, the older
+//! the Keyring generations the Snapshot's live segments superseded, the older
 //! Snapshots, and the pieces the Snapshot does not list. The pieces have cases
-//! of their own, in `snapshot_tests`.
+//! of their own, in `snapshot_tests`, and a Keyring of several live segments
+//! has its own, in `segment_tests`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -175,7 +176,10 @@ fn replicas_of(names: &BTreeSet<String>, generation: Generation) -> BTreeSet<Str
 
 /// The names in `names` of the Keyring replicas whose generation `keep` says
 /// yes to.
-fn replicas_where(names: &BTreeSet<String>, keep: impl Fn(Generation) -> bool) -> BTreeSet<String> {
+pub(super) fn replicas_where(
+    names: &BTreeSet<String>,
+    keep: impl Fn(Generation) -> bool,
+) -> BTreeSet<String> {
     names
         .iter()
         .filter(|name| {
@@ -189,7 +193,7 @@ fn replicas_where(names: &BTreeSet<String>, keep: impl Fn(Generation) -> bool) -
 }
 
 /// The names of the replicas an outcome says it trashed.
-fn trashed(outcome: &PruneOutcome) -> BTreeSet<String> {
+pub(super) fn trashed(outcome: &PruneOutcome) -> BTreeSet<String> {
     outcome
         .removed_replicas
         .iter()
@@ -223,7 +227,7 @@ pub(super) async fn checkpoint(index: &dyn Index) -> IndexCheckpoint {
 }
 
 /// How many current Entries a catalog holds.
-async fn entries(index: &dyn Index) -> usize {
+pub(super) async fn entries(index: &dyn Index) -> usize {
     index
         .entries_under(None)
         .await
@@ -232,14 +236,22 @@ async fn entries(index: &dyn Index) -> usize {
 }
 
 /// Runs a prune that has to succeed.
-async fn pruned(store: &dyn ObjectStore, index: &dyn Index, keys: &LibraryKeys) -> PruneOutcome {
+pub(super) async fn pruned(
+    store: &dyn ObjectStore,
+    index: &dyn Index,
+    keys: &LibraryKeys,
+) -> PruneOutcome {
     prune_journal(request(store, index, keys))
         .await
         .unwrap_or_else(|error| panic!("the prune must succeed: {error}"))
 }
 
 /// Runs a prune that has to be refused, and hands back why.
-async fn refused(store: &dyn ObjectStore, index: &dyn Index, keys: &LibraryKeys) -> PruneRefusal {
+pub(super) async fn refused(
+    store: &dyn ObjectStore,
+    index: &dyn Index,
+    keys: &LibraryKeys,
+) -> PruneRefusal {
     match prune_journal(request(store, index, keys)).await {
         Err(PruneError::Refused(refusal)) => *refusal,
         other => panic!("expected the prune to be refused, got {other:?}"),
@@ -971,12 +983,12 @@ async fn a_lost_candidate_goes_with_its_superseded_generation() {
     }
 }
 
-// KL-18: only generations older than the Snapshot's go. A set named past the
-// head — a candidate a commit is writing right now, or one a prepared Master
-// Key epoch wrote ahead of its activation — is no superseded generation of
-// this epoch, and stays.
+// KL-18: only generations at or below the newest live segment go. A set named
+// past it — a candidate a commit is writing right now, or one a prepared
+// Master Key epoch wrote ahead of its activation — is no superseded generation
+// of this epoch, and stays.
 #[tokio::test]
-async fn a_set_past_the_head_stays() {
+async fn a_set_past_the_newest_live_segment_stays() {
     let keys = keys();
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();

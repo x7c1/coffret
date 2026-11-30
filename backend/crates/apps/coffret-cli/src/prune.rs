@@ -1,5 +1,5 @@
 //! Removing the Journal records the Snapshot of the Library's head covers, the
-//! Keyring generations older than the one it records, the older checkpoints,
+//! Keyring generations its live segments superseded, the older checkpoints,
 //! and the pieces it does not list.
 
 use coffret_device::{run_prune, PruneOutcome, Redacted};
