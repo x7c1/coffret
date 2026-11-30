@@ -22,10 +22,10 @@
 //!
 //! The whole forms are a whole Snapshot, which checkpoints wrote before
 //! manifests and a reader still takes, and a record naming one Keyring tuple,
-//! which every device still writes. Their encoders and decoders sit in
-//! modules of their own ([`index_snapshot`], and `journal_record`'s
-//! `whole_keyring`), so that once no Library needs reading in them they go in
-//! one piece.
+//! which commits wrote before segments and a reader still takes. Their
+//! encoders and decoders sit in modules of their own ([`index_snapshot`], and
+//! `journal_record`'s `whole_keyring`), so that once no Library needs reading
+//! in them they go in one piece.
 //!
 //! What those schemas share sits here as well: the map a Container is recorded
 //! with, which an addition and a Snapshot's `containers` element spell

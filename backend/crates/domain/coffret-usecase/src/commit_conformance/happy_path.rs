@@ -3,7 +3,7 @@ use coffret_model::{ContainerKind, Generation};
 use crate::commit::{commit_batch, CheckpointOutcome, PreparedBatch};
 use crate::commit_conformance::commit_under_test::CommitUnderTest;
 use crate::commit_conformance::fixtures::{container_id, control_keys, path, prepared, request};
-use crate::commit_conformance::library::{mapped, Library};
+use crate::commit_conformance::library::{added, mapped, Library};
 use crate::generations::generation;
 
 /// CP-10: a commit makes the batch the Library's current state (spec: CP-1).
@@ -46,13 +46,19 @@ pub async fn a_commit_makes_the_batch_the_current_state(fixture: &CommitUnderTes
         "the record on Storage is the one the commit reported",
     );
 
-    let keyring = library.keyring(store, outcome.record.keyring()).await;
+    let keyring = library.key_table(store, generation(1)).await;
     assert_eq!(
         mapped(&keyring),
         vec![container_id(1), container_id(2)],
         "the committed Keyring maps every current Container and no other (spec: KL-7)",
     );
-    assert_eq!(outcome.record.keyring().generation(), generation(1));
+    let segment = added(&outcome.record);
+    assert_eq!(segment.generation(), generation(1));
+    assert_eq!(
+        mapped(&library.keyring(store, segment).await),
+        vec![container_id(1), container_id(2)],
+        "the segment the commit adds holds the Containers it adds (spec: FM-15, KL-20)",
+    );
 
     for (text, held_by) in [
         ("albums/a.jpg", container_id(1)),
@@ -72,7 +78,11 @@ pub async fn a_commit_makes_the_batch_the_current_state(fixture: &CommitUnderTes
         .expect("reading the checkpoint must succeed")
         .expect("a committed device stands at a committed state");
     assert_eq!(checkpoint.head_generation(), generation(1));
-    assert_eq!(checkpoint.keyring(), outcome.record.keyring());
+    assert_eq!(
+        checkpoint.keyring(),
+        &library.live(store, generation(1)).await.0,
+        "the Index stands on the live segments the records leave (spec: KL-20)",
+    );
 }
 
 /// CP-8, KL-10: a removal leaves the current set, and its object is trashed.
@@ -124,16 +134,22 @@ pub async fn a_removal_leaves_the_current_set_and_is_trashed(fixture: &CommitUnd
     assert!(library.holds_container(container_id(2)));
     assert!(library.holds_container(container_id(3)));
 
-    let keyring = library.keyring(store, outcome.record.keyring()).await;
+    let keyring = library.key_table(store, generation(2)).await;
     assert_eq!(
         mapped(&keyring),
         vec![container_id(2), container_id(3)],
-        "the next generation covers (current - removals) union additions (spec: CP-8)",
+        "the live segments cover (current - removals) union additions (spec: CP-8, KL-20)",
+    );
+    let segment = added(&outcome.record);
+    assert_eq!(
+        segment.generation(),
+        generation(2),
+        "each commit adds a segment of its own (spec: KL-9, KL-10)",
     );
     assert_eq!(
-        outcome.record.keyring().generation(),
-        generation(2),
-        "each commit prepares a generation of its own (spec: KL-9, KL-10)",
+        mapped(&library.keyring(store, segment).await),
+        vec![container_id(3)],
+        "the segment holds only what the commit added (spec: FM-15)",
     );
 
     let moved = index

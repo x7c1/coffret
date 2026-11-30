@@ -14,16 +14,19 @@
 //!    be current, and the post-commit Entry set has to satisfy the Entry Path
 //!    uniqueness a commit rests on; a batch that fails either is refused before
 //!    anything is written (spec: CP-18, EP-6).
-//! 3. **Examine and repair the committed Keyring.** Read every position the
-//!    committed commitment declares, rewrite the ones that are absent or do not
+//! 3. **Check and repair the live Keyring segments.** Confirm from the
+//!    control-object listing that every replica of every live segment is
+//!    present, reading only the ones whose listed digest is not the one this
+//!    device verified them under, rewrite the ones that are absent or do not
 //!    read back valid from one that does, and confirm each rewrite by reading it
-//!    back. A committed set that has lost replicas must be complete again before
+//!    back. A segment that has lost replicas must be complete again before
 //!    another write, and a repair that cannot complete refuses the commit
 //!    outright (spec: KL-11, KL-13, KL-14, KL-16).
-//! 4. **Pre-replicate the Keyring.** Build the next generation over exactly the
-//!    post-commit Container set, write every replica, and read every one of
-//!    them back: no commit happens until that candidate set is complete
-//!    (spec: CP-8, CP-9, KL-2, KL-14).
+//! 4. **Pre-replicate the Keyring.** Build the segment holding the Containers
+//!    the batch adds — and any segment that replaces a lost, mostly stale, or
+//!    small one — write every replica, and read every one of them back: no
+//!    commit happens until each is complete (spec: CP-8, CP-9, KL-2, KL-14,
+//!    KL-20).
 //! 5. **Commit.** Reserve the two slots the new record carries, re-read the
 //!    head, and consume the commit slot that head carries with the Journal
 //!    record. Creating that object is the batch's commit point
@@ -101,6 +104,9 @@ pub use commit_policy::CommitPolicy;
 mod commit_request;
 pub use commit_request::CommitRequest;
 
+mod segment_policy;
+pub use segment_policy::SegmentPolicy;
+
 // How far one attempt has got, in the objects it stores — reported as each
 // replica of the candidate lands and once the record has (spec: CP-8, CP-2).
 mod committing;
@@ -123,9 +129,8 @@ mod control_object;
 // alike, and `prune` removes only the first (spec: CK-6, FM-12).
 pub(crate) use control_object::fetch_header;
 
-// Reading the pieces a manifest lists, and the one Keyring tuple a Snapshot of
-// either form is held to (spec: FM-16). One piece at a time is also what
-// `prune`'s gate reads the checkpoint it rests on with (spec: CK-5).
+// Reading the pieces a manifest lists (spec: FM-16). One piece at a time is
+// also what `prune`'s gate reads the checkpoint it rests on with (spec: CK-5).
 mod manifest_pieces;
 pub(crate) use manifest_pieces::read_piece;
 
@@ -144,6 +149,7 @@ pub(crate) use piece_listing::PieceListing;
 
 // Writing the pieces a checkpoint's manifest is about to name (spec: FM-16).
 mod piece_writer;
+pub(crate) use piece_writer::moved_past;
 
 // The name a rename leaves an Entry, which a batch's pending changes act on.
 // It is the crate's rather than the commit's, because a materialization record
@@ -173,7 +179,7 @@ mod keyring;
 // exit or the commit's examination says it, so that one run says one word about
 // one set (spec: KL-5, KL-15).
 pub use keyring::ShortKeyring;
-pub(crate) use keyring::{read_committed, shortfall, ShortReport};
+pub(crate) use keyring::{read_committed, shortfall, LiveTables, ShortReport};
 
 // Keeping the envelopes of the committed Keyring on the device, so that a fetch
 // opens a Container without reading the Keyring (spec: KL-19).

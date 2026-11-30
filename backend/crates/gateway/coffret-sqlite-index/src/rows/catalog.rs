@@ -76,13 +76,15 @@ pub(crate) fn entry_location(row: &Row<'_>) -> IndexResult<EntryLocation> {
     })
 }
 
-/// The single row of `checkpoint`, and the checkpoint object it was adopted
-/// from.
+/// The single row of `checkpoint`, with no Keyring yet, and the checkpoint
+/// object it was adopted from.
+///
+/// The live Keyring segments are rows of a table of their own
+/// ([`keyring_segment`]), which the caller reads beside it.
 pub(crate) fn checkpoint(
     row: &Row<'_>,
-) -> IndexResult<(IndexCheckpoint, Option<ControlObjectName>)> {
+) -> IndexResult<(IndexCheckpoint<()>, Option<ControlObjectName>)> {
     const OPERATION: &str = "reading the checkpoint";
-    let replica_count = integer(row, "keyring_replica_count", OPERATION)?;
     // Whether the two generations stand in an order a commit produces is CK-1's
     // rule and the checkpoint's own, so a row that says otherwise makes the
     // catalog unreadable rather than becoming a checkpoint no head ever had.
@@ -94,19 +96,7 @@ pub(crate) fn checkpoint(
         Generation::new(from_integer(row, "journal_generation", OPERATION)?)
             .map_err(unreadable_model(OPERATION))?,
         optional_text(row, "next_commit_slot", OPERATION)?,
-        KeyringCommitment::new(
-            Generation::new(from_integer(row, "keyring_generation", OPERATION)?)
-                .map_err(unreadable_model(OPERATION))?,
-            u16::try_from(replica_count).map_err(|_| {
-                unreadable(
-                    OPERATION,
-                    "Keyring replica count",
-                    replica_count.to_string(),
-                )
-            })?,
-            &text(row, "keyring_set_digest", OPERATION)?,
-        )
-        .map_err(unreadable_model(OPERATION))?,
+        (),
     )
     .map_err(unreadable_model(OPERATION))?;
     let adopted_from = optional_text(row, "adopted_snapshot", OPERATION)?
@@ -115,6 +105,26 @@ pub(crate) fn checkpoint(
         .map_err(unreadable_model(OPERATION))?;
 
     Ok((checkpoint, adopted_from))
+}
+
+/// One row of `keyring_segments`: a live Keyring segment's adoption tuple
+/// (spec: KL-20).
+pub(crate) fn keyring_segment(row: &Row<'_>) -> IndexResult<KeyringCommitment> {
+    const OPERATION: &str = "reading the live Keyring segments";
+    let replica_count = integer(row, "replica_count", OPERATION)?;
+    KeyringCommitment::new(
+        Generation::new(from_integer(row, "generation", OPERATION)?)
+            .map_err(unreadable_model(OPERATION))?,
+        u16::try_from(replica_count).map_err(|_| {
+            unreadable(
+                OPERATION,
+                "Keyring replica count",
+                replica_count.to_string(),
+            )
+        })?,
+        &text(row, "set_digest", OPERATION)?,
+    )
+    .map_err(unreadable_model(OPERATION))
 }
 
 /// The `library_name` column of the checkpoint row (spec: FM-15, FM-16).

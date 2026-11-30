@@ -28,6 +28,7 @@ pub(super) fn upgrade(connection: &mut Connection) -> IndexResult<()> {
         found => return Err(unsupported(found)),
     }
     add_the_tables(&transaction)?;
+    super::segments::move_the_keyring(&transaction)?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(classify("stamping the Index file's schema version"))?;

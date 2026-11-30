@@ -51,16 +51,6 @@ pub enum ControlObjectFault {
     /// it is consumed (spec: CP-2, CP-15). An identifier there was minted by
     /// some other Storage, and this one cannot create under it.
     MintedCommitSlot,
-    /// It is a Snapshot of the head its name is for, and its live Keyring is
-    /// not one segment, where the head's record names one Keyring tuple
-    /// (spec: CK-3, FM-15, FM-16).
-    ///
-    /// A Snapshot of that head depends on that one tuple, so one naming more
-    /// segments, or none, is not that head's checkpoint.
-    KeyringSegments {
-        /// How many live Keyring segments it names.
-        count: usize,
-    },
 }
 
 impl fmt::Display for ControlObjectFault {
@@ -83,10 +73,6 @@ impl fmt::Display for ControlObjectFault {
             Self::MintedCommitSlot => f.write_str(
                 "it carries a minted identifier as its commit slot, and this Storage \
                  identifies objects by name",
-            ),
-            Self::KeyringSegments { count } => write!(
-                f,
-                "it names {count} live Keyring segments, and its head's record one Keyring tuple"
             ),
         }
     }
@@ -114,9 +100,6 @@ impl Redacted for ControlObjectFault {
             }
             Self::NoCommitSlot => "Control::NoCommitSlot".to_owned(),
             Self::MintedCommitSlot => "Control::MintedCommitSlot".to_owned(),
-            Self::KeyringSegments { count } => {
-                format!("Control::KeyringSegments(count={count})")
-            }
         }
     }
 }

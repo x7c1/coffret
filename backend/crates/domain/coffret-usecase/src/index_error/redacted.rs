@@ -38,6 +38,10 @@ impl Redacted for IndexError {
                 "Index::RenameRefused(element={element}, rule={})",
                 rule.redacted()
             ),
+            Self::KeyringSegmentsRefused { generation, cause } => format!(
+                "Index::KeyringSegmentsRefused(generation={generation}, cause={})",
+                cause.redacted()
+            ),
             Self::UnrepresentablePath { operation, .. } => {
                 format!("Index::UnrepresentablePath(operation={operation})")
             }

@@ -1,3 +1,4 @@
+use crate::commit::segment_policy::SegmentPolicy;
 use crate::retry::RetryPolicy;
 use crate::snapshot_pieces::PiecePolicy;
 
@@ -28,9 +29,10 @@ const DEFAULT_ATTEMPTS: u32 = 5;
 
 /// The decisions a commit needs that the Library's state does not make for it.
 ///
-/// Everything else about a commit follows from what is on Storage. These five
+/// Everything else about a commit follows from what is on Storage. These six
 /// do not: how many replicas a new Keyring generation is written in (spec:
-/// KL-8), how much Journal is allowed to accumulate before a checkpoint is
+/// KL-8), how a commit cuts and keeps the live Keyring segments (spec: FM-17),
+/// how much Journal is allowed to accumulate before a checkpoint is
 /// written (spec: CK-8), how a checkpoint cuts the catalog into Index
 /// Snapshot pieces (spec: FM-16), how many times a losing writer rebases
 /// before giving up (spec: CP-4), and how long a single Storage call is worth
@@ -44,6 +46,9 @@ pub struct CommitPolicy {
     /// commit under a count of zero fails once it has the mapping to commit to
     /// (spec: KL-2).
     pub replica_count: u16,
+    /// How a commit cuts and keeps the live Keyring segments (spec: FM-17):
+    /// a writer's parameter, which a reader never needs.
+    pub segments: SegmentPolicy,
     /// How many Journal records past the newest checkpoint a commit tolerates
     /// before writing one (spec: CK-8).
     pub checkpoint_threshold: u64,
@@ -64,6 +69,7 @@ impl Default for CommitPolicy {
     fn default() -> Self {
         Self {
             replica_count: DEFAULT_REPLICA_COUNT,
+            segments: SegmentPolicy::default(),
             checkpoint_threshold: DEFAULT_CHECKPOINT_THRESHOLD,
             pieces: PiecePolicy::default(),
             attempts: DEFAULT_ATTEMPTS,
@@ -77,6 +83,12 @@ impl CommitPolicy {
     /// prepares.
     pub fn with_replica_count(mut self, replica_count: u16) -> Self {
         self.replica_count = replica_count;
+        self
+    }
+
+    /// Cuts and keeps the live Keyring segments by `segments` (spec: FM-17).
+    pub fn with_segment_policy(mut self, segments: SegmentPolicy) -> Self {
+        self.segments = segments;
         self
     }
 

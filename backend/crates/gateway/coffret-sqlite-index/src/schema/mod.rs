@@ -32,6 +32,12 @@ mod envelopes;
 // file takes in place and every older one beside its own upgrade (spec: FM-16).
 mod pieces;
 
+// The upgrade that moves the checkpoint's one Keyring tuple into the table of
+// live Keyring segments, and adds the table of the Keyring replicas this device
+// verified, which a layout-25 file takes in place and every older one that
+// keeps its catalog beside its own upgrade (spec: KL-11, KL-20).
+mod segments;
+
 use std::ops::Range;
 
 use coffret_usecase::{IndexError, IndexResult};
@@ -68,56 +74,61 @@ use crate::error::classify;
 /// a Container without reading the Keyring from Storage (spec: KL-19), and
 /// version 25 the pieces of the latest Index Snapshot manifest this device
 /// wrote or adopted, with the ranges of them the catalog has changed in since,
-/// so that a checkpoint rewrites only those (spec: FM-16).
-pub(crate) const SCHEMA_VERSION: i64 = 25;
+/// so that a checkpoint rewrites only those (spec: FM-16), and version 26 the
+/// live Keyring segments the checkpoint stands on in a table of their own in
+/// place of one Keyring tuple on its row, with the Keyring replicas this device
+/// verified beside the catalog, so that a commit reads only the replicas whose
+/// listed digest changed (spec: KL-11, KL-20).
+pub(crate) const SCHEMA_VERSION: i64 = 26;
 
 /// The device-local layout floor: the oldest layout whose device-local group is
 /// the one this build writes.
 ///
 /// Layout 20 last changed the device-local group, so the floor is layout 20,
-/// and layouts 21 to 25 changed the catalog and what is kept beside it alone.
-/// A layout-24 file keeps every row it holds and gains the tables of kept
-/// pieces and of the ranges marked changed, empty: no manifest is kept, which
-/// reads as every range changed, so the first checkpoint that writes pieces
-/// writes all of them (spec: FM-16). Every older layout that keeps its catalog
-/// gains them the same way. A layout-23 file also gains the table of kept Key
-/// Envelopes, empty: a fetch that finds no row for a Container reads the
-/// Keyring and fills the table (spec: KL-19). A layout-22 file keeps every row
-/// it holds and has its folders' totals laid out afresh, each
-/// folder now dated by its own files (spec: LA-41). A layout-21 file keeps
-/// every row it holds, catalog included; each of its Entries gains the folder
-/// it stands directly in, and every folder's totals and the count of current
-/// Containers are laid out from the rows it holds (spec: LA-45). A layout-20
-/// file keeps every row it holds, catalog included, its checkpoint row gains
-/// the Library's name, unset — the next open reads the name from Storage
-/// before giving the Library one (spec: FM-15) — and it takes the layout-21
-/// step after. No older layout is read as it is: each takes an upgrade.
-/// A layout-19 file keeps every row it holds, catalog included, its checkpoint
-/// row gains the name and its folders their totals the same way, and its
-/// reservations gain the mark unset —
-/// a build before it never said a drop had finished receiving, so each
+/// and layouts 21 to 26 changed the catalog and what is kept beside it alone. A
+/// layout-25 file keeps every row it holds; its checkpoint's one Keyring tuple
+/// becomes the one live segment it stands on, and it gains the table of
+/// verified replicas, empty, which costs the next commit a read of each replica
+/// (spec: KL-11, KL-20). Every older layout that keeps its catalog takes the
+/// same step. A layout-24 file keeps every row it holds and gains the tables of
+/// kept pieces and of the ranges marked changed, empty: no manifest is kept,
+/// which reads as every range changed, so the first checkpoint that writes
+/// pieces writes all of them (spec: FM-16). Every older layout that keeps its
+/// catalog gains them the same way. A layout-23 file also gains the table of
+/// kept Key Envelopes, empty: a fetch that finds no row for a Container reads
+/// the Keyring and fills the table (spec: KL-19). A layout-22 file keeps every
+/// row it holds and has its folders' totals laid out afresh, each folder now
+/// dated by its own files (spec: LA-41). A layout-21 file keeps every row it
+/// holds, catalog included; each of its Entries gains the folder it stands
+/// directly in, and every folder's totals and the count of current Containers
+/// are laid out from the rows it holds (spec: LA-45). A layout-20 file keeps
+/// every row it holds, catalog included, its checkpoint row gains the Library's
+/// name, unset — the next open reads the name from Storage before giving the
+/// Library one (spec: FM-15) — and it takes the layout-21 step after. No older
+/// layout is read as it is: each takes an upgrade. A layout-19 file keeps every
+/// row it holds, catalog included, its checkpoint row gains the name and its
+/// folders their totals the same way, and its reservations gain the mark unset
+/// — a build before it never said a drop had finished receiving, so each
 /// reservation it left is read as a drop cut off part way, which waits for its
-/// folder to be dropped again rather than being packed as it stands
-/// (spec: PK-17, LA-12). A layout-18 file takes the same step for its
-/// reservations and loses its catalog, whose Entries carry no deposit time and
-/// were filled from objects in a format this build no longer reads, so the
-/// rebuild from Storage refills it (spec: RV-5, FM-15). A layout-17 file keeps
-/// every row of its
+/// folder to be dropped again rather than being packed as it stands (spec:
+/// PK-17, LA-12). A layout-18 file takes the same step for its reservations and
+/// loses its catalog, whose Entries carry no deposit time and were filled from
+/// objects in a format this build no longer reads, so the rebuild from Storage
+/// refills it (spec: RV-5, FM-15). A layout-17 file keeps every row of its
 /// device group, gains the tables of reservations, empty — no build before it
-/// recorded a drop's choice of a Pack, so no file it wrote waits for one
-/// (spec: PK-17) — and loses its catalog for the same reason. A layout-16 file
-/// has each materialization record tied to the Entry the catalog holds where
-/// the record stands, or where it waits to follow (spec: EP-10), and then
-/// loses its catalog the same way; a record the catalog holds no Entry for is
-/// dropped and the drop reported, never guessed at. A layout from 13 to 15 has
-/// the columns it lacks added by the same upgrade the older ones take, and
-/// loses its catalog with them: a layout-13 catalog was filled from objects in
-/// a format this build no longer reads, a layout-14 one holds no
-/// entry numbers, and nothing either holds says what they were, so the rebuild
-/// from Storage replays them out of the Journal (spec: RV-5, FM-16). A
-/// layout-15 catalog would still read, and is discarded all the same: the
-/// catalog is a cache, and one path for every older file is one path to keep
-/// right.
+/// recorded a drop's choice of a Pack, so no file it wrote waits for one (spec:
+/// PK-17) — and loses its catalog for the same reason. A layout-16 file has
+/// each materialization record tied to the Entry the catalog holds where the
+/// record stands, or where it waits to follow (spec: EP-10), and then loses its
+/// catalog the same way; a record the catalog holds no Entry for is dropped and
+/// the drop reported, never guessed at. A layout from 13 to 15 has the columns
+/// it lacks added by the same upgrade the older ones take, and loses its
+/// catalog with them: a layout-13 catalog was filled from objects in a format
+/// this build no longer reads, a layout-14 one holds no entry numbers, and
+/// nothing either holds says what they were, so the rebuild from Storage
+/// replays them out of the Journal (spec: RV-5, FM-16). A layout-15 catalog
+/// would still read, and is discarded all the same: the catalog is a cache, and
+/// one path for every older file is one path to keep right.
 ///
 /// Versions 7 to 15 have one explicit, transactional upgrade of their
 /// device-local group that preserves every row, treats old attempts as
@@ -138,6 +149,28 @@ pub(crate) const SCHEMA_VERSION: i64 = 25;
 /// unreadable device layouts are refused rather than discarded, because
 /// Storage cannot reconstruct mappings, materializations, or provenance.
 pub(crate) const DEVICE_SCHEMA_VERSION: i64 = 20;
+
+/// The table of the live Keyring segments the checkpoint stands on, part of
+/// the Library-wide group below, which layout 26 added (spec: KL-20).
+macro_rules! keyring_segments_ddl {
+    () => {
+        r#"
+CREATE TABLE keyring_segments (
+    -- One row per live Keyring segment the checkpoint stands on, by its
+    -- adoption tuple: the segments whose union is the key table (spec: KL-20).
+    -- `set_digest` is the lowercase hex a replica's name carries (spec: FM-12).
+    -- Written with the checkpoint row, in the same transaction.
+    generation    INTEGER PRIMARY KEY CHECK (generation >= 0),
+    replica_count INTEGER NOT NULL CHECK (replica_count > 0),
+    set_digest    TEXT NOT NULL
+) STRICT;
+"#
+    };
+}
+
+/// The table of live Keyring segments on its own, which the upgrade to layout
+/// 26 lays out beside an older checkpoint row.
+const KEYRING_SEGMENTS_DDL: &str = keyring_segments_ddl!();
 
 /// The table of current Entries, part of the Library-wide group below.
 macro_rules! entries_ddl {
@@ -220,9 +253,6 @@ CREATE TABLE checkpoint (
     -- Storage's own opaque token, and NULL where the provider mints none
     -- (spec: CP-2).
     next_commit_slot      TEXT,
-    keyring_generation    INTEGER NOT NULL,
-    keyring_replica_count INTEGER NOT NULL,
-    keyring_set_digest    TEXT NOT NULL,
     -- The checkpoint object this content was adopted from, NULL on a catalog
     -- that has only ever replayed records (spec: CK-9).
     adopted_snapshot      TEXT,
@@ -231,7 +261,9 @@ CREATE TABLE checkpoint (
     -- dropping the last column of a table cuts back to the last comma before it.
     library_name          TEXT
 ) STRICT;
-
+"#,
+    keyring_segments_ddl!(),
+    r#"
 CREATE TABLE containers (
     id              BLOB PRIMARY KEY,
     kind            TEXT NOT NULL,
@@ -308,12 +340,12 @@ INSERT INTO catalog_counts (only_row, containers) VALUES (0, 0);
 pub(crate) const ENVELOPES_DDL: &str = r#"
 CREATE TABLE container_envelopes (
     -- One row per current Container whose key this device keeps, taken from
-    -- the committed Keyring generation `keyring_generation` of the Master Key
-    -- epoch `master_key_epoch` (spec: KL-10). `envelope` is the 72-byte Key
-    -- Envelope, NULL for the key-lost marker (spec: KL-7, KL-17). Every row is
-    -- replaced at once, from the generation the checkpoint names, so they share
-    -- one generation; no foreign key, since a restore replaces the Containers
-    -- under them, and a row of an earlier generation opens nothing.
+    -- the live Keyring segment `keyring_generation` of the Master Key epoch
+    -- `master_key_epoch` (spec: KL-10, KL-20). `envelope` is the 72-byte Key
+    -- Envelope, NULL for the key-lost marker (spec: KL-7, KL-17). A row of a
+    -- segment no longer live is dropped when the next ones are kept; no
+    -- foreign key, since a restore replaces the Containers under them, and a
+    -- row of a segment that is not live opens nothing.
     container_id       BLOB PRIMARY KEY,
     envelope           BLOB CHECK (envelope IS NULL OR length(envelope) = 72),
     keyring_generation INTEGER NOT NULL,
@@ -359,6 +391,26 @@ CREATE TABLE changed_pieces (
     -- Written in the transaction of the catalog write that changed it, and
     -- cleared with the list it marks.
     first_path TEXT PRIMARY KEY COLLATE BINARY REFERENCES snapshot_pieces(first_path)
+) STRICT;
+"#;
+
+/// The Keyring replicas this device read and verified, which layout 26 added
+/// (spec: KL-11).
+///
+/// What a commit's check of the live segments skips the read of a replica
+/// by: one listed under the digest recorded here is one already shown valid.
+/// A cache beside the catalog like the kept Key Envelopes: no Index Snapshot
+/// carries it, nothing of it reaches Storage (spec: CK-7), and losing it costs
+/// a read of each replica, so it is laid out, and dropped, with the catalog.
+pub(crate) const VERIFIED_REPLICAS_DDL: &str = r#"
+CREATE TABLE verified_replicas (
+    -- One row per replica, by its object name (spec: FM-12). `provider_hash`
+    -- is the digest the listing reported for the copy that read back valid,
+    -- in the provider's own spelling; `elements` how many elements its key
+    -- table holds (spec: FM-17). Every row is replaced at once.
+    name          TEXT PRIMARY KEY,
+    provider_hash TEXT NOT NULL,
+    elements      INTEGER NOT NULL CHECK (elements >= 0)
 ) STRICT;
 "#;
 
@@ -533,8 +585,10 @@ CREATE TABLE reserved_paths (
 /// as it is. An older one is decided by how old it is: down to
 /// [`DEVICE_SCHEMA_VERSION`] its device-local group is one this build reads, so
 /// the catalog alone would be discarded and the next catch-up rebuild it from
-/// Storage (spec: RV-5); in this build that window holds layouts 20 to 24,
-/// each met first by an upgrade of its own that keeps its catalog: layout 24's
+/// Storage (spec: RV-5); in this build that window holds layouts 20 to 25,
+/// each met first by an upgrade of its own that keeps its catalog: layout 25's
+/// moves the checkpoint's Keyring tuple into the table of live segments and
+/// adds the table of verified replicas, empty, layout 24's
 /// adds the tables of kept pieces and of changed ranges, empty, layout 23's
 /// adds the table of kept Key Envelopes, empty, layout 22's
 /// lays its folders' totals out afresh with each folder dated, layout 21's
@@ -560,6 +614,7 @@ pub(crate) fn prepare(connection: &mut Connection) -> IndexResult<()> {
     match stamp(connection)? {
         0 => create(connection),
         SCHEMA_VERSION => Ok(()),
+        25 => segments::upgrade(connection),
         24 => pieces::upgrade(connection),
         23 => envelopes::upgrade(connection),
         22 => folder_totals::date_the_books(connection),
@@ -612,6 +667,9 @@ fn create(connection: &Connection) -> IndexResult<()> {
         .map_err(classify(OPERATION))?;
     connection
         .execute_batch(PIECES_DDL)
+        .map_err(classify(OPERATION))?;
+    connection
+        .execute_batch(VERIFIED_REPLICAS_DDL)
         .map_err(classify(OPERATION))?;
     connection
         .execute_batch(DEVICE_LOCAL_DDL)
@@ -684,7 +742,8 @@ pub(super) fn replace_the_catalog(transaction: &Connection) -> IndexResult<()> {
             "DROP TABLE entries; DROP TABLE containers; DROP TABLE checkpoint;
              DROP TABLE IF EXISTS folder_totals; DROP TABLE IF EXISTS catalog_counts;
              DROP TABLE IF EXISTS container_envelopes;
-             DROP TABLE IF EXISTS changed_pieces; DROP TABLE IF EXISTS snapshot_pieces;",
+             DROP TABLE IF EXISTS changed_pieces; DROP TABLE IF EXISTS snapshot_pieces;
+             DROP TABLE IF EXISTS keyring_segments; DROP TABLE IF EXISTS verified_replicas;",
         )
         .map_err(classify("dropping the catalog of an older Index layout"))?;
     transaction
@@ -698,6 +757,9 @@ pub(super) fn replace_the_catalog(transaction: &Connection) -> IndexResult<()> {
         .map_err(classify("recreating the Index catalog"))?;
     transaction
         .execute_batch(PIECES_DDL)
+        .map_err(classify("recreating the Index catalog"))?;
+    transaction
+        .execute_batch(VERIFIED_REPLICAS_DDL)
         .map_err(classify("recreating the Index catalog"))?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -762,21 +824,21 @@ mod tests {
         );
     }
 
-    /// This build's own window holds layouts 20 to 24: layouts 21 to 25
+    /// This build's own window holds layouts 20 to 25: layouts 21 to 26
     /// changed the catalog and what is kept beside it, and nothing of the
-    /// device-local group, so a layout-20, -21, -22, -23 or -24 file's device
-    /// group is this build's — and `prepare` meets each first with an upgrade
-    /// that keeps its catalog too, while every layout from 7 to 19 takes an
-    /// upgrade of its own (spec: OC-2, EP-10, PK-17, FM-15, LA-45, LA-41,
-    /// KL-19, FM-16).
+    /// device-local group, so a layout-20, -21, -22, -23, -24 or -25 file's
+    /// device group is this build's — and `prepare` meets each first with an
+    /// upgrade that keeps its catalog too, while every layout from 7 to 19
+    /// takes an upgrade of its own (spec: OC-2, EP-10, PK-17, FM-15, LA-45,
+    /// LA-41, KL-19, FM-16, KL-11, KL-20).
     #[test]
     fn this_builds_window_holds_the_layouts_before_the_folder_totals() {
         assert_eq!(DEVICE_SCHEMA_VERSION, 20);
-        assert_eq!(SCHEMA_VERSION, 25);
+        assert_eq!(SCHEMA_VERSION, 26);
         for found in 0..=SCHEMA_VERSION + 1 {
             assert_eq!(
                 carries_a_readable_device_group(found),
-                (20..=24).contains(&found),
+                (20..=25).contains(&found),
                 "layout {found}"
             );
         }

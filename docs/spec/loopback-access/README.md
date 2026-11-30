@@ -1013,7 +1013,8 @@ Concept background: [Library](../../concepts/library/),
   - `objects` — how many objects the Library's current state rests on, as
     Storage counts objects, one per name (FM-12, FM-18): each current
     Container once, a one-file Container and a Pack alike (FM-3); the control
-    head; and each replica of the committed Keyring the head names (KL-14). A
+    head; and each replica of every live Keyring segment the head stands on
+    (KL-14, KL-20). A
     catalog that stands at no committed state counts its Containers alone.
     Journal records behind the head, ordinary checkpoints, and Keyring
     generations a `prune` has yet to dispose of (CK-6) are not counted:

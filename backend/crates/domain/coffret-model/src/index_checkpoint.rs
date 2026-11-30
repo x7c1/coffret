@@ -1,6 +1,6 @@
 use crate::error::{Error, Result};
 use crate::generation::Generation;
-use crate::keyring_commitment::KeyringCommitment;
+use crate::live_keyring_segments::LiveKeyringSegments;
 use crate::master_key_epoch::MasterKeyEpoch;
 
 /// The committed Library state an Index stands at.
@@ -21,13 +21,13 @@ use crate::master_key_epoch::MasterKeyEpoch;
 /// row, or out of a replay is built through [`new`](Self::new) or is not built
 /// at all.
 ///
-/// `K` is what the checkpoint says about the Keyring. The whole form names one
-/// [`KeyringCommitment`], the whole Keyring; a Snapshot's manifest names the
-/// [`LiveKeyringSegments`](crate::LiveKeyringSegments) whose union is the key
-/// table (spec: FM-16). [`map_keyring`](Self::map_keyring) reads the first as
-/// the second.
+/// `K` is what the checkpoint says about the Keyring: the
+/// [`LiveKeyringSegments`] whose union is the key table, as a manifest and an
+/// Index name them (spec: FM-16, KL-20). A whole-form Snapshot names one
+/// [`KeyringCommitment`](crate::KeyringCommitment), the whole Keyring, which
+/// [`map_keyring`](Self::map_keyring) reads as the one live segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IndexCheckpoint<K = KeyringCommitment> {
+pub struct IndexCheckpoint<K = LiveKeyringSegments> {
     master_key_epoch: MasterKeyEpoch,
     head_generation: Generation,
     journal_generation: Generation,
@@ -149,7 +149,7 @@ mod tests {
             generation(head),
             generation(journal),
             None,
-            keyring_commitment(),
+            keyring_commitment().into(),
         )
     }
 

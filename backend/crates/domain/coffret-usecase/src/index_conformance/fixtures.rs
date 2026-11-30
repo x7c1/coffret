@@ -65,7 +65,7 @@ pub(super) fn checkpoint(number: u64) -> IndexCheckpoint {
         MasterKeyEpoch::FIRST,
         generation(number),
         None,
-        keyring(number),
+        keyring(number).into(),
     )
 }
 
@@ -143,7 +143,7 @@ pub(super) fn record(
         // one generation back (spec: FM-13).
         number.checked_sub(1).map(generation),
         MasterKeyEpoch::FIRST,
-        keyring(number),
+        keyring(number).into(),
         None,
         None,
         additions,

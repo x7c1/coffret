@@ -32,9 +32,14 @@ impl<'a> Committing<'a> {
         self.at(0);
     }
 
-    /// Says that `stored` replicas of the candidate Keyring are on Storage.
+    /// Says that `stored` replicas of a candidate Keyring segment are on
+    /// Storage.
+    ///
+    /// Counted per segment: a commit that writes more than one segment — a
+    /// batch past a segment's cap, or a merge — counts each from nothing, and
+    /// never past the policy's count, which is what the total is made of.
     pub(super) fn replicas_stored(self, stored: usize) {
-        self.at(stored);
+        self.at(stored.min(self.replicas));
     }
 
     /// Says that the head is written and the batch committed (spec: CP-1).

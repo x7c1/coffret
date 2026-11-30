@@ -7,7 +7,9 @@ use crate::commit_conformance::faulty_store::FaultyStore;
 use crate::commit_conformance::fixtures::{
     container_id, control_keys, request, request_under, triplicate,
 };
-use crate::commit_conformance::library::{lose_replica, mangle_replica, replica_name, Library};
+use crate::commit_conformance::library::{
+    added, change, lose_replica, mangle_replica, mapped, replica_name, Library,
+};
 use crate::error::Error;
 use crate::generations::generation;
 
@@ -31,7 +33,7 @@ pub async fn a_repair_the_provider_refuses_stops_the_commit(fixture: &CommitUnde
     let first = commit_batch(request(store, index, &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     lose_replica(store, &committed, 1).await;
     Library::upload_container(store, container_id(2)).await;
@@ -126,7 +128,7 @@ pub async fn a_repair_that_stops_reports_what_it_put_back(fixture: &CommitUnderT
     let first = commit_batch(request_under(store, index, &keys, adding(1), triplicate()))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     for position in [1, 2] {
         lose_replica(store, &committed, position).await;
@@ -202,7 +204,7 @@ pub async fn an_unfetchable_replica_stops_the_commit_unrewritten(fixture: &Commi
     let first = commit_batch(request(store, index, &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     let hidden = Library::read(store)
         .await
@@ -250,12 +252,14 @@ pub async fn an_unfetchable_replica_stops_the_commit_unrewritten(fixture: &Commi
     );
 }
 
-/// KL-5, RV-7: a committed generation no replica of reads back is Keyring loss,
-/// not a repair.
+/// KL-5, KL-16, RV-7: a live segment no replica of reads back, on a device
+/// that keeps no envelope of it, is Keyring loss and refuses the commit.
 ///
-/// With no surviving valid replica there is nothing to copy, so this is not a
-/// degraded set at all and the refusal is the one a read of it would give.
-/// Saying otherwise would have a device report a repair it has no source for.
+/// With no surviving valid replica there is nothing to copy, and a device that
+/// keeps none of the segment's envelopes cannot say what it held, so it has no
+/// replacement to write either. Saying otherwise would have a device report a
+/// repair it has no source for. The commit is made through the case's other
+/// Index, which has caught up from Storage and kept nothing.
 pub async fn a_keyring_no_replica_answers_stays_unreadable(fixture: &CommitUnderTest) {
     let store = fixture.store();
     let index = fixture.index();
@@ -265,27 +269,30 @@ pub async fn a_keyring_no_replica_answers_stays_unreadable(fixture: &CommitUnder
     let first = commit_batch(request(store, index, &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
-
+    let committed = added(&first.record).clone();
     for position in 0..committed.replica_count() {
         mangle_replica(store, &committed, position).await;
     }
 
     Library::upload_container(store, container_id(2)).await;
     let counting = CountingStore::around(store);
-    let result = commit_batch(request(&counting, index, &keys, adding(2))).await;
-
+    let result = commit_batch(request(&counting, fixture.other(), &keys, adding(2))).await;
     match result.map_err(|failure| *failure.error) {
+        // The refusal carries what the walk found at the segment's last
+        // position: a replica that does not open, not one Storage lacks.
         Err(CommitError::KeyringUnreadable {
             generation,
+            replica,
             cause: UnusableReplica::Unreadable(_),
-            ..
-        }) => assert_eq!(generation, committed.generation()),
+        }) => {
+            assert_eq!(generation, committed.generation());
+            assert_eq!(replica, committed.replica_count() - 1);
+        }
         other => panic!("expected Keyring loss rather than a repair, got {other:?}"),
     }
     assert!(
         replicas_written(&counting, committed.generation()).is_empty(),
-        "a generation with no valid replica has nothing to re-materialize from",
+        "a segment with no valid replica has nothing to re-materialize from",
     );
     assert!(
         !Library::read(store)
@@ -295,67 +302,73 @@ pub async fn a_keyring_no_replica_answers_stays_unreadable(fixture: &CommitUnder
     );
 }
 
-/// KL-9: replication is effective only within one generation: envelopes
-/// introduced by a newer generation are protected only by that generation's
-/// replicas, never by older generations still on Storage, which `prune`
-/// disposes of once superseded (spec: KL-18).
+/// FM-15, KL-9, KL-16: a live segment that lost every replica is replaced by a
+/// segment of its current elements, which the same record that adds the
+/// batch's segment carries, and never by an older segment's.
 ///
-/// Two generations are committed and every replica of the newer one is
-/// damaged, while the older one is intact on Storage. The commit reads the
-/// newer generation as Keyring loss: it does not fall back to the older set,
-/// which does not hold the newer generation's envelopes, and it writes
-/// nothing out of it.
+/// Two segments are committed and every replica of the newer one is damaged,
+/// while the older one is intact on Storage. The device that committed both
+/// keeps the newer segment's envelopes, so the next commit writes a segment
+/// holding them and the batch's addition, adds it and removes the lost one,
+/// re-materializes nothing under the lost segment's name, and leaves the older
+/// segment live and untouched. The Library's key table then still maps every
+/// current Container (spec: KL-7, KL-20).
 pub async fn an_older_generation_does_not_stand_in_for_a_lost_newer_one(fixture: &CommitUnderTest) {
     let store = fixture.store();
     let index = fixture.index();
     let keys = control_keys();
 
     Library::upload_container(store, container_id(1)).await;
-    let older = commit_batch(request(store, index, &keys, adding(1)))
-        .await
-        .expect("a commit into a newly created Library must succeed")
-        .record
-        .keyring()
-        .clone();
+    let older = added(
+        &commit_batch(request(store, index, &keys, adding(1)))
+            .await
+            .expect("a commit into a newly created Library must succeed")
+            .record,
+    )
+    .clone();
     Library::upload_container(store, container_id(2)).await;
-    let newer = commit_batch(request(store, index, &keys, adding(2)))
-        .await
-        .expect("the second commit must succeed")
-        .record
-        .keyring()
-        .clone();
+    let newer = added(
+        &commit_batch(request(store, index, &keys, adding(2)))
+            .await
+            .expect("the second commit must succeed")
+            .record,
+    )
+    .clone();
 
     for position in 0..newer.replica_count() {
         mangle_replica(store, &newer, position).await;
     }
-    Library::read(store).await.keyring(store, &older).await;
 
     Library::upload_container(store, container_id(3)).await;
     let counting = CountingStore::around(store);
-    let result = commit_batch(request(&counting, index, &keys, adding(3))).await;
+    let outcome = commit_batch(request(&counting, index, &keys, adding(3)))
+        .await
+        .expect("a lost segment this device keeps the envelopes of is replaced");
 
-    match result.map_err(|failure| *failure.error) {
-        Err(CommitError::KeyringUnreadable {
-            generation,
-            cause: UnusableReplica::Unreadable(_),
-            ..
-        }) => assert_eq!(
-            generation,
-            newer.generation(),
-            "the loss is the newer generation's, whatever the older one still holds",
-        ),
-        other => panic!("expected Keyring loss rather than a fallback, got {other:?}"),
-    }
+    let (added_segments, removed) = change(&outcome.record);
+    assert_eq!(
+        removed,
+        &[newer.generation()],
+        "the lost segment is removed"
+    );
+    let [replacement] = added_segments else {
+        panic!("one segment carries the replacement and the batch, got {added_segments:?}");
+    };
+    let library = Library::read(store).await;
+    assert_eq!(
+        mapped(&library.keyring(store, replacement).await),
+        vec![container_id(2), container_id(3)],
+        "the replacement holds the lost segment's current elements beside the batch's",
+    );
     for generation in [older.generation(), newer.generation()] {
         assert!(
             replicas_written(&counting, generation).is_empty(),
-            "nothing is re-materialized from another generation",
+            "nothing is re-materialized under another segment's name",
         );
     }
-    assert!(
-        !Library::read(store)
-            .await
-            .holds(&ControlObjectName::head(generation(3))),
-        "and nothing of the batch was committed",
+    assert_eq!(
+        mapped(&library.key_table(store, outcome.record.generation()).await),
+        vec![container_id(1), container_id(2), container_id(3)],
+        "the live segments still map every current Container (spec: KL-7)",
     );
 }

@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
 
-use coffret_format::{encode_control_object, encode_journal_record, ControlEncodeRequest};
+use coffret_format::{
+    encode_control_object, encode_segmented_journal_record, ControlEncodeRequest,
+};
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, EntryRename, Generation, IndexCheckpoint,
-    JournalRecord, KeyringCommitment, Redacted,
+    JournalRecord, KeyringSegmentChange, KeyringSelection, Redacted,
 };
 use tracing::{debug, info, warn};
 
@@ -168,7 +170,7 @@ pub(super) async fn commit(
     keys: &ControlKeys,
     policy: &CommitPolicy,
     aim: Aim,
-    keyring: KeyringCommitment,
+    keyring: KeyringSegmentChange,
     batch: &PreparedBatch,
 ) -> CommitResult<Attempted> {
     let Aim {
@@ -203,7 +205,8 @@ pub(super) async fn commit(
     .map(|record| record.with_library_name(batch.library_name.clone()))
     .map_err(|cause| CommitError::UnwritableControlValue { cause })?;
     let name = ControlObjectName::head(generation);
-    let payload = encode_journal_record(&record)?;
+    let payload = encode_segmented_journal_record(&record)?;
+    let record = record.map_keyring(KeyringSelection::Segments);
     let object = encode_control_object(&ControlEncodeRequest::new(
         &name,
         ControlObjectKind::Journal,

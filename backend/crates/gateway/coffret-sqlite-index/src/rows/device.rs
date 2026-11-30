@@ -8,9 +8,9 @@ use coffret_model::{
 use coffret_usecase::device_state::{
     AttemptedSlot, BatchId, DeviceTime, HeldParcel, KeptEnvelope, KeptPiece, LocalEntry,
     LocalEntryState, LocalObservation, Mapping, PendingRow, ReservationId, RootIdentity,
-    RootMarkerId, SpoolState,
+    RootMarkerId, SpoolState, VerifiedReplica,
 };
-use coffret_usecase::{EntryRef, IndexError, IndexResult};
+use coffret_usecase::{EntryRef, IndexError, IndexResult, ProviderHash};
 use rusqlite::Row;
 
 use super::columns::{
@@ -129,6 +129,19 @@ pub(crate) fn kept_envelope(row: &Row<'_>) -> IndexResult<(ContainerId, KeptEnve
                 OPERATION,
             )?)
             .map_err(unreadable_model(OPERATION))?,
+        },
+    ))
+}
+
+/// One row of `verified_replicas`: a Keyring replica's name and what this
+/// device recorded of it when it read it back valid (spec: KL-11).
+pub(crate) fn verified_replica(row: &Row<'_>) -> IndexResult<(String, VerifiedReplica)> {
+    const OPERATION: &str = "reading a verified Keyring replica";
+    Ok((
+        text(row, "name", OPERATION)?,
+        VerifiedReplica {
+            provider_hash: ProviderHash::new(text(row, "provider_hash", OPERATION)?),
+            elements: from_integer(row, "elements", OPERATION)?,
         },
     ))
 }

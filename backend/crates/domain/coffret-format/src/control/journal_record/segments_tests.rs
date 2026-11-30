@@ -28,7 +28,7 @@ fn change() -> KeyringSegmentChange {
     .expect("a fixture lists both in generation order")
 }
 
-fn segmented(record: JournalRecord) -> JournalRecord<KeyringSegmentChange> {
+fn segmented(record: JournalRecord<KeyringCommitment>) -> JournalRecord<KeyringSegmentChange> {
     record.map_keyring(|_| change())
 }
 

@@ -12,7 +12,7 @@ fn checkpoint() -> IndexCheckpoint {
         generation(4),
         generation(4),
         None,
-        keyring_commitment(),
+        keyring_commitment().into(),
     )
     .expect("a fixture holds a checkpoint of one head")
 }

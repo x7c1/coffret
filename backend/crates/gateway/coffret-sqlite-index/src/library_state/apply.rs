@@ -32,7 +32,8 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
     // already, refused before any of it is applied (spec: CK-9, RV-5). The
     // transaction holds the write lock from its start, so no other process
     // commits between this reading and the writes below (spec: CK-13).
-    if let Some((at, _)) = read_checkpoint(connection)? {
+    let before = read_checkpoint(connection)?;
+    if let Some((at, _)) = &before {
         if record.generation() <= at.head_generation() {
             return Err(IndexError::AlreadyApplied {
                 generation: record.generation(),
@@ -40,7 +41,18 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
             });
         }
     }
-    let checkpoint = record.checkpoint();
+    // The live Keyring segments after it are the ones before it with its
+    // lists applied, held to KL-20 before anything of it is written.
+    let live = before
+        .map(|(at, _)| at.keyring().clone())
+        .unwrap_or_default();
+    let checkpoint =
+        record
+            .checkpoint_after(&live)
+            .map_err(|cause| IndexError::KeyringSegmentsRefused {
+                generation: record.generation(),
+                cause,
+            })?;
     let library_name = record.library_name().cloned();
     let added: Vec<ContainerId> = record
         .additions()

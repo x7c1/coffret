@@ -96,7 +96,7 @@ fn envelope(seed: u8) -> KeyEnvelope {
 /// Pack, so the order by entry number travels beside the order by Container —
 /// and one new path is not ASCII, so both sides carry the same NFC bytes. It
 /// names the Library too, with a name that is not ASCII either.
-pub(super) fn journal_record() -> JournalRecord {
+pub(super) fn journal_record() -> JournalRecord<KeyringCommitment> {
     JournalRecord::canonical(
         generation(JOURNAL_GENERATION),
         Some(generation(JOURNAL_GENERATION - 1)),
@@ -256,7 +256,7 @@ pub(super) fn snapshot_manifest(references: Vec<PieceReference>) -> IndexSnapsho
 /// grouped them lands somewhere else. Each Entry carries its number in its
 /// Container's table, and the Pack `0x40` holds two, so a number other than 0
 /// travels.
-fn library(number: u64) -> SnapshotContent {
+fn library(number: u64) -> SnapshotContent<KeyringCommitment> {
     let containers = vec![
         summary(0x40, ContainerKind::Pack),
         summary(0x21, ContainerKind::OneFile),

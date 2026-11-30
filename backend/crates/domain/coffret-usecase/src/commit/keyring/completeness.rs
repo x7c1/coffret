@@ -1,4 +1,4 @@
-use coffret_model::{ControlObjectName, KeyringCommitment, ReplicaPosition};
+use coffret_model::{ControlObjectName, KeyringCommitment, LiveKeyringSegments, ReplicaPosition};
 
 use super::{read_position, ShortKeyring};
 use crate::commit::commit_error::{CommitResult, UnusableReplica};
@@ -7,7 +7,29 @@ use crate::commit::control_listing::ControlListing;
 use crate::object_store::ObjectStore;
 use crate::retry::RetryPolicy;
 
-/// Whether every position the committed set declares reads back valid, and
+/// Whether every position of every live Keyring segment reads back valid, and
+/// the finding about the first segment where one does not (spec: KL-1, KL-2,
+/// KL-20).
+///
+/// Each segment is walked as [`segment_shortfall`] walks it, and every one is
+/// walked: the live segments together are the key table, so a gate resting on
+/// it needs every one of them complete.
+pub(crate) async fn shortfall(
+    store: &dyn ObjectStore,
+    keys: &ControlKeys,
+    retry: &RetryPolicy,
+    listing: &ControlListing,
+    live: &LiveKeyringSegments,
+) -> CommitResult<Option<ShortKeyring>> {
+    for segment in live.segments() {
+        if let Some(short) = segment_shortfall(store, keys, retry, listing, segment).await? {
+            return Ok(Some(short));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether every position one live segment declares reads back valid, and
 /// the finding where one does not (spec: KL-1, KL-2).
 ///
 /// The read [`read_committed`](super::read_committed) makes, made exhaustive
@@ -28,7 +50,7 @@ use crate::retry::RetryPolicy;
 ///
 /// Every position is read whatever an earlier one answered, so the counts are
 /// tallies here rather than the floors a read that stops early leaves.
-pub(crate) async fn shortfall(
+async fn segment_shortfall(
     store: &dyn ObjectStore,
     keys: &ControlKeys,
     retry: &RetryPolicy,

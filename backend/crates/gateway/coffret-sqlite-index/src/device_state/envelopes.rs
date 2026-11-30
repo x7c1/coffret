@@ -1,17 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffret_model::{ContainerId, ContainerKeyStatus};
-use coffret_usecase::device_state::{CommittedEnvelopes, KeptEnvelope};
+use coffret_model::{ContainerId, ContainerKeyStatus, Generation};
+use coffret_usecase::device_state::{CommittedEnvelopes, KeptEnvelope, VerifiedReplica};
 use coffret_usecase::IndexResult;
 use rusqlite::{params, Connection};
 
-use crate::error::classify;
-use crate::query::first;
+use crate::error::{classify, negative, unreadable_model};
+use crate::query::{collect, first};
 use crate::{library_state, rows};
 
-/// Keeps the envelopes `envelopes` maps the current Containers to, in place of
-/// every row kept before, where the checkpoint names its generation
-/// (spec: KL-19). Answers whether it kept them.
+/// Keeps the envelopes the key tables of `envelopes` map the current
+/// Containers to, beside the rows still taken from a live segment, where the
+/// checkpoint stands on the live segments they were read under (spec: KL-19,
+/// KL-20). Answers whether it kept them.
+///
+/// The rows of a Container no longer current, of a segment no longer live, or
+/// of another epoch are dropped first, so a row never names a segment the
+/// catalog does not stand on.
 ///
 /// Inside the caller's transaction, which is an immediate one: the checkpoint
 /// read here is the one the rows are written against, and no other process
@@ -26,44 +31,125 @@ pub(crate) fn keep_envelopes(
     if !named {
         return Ok(false);
     }
-    connection
-        .execute("DELETE FROM container_envelopes", [])
-        .map_err(classify(OPERATION))?;
-    let generation = rows::to_integer(
-        OPERATION,
-        "keyring_generation",
-        envelopes.keyring.generation().get(),
-    )?;
     let epoch = rows::to_integer(
         OPERATION,
         "master_key_epoch",
         envelopes.master_key_epoch.get(),
     )?;
+    connection
+        .execute(
+            "DELETE FROM container_envelopes
+             WHERE master_key_epoch != ?1
+                OR keyring_generation NOT IN (SELECT generation FROM keyring_segments)
+                OR container_id NOT IN (SELECT id FROM containers)",
+            params![epoch],
+        )
+        .map_err(classify(OPERATION))?;
     // Only a Container the catalog holds is kept: the join leaves out an
-    // element for any other, which a key table at a commit boundary has none
-    // of (spec: KL-7).
+    // element for any other, which a segment may still carry (spec: KL-20).
     let mut statement = connection
         .prepare(
-            "INSERT INTO container_envelopes
+            "INSERT OR REPLACE INTO container_envelopes
                  (container_id, envelope, keyring_generation, master_key_epoch)
              SELECT id, ?2, ?3, ?4 FROM containers WHERE id = ?1",
         )
         .map_err(classify(OPERATION))?;
-    for element in envelopes.key_table.elements() {
-        let envelope = match &element.key {
-            ContainerKeyStatus::Envelope(envelope) => Some(envelope.as_bytes().as_slice()),
-            ContainerKeyStatus::KeyLost => None,
-        };
+    for (generation, table) in &envelopes.tables {
+        let generation = rows::to_integer(OPERATION, "keyring_generation", generation.get())?;
+        for element in table.elements() {
+            let envelope = match &element.key {
+                ContainerKeyStatus::Envelope(envelope) => Some(envelope.as_bytes().as_slice()),
+                ContainerKeyStatus::KeyLost => None,
+            };
+            statement
+                .execute(params![
+                    element.container_id.as_bytes().as_slice(),
+                    envelope,
+                    generation,
+                    epoch,
+                ])
+                .map_err(classify(OPERATION))?;
+        }
+    }
+    Ok(true)
+}
+
+/// How many current Containers keep a row taken from each live segment, under
+/// the checkpoint's epoch (spec: KL-19, KL-20).
+pub(crate) fn kept_envelope_counts(
+    connection: &Connection,
+) -> IndexResult<BTreeMap<Generation, u64>> {
+    const OPERATION: &str = "counting the kept Key Envelopes";
+    let Some(checkpoint) = library_state::checkpoint(connection)? else {
+        return Ok(BTreeMap::new());
+    };
+    let epoch = rows::to_integer(
+        OPERATION,
+        "master_key_epoch",
+        checkpoint.master_key_epoch().get(),
+    )?;
+    let counted = collect(
+        connection,
+        "SELECT keyring_generation, count(*) FROM container_envelopes
+         WHERE master_key_epoch = ?1
+           AND keyring_generation IN (SELECT generation FROM keyring_segments)
+           AND container_id IN (SELECT id FROM containers)
+         GROUP BY keyring_generation",
+        params![epoch],
+        OPERATION,
+        |row| {
+            let generation: i64 = row.get(0).map_err(classify(OPERATION))?;
+            let count: i64 = row.get(1).map_err(classify(OPERATION))?;
+            let generation = u64::try_from(generation)
+                .map_err(|_| negative(OPERATION, "keyring_generation", generation))?;
+            let generation = Generation::new(generation).map_err(unreadable_model(OPERATION))?;
+            let count = u64::try_from(count).map_err(|_| negative(OPERATION, "count", count))?;
+            Ok((generation, count))
+        },
+    )?;
+    Ok(counted.into_iter().collect())
+}
+
+/// The Keyring replicas this device verified, by name (spec: KL-11).
+pub(crate) fn verified_replicas(
+    connection: &Connection,
+) -> IndexResult<BTreeMap<String, VerifiedReplica>> {
+    Ok(collect(
+        connection,
+        "SELECT * FROM verified_replicas",
+        [],
+        "reading the verified Keyring replicas",
+        rows::verified_replica,
+    )?
+    .into_iter()
+    .collect())
+}
+
+/// Keeps `replicas` in place of every verified replica kept before
+/// (spec: KL-11).
+pub(crate) fn keep_verified_replicas(
+    connection: &Connection,
+    replicas: &BTreeMap<String, VerifiedReplica>,
+) -> IndexResult<()> {
+    const OPERATION: &str = "keeping the verified Keyring replicas";
+    connection
+        .execute("DELETE FROM verified_replicas", [])
+        .map_err(classify(OPERATION))?;
+    let mut statement = connection
+        .prepare(
+            "INSERT INTO verified_replicas (name, provider_hash, elements) VALUES (?1, ?2, ?3)",
+        )
+        .map_err(classify(OPERATION))?;
+    for (name, replica) in replicas {
         statement
             .execute(params![
-                element.container_id.as_bytes().as_slice(),
-                envelope,
-                generation,
-                epoch,
+                name,
+                replica.provider_hash.as_str(),
+                rows::to_integer(OPERATION, "elements", replica.elements)?,
             ])
             .map_err(classify(OPERATION))?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// The kept row of one Container, on the primary key.

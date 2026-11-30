@@ -83,3 +83,11 @@ impl LiveKeyringSegments {
         self.segments.last().map(KeyringCommitment::generation)
     }
 }
+
+impl From<KeyringCommitment> for LiveKeyringSegments {
+    /// The one live segment of a whole Keyring generation
+    /// ([`single`](Self::single)).
+    fn from(segment: KeyringCommitment) -> Self {
+        Self::single(segment)
+    }
+}

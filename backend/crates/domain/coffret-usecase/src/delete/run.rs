@@ -93,13 +93,14 @@ pub async fn delete_entries(request: DeleteRequest<'_>) -> DeleteResult<DeleteOu
         Some(checkpoint) => {
             let read = read_committed(
                 store,
+                index,
                 keys.control(),
                 &policy.retry,
                 &caught.listing,
                 checkpoint.keyring(),
             )
             .await?;
-            (Some(read.key_table), read.short)
+            (Some(read.key_table.clone()), read.short())
         }
         // A Library that has committed nothing holds no Entry to delete
         // (spec: FM-13).

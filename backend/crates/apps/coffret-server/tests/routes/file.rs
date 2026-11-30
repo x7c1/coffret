@@ -835,8 +835,9 @@ async fn the_totals_count_the_library_and_the_parcels_it_holds() {
     let (status, totals) = body_of(served.get("/api/library/totals").await).await;
     assert_eq!(status, 200, "{totals}");
     // Six loose files in one-file Containers and one Pack of three, beside the
-    // head and the committed Keyring's replicas: what a listing of Storage
-    // holds of the current state, the Journal behind the head left out.
+    // head and the replicas of the live Keyring segments: what a listing of
+    // Storage holds of the current state, the Journal behind the head and the
+    // segments no longer live left out.
     let names = served.stored_names().await;
     let containers = names
         .iter()
@@ -849,7 +850,7 @@ async fn the_totals_count_the_library_and_the_parcels_it_holds() {
     assert_eq!(containers, 7, "{names:?}");
     assert_eq!(
         totals["objects"],
-        json!(containers + 1 + newest_keyring_replicas(&names)),
+        json!(containers + 1 + served.live_keyring_replicas().await),
         "{names:?}",
     );
     assert_eq!(totals["files_total"], 9);
@@ -915,7 +916,7 @@ async fn the_totals_count_the_library_and_the_parcels_it_holds() {
     );
     assert_eq!(
         totals["objects"],
-        json!(containers + 1 + newest_keyring_replicas(&names))
+        json!(containers + 1 + served.live_keyring_replicas().await)
     );
 
     let dir = held[0]
@@ -985,29 +986,4 @@ async fn root_counts(served: &Served) -> RootCounts {
             .filter_map(|folder| folder["mtime"].as_str().map(str::to_owned))
             .max(),
     }
-}
-
-/// How many replicas the newest Keyring generation on Storage declares, read
-/// off its replicas' names: `key-<generation>-<digest>-r<position>-of-<count>`
-/// (spec: FM-12).
-fn newest_keyring_replicas(names: &[String]) -> usize {
-    let replicas: Vec<(u64, usize)> = names
-        .iter()
-        .filter_map(|name| {
-            let rest = name.strip_prefix("key-")?.strip_suffix(".cfrt")?;
-            let generation = rest.split('-').next()?.parse().ok()?;
-            let count = rest.rsplit("-of-").next()?.parse().ok()?;
-            Some((generation, count))
-        })
-        .collect();
-    let newest = replicas
-        .iter()
-        .map(|(generation, _)| *generation)
-        .max()
-        .expect("the Library has a Keyring on Storage");
-    replicas
-        .iter()
-        .find(|(generation, _)| *generation == newest)
-        .map(|(_, count)| *count)
-        .expect("the newest generation has a replica")
 }

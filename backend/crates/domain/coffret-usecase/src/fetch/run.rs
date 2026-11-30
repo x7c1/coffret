@@ -162,16 +162,17 @@ pub async fn fetch_folders(request: FetchRequest<'_>) -> FetchResult<FetchOutcom
     let wanted_ids: BTreeSet<ContainerId> = wanted_containers.keys().copied().collect();
     // Opened with the envelopes this device keeps of the generation the
     // checkpoint names, and where it keeps none of some, with the key table
-    // read once for the whole run — one valid replica carries the whole
-    // Keyring, so the count is redundancy and never a quorum (spec: KL-6,
+    // read once for the whole run — one valid replica carries a whole live
+    // segment, so the count is redundancy and never a quorum (spec: KL-6,
     // KL-19). A read's finding is reported and not held: a fetch writes
     // nothing to the Library, so nothing later in this run examines the set
     // the key table came from. It goes on the outcome as well, for whoever ran
     // the fetch, together with what the catch-up's own read found: the graver
     // of the two, since both are about one set (spec: KL-15).
     let (container_keys, short, _) = container_keys(index, &checkpoint, &wanted_ids, || async {
-        let (key_table, short) = read_committed(
+        let (tables, short) = read_committed(
             store,
+            index,
             keys.control(),
             &policy.retry,
             &caught.listing,
@@ -179,7 +180,7 @@ pub async fn fetch_folders(request: FetchRequest<'_>) -> FetchResult<FetchOutcom
         )
         .await?
         .reported();
-        Ok((Arc::new(key_table), short, Origin::Read))
+        Ok((Arc::new(tables), short, Origin::Read))
     })
     .await?;
     outcome.short = graver(outcome.short, short);

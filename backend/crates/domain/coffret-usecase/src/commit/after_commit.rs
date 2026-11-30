@@ -18,7 +18,7 @@ use crate::commit::commit_policy::CommitPolicy;
 use crate::commit::control_keys::ControlKeys;
 use crate::commit::control_listing::ControlListing;
 use crate::commit::control_object;
-use crate::commit::manifest_pieces::{kept_pieces, whole_keyring_checkpoint};
+use crate::commit::manifest_pieces::kept_pieces;
 use crate::commit::piece_listing::PieceListing;
 use crate::commit::piece_writer::{write_pieces, WrittenPieces};
 use crate::commit::untrashed_removal::UntrashedRemoval;
@@ -418,9 +418,8 @@ struct Found {
 /// manifest is read alone, without its pieces: what makes it this head's
 /// checkpoint is the checkpoint it states, and whether its pieces are all
 /// there is what a reader adopting it checks (spec: CK-9), and what `prune`
-/// checks before resting on it (spec: CK-5). It has to name one
-/// live Keyring segment, as `record` names one Keyring tuple (spec: CK-11);
-/// whether that is the tuple `record` selects is `prune`'s gate to judge
+/// checks before resting on it (spec: CK-5). Whether the live Keyring
+/// segments it names are the ones `record` leaves is `prune`'s gate to judge
 /// (spec: CK-5).
 async fn existing(
     store: &dyn ObjectStore,
@@ -464,15 +463,8 @@ async fn existing(
         DecodedCheckpoint::Whole(payload) => (payload.content.checkpoint().clone(), None),
         DecodedCheckpoint::Manifest(manifest) => (manifest.checkpoint().clone(), Some(manifest)),
     };
-    let checkpoint =
-        whole_keyring_checkpoint(&stated).ok_or_else(|| CommitError::CorruptControlObject {
-            object: name.clone(),
-            fault: ControlObjectFault::KeyringSegments {
-                count: stated.keyring().segments().len(),
-            },
-        })?;
     Ok(Some(Found {
-        checkpoint,
+        checkpoint: stated,
         manifest,
     }))
 }

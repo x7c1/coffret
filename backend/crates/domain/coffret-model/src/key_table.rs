@@ -7,9 +7,9 @@ use crate::keyring_element::KeyringElement;
 /// Every replica of a generation carries this same key table, which is why
 /// reading needs one valid replica and the replica count adds redundancy
 /// rather than a quorum (spec: KL-6). At every commit and `prune` boundary the
-/// committed key table covers every current Container and no other; whether a
-/// caller's key table does is the caller's obligation (spec: KL-7), and holding
-/// the elements is all this type does.
+/// live segments' key tables together map every current Container exactly
+/// once (spec: KL-7, KL-20); whether a caller's key tables do is the caller's
+/// obligation, and holding the elements is all this type does.
 ///
 /// What it does hold to is that the elements are in Container ID order and name
 /// each Container once (spec: FM-17). That is one rule with two faces: the

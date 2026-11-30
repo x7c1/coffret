@@ -6,7 +6,7 @@ use crate::commit_conformance::faulty_store::FaultyStore;
 use crate::commit_conformance::fixtures::{
     container_id, control_keys, path, policy, prepared, request,
 };
-use crate::commit_conformance::library::{mapped, Library};
+use crate::commit_conformance::library::{added, mapped, Library};
 use crate::commit_conformance::racing_store::RacingStore;
 use crate::commit_conformance::rival_index::RivalIndex;
 use crate::generations::generation;
@@ -68,14 +68,14 @@ pub async fn two_writers_agree_on_one_head_chain(fixture: &CommitUnderTest) {
     // Two commits, two Keyring generations: the candidate the loser prepared
     // before it lost stays uncommitted and is not the one it committed
     // (spec: KL-3).
-    assert_eq!(winner.record.keyring().generation(), generation(1));
-    assert_eq!(loser.record.keyring().generation(), generation(2));
+    assert_eq!(added(&winner.record).generation(), generation(1));
+    assert_eq!(added(&loser.record).generation(), generation(2));
 
     let library = Library::read(store).await;
     assert_eq!(library.record(store, generation(1)).await, winner.record);
     assert_eq!(library.record(store, generation(2)).await, loser.record);
 
-    let keyring = library.keyring(store, loser.record.keyring()).await;
+    let keyring = library.key_table(store, loser.record.generation()).await;
     assert_eq!(
         mapped(&keyring),
         vec![container_id(1), container_id(2)],
@@ -121,7 +121,7 @@ pub async fn a_writer_that_loses_the_slot_rebases_onto_the_new_head(fixture: &Co
         "the rebased record names the head the rival committed",
     );
     assert_eq!(
-        outcome.record.keyring().generation(),
+        added(&outcome.record).generation(),
         generation(2),
         "the rebase prepares a fresh generation rather than reusing the candidate \
          it had already written (spec: KL-3)",
@@ -133,7 +133,7 @@ pub async fn a_writer_that_loses_the_slot_rebases_onto_the_new_head(fixture: &Co
     assert_eq!(rival.additions().len(), 1);
     assert_eq!(rival.additions()[0].container().id, container_id(1));
 
-    let keyring = library.keyring(store, outcome.record.keyring()).await;
+    let keyring = library.key_table(store, outcome.record.generation()).await;
     assert_eq!(
         mapped(&keyring),
         vec![container_id(1), container_id(2)],
@@ -218,7 +218,7 @@ pub async fn two_writers_on_one_head_leave_one_successor(fixture: &CommitUnderTe
     assert_eq!(rival.additions()[0].container().id, container_id(2));
     assert_eq!(library.record(store, generation(3)).await, outcome.record);
 
-    let keyring = library.keyring(store, outcome.record.keyring()).await;
+    let keyring = library.key_table(store, outcome.record.generation()).await;
     assert_eq!(
         mapped(&keyring),
         vec![container_id(1), container_id(2), container_id(3)],

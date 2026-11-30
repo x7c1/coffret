@@ -20,12 +20,15 @@ use coffret_format::{
 };
 use coffret_model::{
     ContainerKind, ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint,
-    KeyringCommitment, MasterKeyEpoch, ObjectRef, ReplicaPosition, SnapshotContent,
+    KeyringCommitment, LiveKeyringSegments, MasterKeyEpoch, ObjectRef, ReplicaPosition,
+    SnapshotContent,
 };
 
 use super::{prune_journal, PruneError, PruneOutcome, PruneRefusal, PruneRequest};
 use crate::byte_stream::ByteStream;
-use crate::commit::{commit_batch, write_first_head, CommitPolicy, CommitRequest, PreparedBatch};
+use crate::commit::{
+    commit_batch, write_first_head, CommitPolicy, CommitRequest, PreparedBatch, SegmentPolicy,
+};
 use crate::commit_conformance::faulty_store::FaultyStore;
 use crate::commit_conformance::fixtures::{container_id, master_key, prepared};
 use crate::commit_slot::CommitSlot;
@@ -46,12 +49,19 @@ pub(super) fn keys() -> LibraryKeys {
     LibraryKeys::derive(&master_key(), MasterKeyEpoch::FIRST)
 }
 
-/// Two replicas, so a case can lose one and still hold a set; and a threshold
-/// no case reaches, so a Snapshot is on Storage only where a case asked for one.
+/// Two replicas, so a case can lose one and still hold a set; a threshold no
+/// case reaches, so a Snapshot is on Storage only where a case asked for one;
+/// and small Keyring segments merged at every commit, so that each commit
+/// leaves one live segment and every segment before it superseded, which is
+/// what the disposal of superseded generations is about (spec: FM-17, KL-18).
 pub(super) fn policy() -> CommitPolicy {
     CommitPolicy::default()
         .with_replica_count(2)
         .with_checkpoint_threshold(1_000)
+        .with_segment_policy(SegmentPolicy {
+            small_segment_limit: 0,
+            ..SegmentPolicy::default()
+        })
 }
 
 /// The prune of the Library in `store` through the device whose catalog is
@@ -187,9 +197,20 @@ fn trashed(outcome: &PruneOutcome) -> BTreeSet<String> {
         .collect()
 }
 
-/// The Keyring generation the head a catalog stands at selects.
+/// The generation of the one live Keyring segment the head a catalog stands
+/// at stands on.
 async fn keyring_generation(index: &dyn Index) -> Generation {
-    checkpoint(index).await.keyring().generation()
+    only_segment(index).await.generation()
+}
+
+/// The one live Keyring segment the head a catalog stands at stands on: every
+/// commit under [`policy`] merges the segments before it into its own.
+async fn only_segment(index: &dyn Index) -> KeyringCommitment {
+    let checkpoint = checkpoint(index).await;
+    let [segment] = checkpoint.keyring().segments() else {
+        panic!("the catalog stands on one live segment");
+    };
+    segment.clone()
 }
 
 /// The checkpoint a catalog stands at.
@@ -225,6 +246,17 @@ async fn refused(store: &dyn ObjectStore, index: &dyn Index, keys: &LibraryKeys)
     }
 }
 
+/// `content` as a whole Snapshot carries it: its one live Keyring segment as
+/// the one Keyring tuple (spec: FM-16).
+pub(super) fn whole(content: SnapshotContent) -> SnapshotContent<KeyringCommitment> {
+    content.map_keyring(|live| {
+        let [segment] = live.segments() else {
+            panic!("a whole Snapshot names one live segment");
+        };
+        segment.clone()
+    })
+}
+
 /// Seals `content` as an ordinary Snapshot and stores it at `name`, as a
 /// writer other than the flow under test would.
 pub(super) async fn store_snapshot(
@@ -232,7 +264,7 @@ pub(super) async fn store_snapshot(
     name: &ControlObjectName,
     content: SnapshotContent,
 ) {
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
+    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(whole(content)))
         .expect("a Snapshot of a real catalog encodes");
     let object = encode_control_object(&ControlEncodeRequest::new(
         name,
@@ -407,7 +439,7 @@ async fn an_activation_snapshot_in_a_head_position_stays() {
     // catch-up of it reads the object again.
     let name = ControlObjectName::head(generation(1));
     let content = index.snapshot().await.expect("the catalog snapshots");
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
+    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(whole(content)))
         .expect("a Snapshot of a real catalog encodes");
     let object = encode_control_object(&ControlEncodeRequest::new(
         &name,
@@ -441,12 +473,17 @@ async fn a_snapshot_recording_another_keyring_tuple_is_refused() {
         .expect("the catalog snapshots")
         .into_parts();
     let committed = held.keyring().clone();
-    let other = KeyringCommitment::new(
-        committed.generation(),
-        committed.replica_count() + 1,
-        committed.set_digest(),
-    )
-    .expect("a real digest under another count is a commitment");
+    let [segment] = committed.segments() else {
+        panic!("the catalog stands on one live segment");
+    };
+    let other = LiveKeyringSegments::single(
+        KeyringCommitment::new(
+            segment.generation(),
+            segment.replica_count() + 1,
+            segment.set_digest(),
+        )
+        .expect("a real digest under another count is a commitment"),
+    );
     let wrong = IndexCheckpoint::at_head(
         held.master_key_epoch(),
         held.head_generation(),
@@ -489,7 +526,7 @@ async fn an_incomplete_keyring_set_is_refused() {
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
     library(&store, &index, &keys, 3).await;
-    let committed = checkpoint(&index).await.keyring().clone();
+    let committed = only_segment(&index).await;
     let lost = ControlObjectName::keyring_replica(
         committed.generation(),
         committed.set_digest(),
@@ -529,7 +566,7 @@ async fn a_replica_storage_will_not_hand_over_is_refused_too() {
     let inner = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
     library(&inner, &index, &keys, 2).await;
-    let committed = checkpoint(&index).await.keyring().clone();
+    let committed = only_segment(&index).await;
     let hidden = ControlObjectName::keyring_replica(
         committed.generation(),
         committed.set_digest(),
@@ -944,7 +981,7 @@ async fn a_set_past_the_head_stays() {
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
     library(&store, &index, &keys, 3).await;
-    let committed = checkpoint(&index).await.keyring().clone();
+    let committed = only_segment(&index).await;
     let own = replicas_of(&names(&store).await, committed.generation());
     let ahead = committed
         .generation()

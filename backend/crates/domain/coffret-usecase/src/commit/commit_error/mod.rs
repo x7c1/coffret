@@ -152,10 +152,12 @@ pub enum CommitError {
         /// The Container the committed Keyring says nothing about.
         container_id: ContainerId,
     },
-    /// No replica of the committed Keyring read back valid.
+    /// No replica of a live Keyring segment read back valid, and the commit
+    /// could not replace it.
     ///
-    /// One valid replica holds the whole key table (spec: KL-6), so a generation
-    /// that answers with none leaves the next one nothing to carry over.
+    /// One valid replica holds the segment's whole key table (spec: KL-6), so
+    /// a segment that answers with none is readable only where this device
+    /// keeps what it held (spec: KL-16, KL-19).
     /// Whether that is the Keyring loss RV-7 names — zero committed valid
     /// replicas, which repair cannot help — or a Storage failure a later run
     /// gets past is what `cause` carries: the walk stops either way, and
@@ -308,6 +310,17 @@ pub enum CommitError {
         /// What the domain refused, and why.
         cause: coffret_model::Error,
     },
+    /// The live Keyring segments do not map every current Container exactly
+    /// once (spec: KL-7, KL-20).
+    ///
+    /// Two live segments mapping one current Container give two answers to
+    /// which key opens it, and a current Container no live segment maps has
+    /// none. Neither is a Keyring a commit leaves, so a reader refuses it rather
+    /// than pick an answer, and a writer refuses to build on it.
+    InconsistentKeyring {
+        /// What the live segments refused, and why.
+        cause: coffret_model::Error,
+    },
     /// An object is not the control object its name and position promised.
     ///
     /// Reported rather than overwritten or written under another name: a second
@@ -402,6 +415,9 @@ impl fmt::Display for CommitError {
             // not. Which rule the value missed, and what was wrong with the
             // replica, are the causes' own answers and `source` hands them on,
             // so a caller printing the chain reads each part once.
+            Self::InconsistentKeyring { .. } => f.write_str(
+                "the live Keyring segments do not map every current Container exactly once",
+            ),
             Self::UnwritableControlValue { .. } => {
                 f.write_str("this commit assembled a control value the rules do not admit")
             }
@@ -577,7 +593,9 @@ impl error::Error for CommitError {
             }
             Self::UnrepairedKeyring { cause, .. } => Some(cause),
             Self::CorruptControlObject { fault, .. } => Some(fault),
-            Self::UnwritableControlValue { cause } => Some(cause),
+            Self::UnwritableControlValue { cause } | Self::InconsistentKeyring { cause } => {
+                Some(cause)
+            }
             _ => None,
         }
     }
@@ -627,6 +645,9 @@ impl Redacted for CommitError {
             ),
             Self::UnmappedContainer { container_id } => {
                 format!("Commit::UnmappedContainer(container={container_id})")
+            }
+            Self::InconsistentKeyring { cause } => {
+                format!("Commit::InconsistentKeyring: {}", cause.redacted())
             }
             Self::UnwritableControlValue { cause } => {
                 format!("Commit::UnwritableControlValue: {}", cause.redacted())

@@ -88,6 +88,19 @@ pub enum IndexError {
         /// Which rule it breaks.
         rule: RenameRule,
     },
+    /// A Journal record's Keyring segment lists are not ones a commit on the
+    /// live segments this catalog stands on could have written, and the record
+    /// is refused whole (spec: FM-15, KL-20).
+    ///
+    /// A record removes only segments that are live and adds only segments
+    /// newer than every live one, so a record that does neither describes a
+    /// Keyring no commit left. The catalog stays exactly where it was.
+    KeyringSegmentsRefused {
+        /// The generation of the refused record.
+        generation: Generation,
+        /// What the live segments refused, and why.
+        cause: coffret_model::Error,
+    },
     /// A local path the catalog has no way to keep.
     ///
     /// A filesystem may hand out a name that is not valid UTF-8, and a catalog

@@ -278,6 +278,9 @@ pub async fn a_fetch_that_reads_the_keyring_reports_what_it_found_and_the_next_d
         .expect("reading the checkpoint must succeed")
         .expect("the target stands at a committed state")
         .keyring()
+        .segments()
+        .last()
+        .expect("a committed Library has a live segment")
         .clone();
     overwrite(
         fixture.store(),

@@ -1,12 +1,10 @@
-//! Reading the pieces an Index Snapshot manifest lists, and holding the two
-//! forms of Snapshot to the one Keyring tuple this build's catalog keeps
-//! (spec: FM-16).
+//! Reading the pieces an Index Snapshot manifest lists (spec: FM-16).
 
 use coffret_format::{
     assemble_snapshot, decode_snapshot_piece, IndexSnapshotManifest, IndexSnapshotPayload,
     SnapshotPiece,
 };
-use coffret_model::{IndexCheckpoint, LiveKeyringSegments, SnapshotContent};
+use coffret_model::LiveKeyringSegments;
 
 use crate::commit::catch_up::skippable;
 use crate::commit::commit_error::{CommitError, CommitResult};
@@ -53,23 +51,6 @@ pub(crate) async fn read_pieces(
 /// The pieces `manifest` lists, as this device keeps them (spec: FM-16).
 pub(crate) fn kept_pieces(manifest: &IndexSnapshotManifest) -> Vec<KeptPiece> {
     manifest.pieces().iter().map(KeptPiece::listed).collect()
-}
-
-/// `content` with its live Keyring segments read as the one Keyring tuple
-/// this build's catalog holds, or `None` where they are not one segment.
-///
-/// A whole Snapshot names one tuple, read as one segment (spec: FM-16), and so
-/// does every manifest this build writes, because every record it commits
-/// names one (spec: FM-15). A manifest of several live segments is one a
-/// later build wrote, whose records this build does not read either.
-pub(crate) fn whole_keyring(
-    content: SnapshotContent<LiveKeyringSegments>,
-) -> Option<SnapshotContent> {
-    let [segment] = content.checkpoint().keyring().segments() else {
-        return None;
-    };
-    let segment = segment.clone();
-    Some(content.map_keyring(|_| segment))
 }
 
 /// Reads the piece at `position` of `manifest`'s list: fetched, opened under
@@ -124,15 +105,4 @@ pub(crate) async fn read_piece(
             piece: name.clone(),
         },
     }))
-}
-
-/// [`whole_keyring`], for a checkpoint read without its catalog.
-pub(crate) fn whole_keyring_checkpoint(
-    checkpoint: &IndexCheckpoint<LiveKeyringSegments>,
-) -> Option<IndexCheckpoint> {
-    let [segment] = checkpoint.keyring().segments() else {
-        return None;
-    };
-    let segment = segment.clone();
-    Some(checkpoint.clone().map_keyring(|_| segment))
 }

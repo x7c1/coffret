@@ -1,12 +1,12 @@
 //! The whole-Keyring form of a Journal record (schema 4 and 5): one Keyring tuple, the
 //! whole Keyring the commit selected (spec: FM-15).
 //!
-//! The form every device writes until the writers move to the segment form
-//! ([`super::segments`]), and the form a reader of the segment form still takes,
-//! as "the live segments are this one", so that a Library written before
-//! segments is read without a rewrite. Everything that spells the single tuple
-//! is here and nowhere else, so that once no Library needs migrating this module
-//! goes in one piece.
+//! The form devices wrote before the segment form ([`super::segments`]), and
+//! the form a reader of the segment form still takes, as "the live segments are
+//! this one", so that a Library written before segments is read without a
+//! rewrite. Its encoder stays for the fixtures that build such a Library.
+//! Everything that spells the single tuple is here and nowhere else, so that
+//! once no Library needs migrating this module goes in one piece.
 
 use coffret_model::{Generation, JournalRecord, KeyringCommitment};
 
@@ -59,7 +59,7 @@ const KEYRING_SET_DIGEST: &str = "keyring_set_digest";
 /// the record carries a name and left out otherwise; a reader of schema 4
 /// ignores it and loses only the name, so it raises `schema` and not
 /// `required_schema`.
-pub fn encode(record: &JournalRecord) -> Result<ControlPayload> {
+pub fn encode(record: &JournalRecord<KeyringCommitment>) -> Result<ControlPayload> {
     let mut map = MapBuilder::new();
     map.uint(SCHEMA_FIELD, SCHEMA);
     write_tuple(&mut map, record.keyring());
@@ -82,7 +82,10 @@ pub fn encode(record: &JournalRecord) -> Result<ControlPayload> {
 /// through [`decode_segmented_journal_record`](crate::decode_segmented_journal_record).
 ///
 /// The rest is read as both forms spell it.
-pub fn decode(payload: &ControlPayload, generation: Generation) -> Result<JournalRecord> {
+pub fn decode(
+    payload: &ControlPayload,
+    generation: Generation,
+) -> Result<JournalRecord<KeyringCommitment>> {
     body::read(payload, generation, SCHEMA, |fields, _| read_tuple(fields))
 }
 

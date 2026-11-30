@@ -38,8 +38,11 @@ pub use containers::the_containers_named_are_looked_up_by_id;
 mod envelopes;
 pub use envelopes::{
     a_new_epoch_replaces_every_kept_envelope,
+    a_record_removing_a_segment_that_is_not_live_is_refused,
+    the_envelopes_of_every_live_segment_are_kept_side_by_side,
     the_envelopes_of_the_generation_the_checkpoint_names_are_kept,
     the_next_generation_replaces_every_kept_envelope,
+    the_verified_replicas_are_kept_in_place_of_the_ones_before,
 };
 
 mod counts;
@@ -170,6 +173,9 @@ macro_rules! index_conformance {
             the_envelopes_of_the_generation_the_checkpoint_names_are_kept,
             the_next_generation_replaces_every_kept_envelope,
             a_new_epoch_replaces_every_kept_envelope,
+            the_envelopes_of_every_live_segment_are_kept_side_by_side,
+            a_record_removing_a_segment_that_is_not_live_is_refused,
+            the_verified_replicas_are_kept_in_place_of_the_ones_before,
             no_pieces_are_kept_until_a_list_of_the_checkpoint_is,
             a_replay_marks_the_ranges_it_changes,
             a_restore_marks_only_the_ranges_it_changes,

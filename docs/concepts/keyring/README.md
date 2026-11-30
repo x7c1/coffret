@@ -23,7 +23,15 @@ the **live** segments, and the Library's key table is their union: every
 current Container is mapped by exactly one live segment. A segment is never
 rewritten to drop a Container that left the current set; that element simply
 stops mattering. A commit therefore writes and reads back only what it added,
-not the whole key table (spec: FM-15).
+not the whole key table, and a commit that adds no Container writes no
+Keyring object unless a segment lost every replica or a replica needs
+repair (spec: FM-15, KL-13). A segment that has come to hold more elements of
+departed Containers than of current ones is **rebuilt** into a new segment
+of its current elements, and once too many **small** segments are live they
+are **merged** into one; either is
+carried by the record of a commit that adds a Container, which adds the new
+segment and removes the ones it replaces (spec: FM-15, FM-17). Until such a
+commit, a stale segment stays live.
 
 A [Journal](../journal/) record says which segments its commit **added** and
 which it **removed**, and an [Index Snapshot](../index-snapshot/) lists the
@@ -43,19 +51,18 @@ committed control state has no reachable envelope for it (spec: KL-7). Reading t
 replica — the count adds redundancy, never a quorum (spec: KL-6). Every
 generation belongs to one Master Key epoch; its number runs across epochs
 without restarting. A Library's first generation is written when the Library
-is created, with an empty key table, and is the one its first head selects
-(spec: CP-2, FM-13).
+is created, with an empty key table, and is the first segment its first head
+adds (spec: CP-2, FM-13).
 
-Every commit writes a whole new generation, so older ones pile up beside the
-one the head selects. A generation is **superseded** once a later one of the
-same epoch is committed and complete. Nothing current needs it any more —
-every current Container is mapped by the newest committed generation
-(spec: KL-7) — but the Journal records that selected it still name it, so it
-stays until those records go. `prune` removes them and then moves every
-replica of each superseded generation older than its checkpoint's to the
-provider's trash; there is no number of older generations kept back and no
-grace period (spec: KL-18). A superseded generation is never repaired: a
-device repairs only the generation its head selects once it has caught up
+A generation is **superseded** once a later one of the same epoch is
+committed and complete and it is no longer a live segment. Nothing current
+needs it any more — every current Container is mapped by a live segment
+(spec: KL-7) — but the Journal records that named it still do, so it stays
+until those records go. `prune` removes them and then moves every replica of
+each generation older than the oldest live segment its checkpoint records to
+the provider's trash; there is no number of older generations kept back and
+no grace period (spec: KL-18). A superseded generation is never repaired: a
+device repairs only the live segments of its head once it has caught up
 (spec: KL-13).
 
 ### Keyring commitment
@@ -103,10 +110,15 @@ combinations are
 | Keyring loss | yes | none | unreadable and not repairable from Storage alone |
 
 A degraded set is repaired automatically, and the device that repairs it is
-the one about to write. A commit examines every replica the committed set
-declares before it writes a generation of its own, rewrites the positions
-that are missing or unreadable from a surviving replica, and confirms each by
-reading it back (spec: KL-11, KL-13, KL-14). A position whose object Storage
+the one about to write. Before it writes a segment of its own, a commit
+confirms from the listing of the control objects that every replica of every
+live segment is there, reading only the ones it has not already read under
+the digest the provider now lists them with, rewrites the positions that are
+missing or unreadable from a surviving replica, and confirms each by reading
+it back (spec: KL-11, KL-13, KL-14). A segment that lost every replica has
+nothing to rewrite it from; a device that keeps its current envelopes
+replaces it with a segment of them, and one that does not refuses the write
+(spec: KL-16). A position whose object Storage
 would not hand over is not among them: nothing about that object is known, so
 it is not known to be lost and nothing is written over it — and the set is
 still short of a valid replica there.
@@ -118,11 +130,13 @@ replicas that survive; the next write examines the set and repairs it afresh
 it cannot read and carries on (spec: RV-2) — because a repair is a write, and
 a run asked only to hand files over does not make one.
 
-A device keeps, in its [Index](../index/), what the committed generation its
-checkpoint names maps each current Container to, so a fetch opens a Container
+A device keeps, in its [Index](../index/), what the live segments its
+checkpoint names map each current Container to, so a fetch opens a Container
 with the envelope it keeps and reads the Keyring only where it keeps none. That
 copy is a cache of one committed replica: the replicas on Storage stay what a
-restore, a repair and a commit read (spec: KL-19).
+restore and a repair read, and a commit reads them too except for a segment
+that lost every replica, whose current elements only this copy still names
+(spec: KL-16, KL-19).
 
 Neither the loss nor the repair is ever silent: a run reports every position it
 put back, whether it commits or fails after the repair, and a write the gate
@@ -195,8 +209,13 @@ candidate rather than a degraded Keyring.
   Containers the commit adds)
 - add, remove (a segment, in the record of the commit that does so)
 - replicate (a Keyring generation before the Journal commit that selects it)
-- examine (the committed replica set, on every commit, to learn which
-  positions a valid replica no longer stands at)
+- examine (the live segments' replica sets, on every commit, to learn which
+  positions a valid replica no longer stands at — reading only those whose
+  listed digest is not the one a read verified)
+- merge (the small live segments into one), rebuild (a mostly stale segment
+  out of its current elements) — each in the record of a commit that adds a
+  Container, which adds the new segment and removes what it merged or rebuilt
+  (spec: FM-15, FM-17)
 - repair (a degraded committed replica set, before the commit that would
   otherwise write past it)
 - supersede (an older generation, once a later one of the same epoch is

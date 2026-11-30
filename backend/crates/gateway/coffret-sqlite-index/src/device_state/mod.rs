@@ -5,7 +5,9 @@
 //! materialization record about the Entry it names (spec: EP-10, FM-15).
 
 mod envelopes;
-pub(crate) use envelopes::{keep_envelopes, kept_envelopes};
+pub(crate) use envelopes::{
+    keep_envelopes, keep_verified_replicas, kept_envelope_counts, kept_envelopes, verified_replicas,
+};
 
 mod held_parcels;
 pub(crate) use held_parcels::{held_parcels, held_parcels_of, hold_parcel, let_go_parcel};

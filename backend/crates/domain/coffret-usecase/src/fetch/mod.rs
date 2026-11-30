@@ -43,12 +43,13 @@
 //!    untouched, and the run goes on to the next Entry. Nothing is skipped
 //!    quietly, which is the same posture EP-4 takes about never silently
 //!    selecting one of two files.
-//! 4. **Open the committed Keyring** (spec: KL-1, KL-3, KL-6, RV-2, RV-3). The
-//!    caught-up checkpoint names the exact replica set the commit behind it
-//!    selected, and one valid replica of it carries the whole key table. A
-//!    replica that does not open, or whose key table is not the one its name
-//!    promises, is stepped over: a degraded set still serves a fetch. A
-//!    generation no replica of answers is the loss RV-7 names and stops the run.
+//! 4. **Open the committed Keyring** (spec: KL-1, KL-3, KL-6, KL-20, RV-2,
+//!    RV-3). The caught-up checkpoint names the live Keyring segments, and one
+//!    valid replica of each carries that segment's key table; their union is
+//!    the Library's. A replica that does not open, or whose key table is not
+//!    the one its name promises, is stepped over: a degraded set still serves a
+//!    fetch. A segment no replica of answers is the loss RV-7 names and stops
+//!    the run.
 //! 5. **Fetch each Container once** (spec: PK-16, FM-15). A folder fetch
 //!    reads each Container it needs whole — every parcel at once, which PK-16
 //!    allows — however many of its Entries are wanted, pulled under the

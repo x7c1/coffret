@@ -15,8 +15,8 @@ use coffret_format::{
 use coffret_model::{
     CiphertextLenClaim, ContainerAddition, ContainerId, ContainerKind, ContainerSummary,
     ContentHash, ControlObjectKind, ControlObjectName, DepositedAt, EntryExtent, EntryMetadata,
-    EntryNumber, EntryPath, EntryRename, Generation, JournalRecord, MasterKeyEpoch, Mtime,
-    SnapshotContent,
+    EntryNumber, EntryPath, EntryRename, Generation, JournalRecord, KeyringCommitment,
+    MasterKeyEpoch, Mtime, SnapshotContent,
 };
 
 use super::catch_up;
@@ -82,7 +82,7 @@ fn pack() -> ContainerAddition {
 }
 
 /// The record at generation 1, adding [`pack`].
-fn adding_the_pack() -> JournalRecord {
+fn adding_the_pack() -> JournalRecord<KeyringCommitment> {
     JournalRecord::new(
         generation(1),
         Some(Generation::FIRST),
@@ -284,7 +284,7 @@ async fn a_snapshot_from_before_deposit_times_is_refused() {
 
 /// A record at `head` renaming `renames` of [`pack`]'s Entries, each given as
 /// its entry number and the path it takes.
-fn renaming_at(head: u64, renames: &[(u32, &str)]) -> JournalRecord {
+fn renaming_at(head: u64, renames: &[(u32, &str)]) -> JournalRecord<KeyringCommitment> {
     let id = pack().container().id;
     JournalRecord::new(
         generation(head),
@@ -372,7 +372,7 @@ async fn a_snapshot_and_the_renames_after_it_reach_what_a_full_replay_does() {
     let standing = InMemoryIndex::new();
     for record in &records[..3] {
         standing
-            .apply(record.clone())
+            .apply(record.clone().map_keyring(Into::into))
             .await
             .expect("the records up to the checkpoint apply");
     }
@@ -385,7 +385,8 @@ async fn a_snapshot_and_the_renames_after_it_reach_what_a_full_replay_does() {
             standing
                 .snapshot()
                 .await
-                .expect("the catalog stands at the third head"),
+                .expect("the catalog stands at the third head")
+                .map_keyring(|live| live.segments()[0].clone()),
         ))
         .expect("a fixture Snapshot encodes"),
     )

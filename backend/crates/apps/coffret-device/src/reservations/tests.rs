@@ -246,6 +246,30 @@ impl Index for PausingIndex {
         self.inner.kept_envelopes(containers).await
     }
 
+    async fn kept_envelope_counts(
+        &self,
+    ) -> IndexResult<std::collections::BTreeMap<coffret_model::Generation, u64>> {
+        self.inner.kept_envelope_counts().await
+    }
+
+    async fn verified_replicas(
+        &self,
+    ) -> IndexResult<
+        std::collections::BTreeMap<String, coffret_usecase::device_state::VerifiedReplica>,
+    > {
+        self.inner.verified_replicas().await
+    }
+
+    async fn keep_verified_replicas(
+        &self,
+        replicas: std::collections::BTreeMap<
+            String,
+            coffret_usecase::device_state::VerifiedReplica,
+        >,
+    ) -> IndexResult<()> {
+        self.inner.keep_verified_replicas(replicas).await
+    }
+
     async fn kept_pieces(&self) -> IndexResult<Option<coffret_usecase::device_state::KeptPieces>> {
         self.inner.kept_pieces().await
     }

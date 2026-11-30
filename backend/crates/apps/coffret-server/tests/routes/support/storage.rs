@@ -213,9 +213,24 @@ impl Served {
             .expect("the Container is purged");
     }
 
-    /// Mangles the first replica of the Library's committed Keyring set, so
-    /// every read of the set from now on steps over a position it has
-    /// established as lost and reads the next (spec: KL-5, KL-6).
+    /// How many replicas the live Keyring segments of the Library's head
+    /// declare, as the filling device's catalog names them (spec: KL-20).
+    pub async fn live_keyring_replicas(&self) -> usize {
+        self.filled
+            .checkpoint()
+            .await
+            .expect("the filling device's catalog answers")
+            .expect("the filling device committed")
+            .keyring()
+            .segments()
+            .iter()
+            .map(|segment| usize::from(segment.replica_count()))
+            .sum()
+    }
+
+    /// Mangles the first replica of the newest live segment of the Library's
+    /// Keyring, so every read of the set from now on steps over a position it
+    /// has established as lost and reads the next (spec: KL-5, KL-6, KL-20).
     ///
     /// Written straight into the store, behind the served device's switch and
     /// counter: a Keyring replica that went bad is a fact about Storage, and
@@ -232,7 +247,11 @@ impl Served {
             .await
             .expect("the filling device's catalog answers")
             .expect("the filling device committed");
-        let committed = checkpoint.keyring();
+        let committed = checkpoint
+            .keyring()
+            .segments()
+            .last()
+            .expect("a committed Library has a live segment");
         assert!(
             committed.replica_count() >= 2,
             "a set to degrade has a second position to fall back onto (spec: KL-8)",

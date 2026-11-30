@@ -8,14 +8,15 @@
 //! FM-15).
 
 use coffret_model::{
-    ContainerSummary, ControlObjectName, EntryLocation, IndexCheckpoint, LibraryName, ObjectRef,
+    ContainerSummary, ControlObjectName, EntryLocation, IndexCheckpoint, LibraryName,
+    LiveKeyringSegments, ObjectRef,
 };
 use coffret_usecase::{IndexError, IndexResult};
 use rusqlite::{params, Connection};
 
-use crate::error::{classify, violation, Violation};
+use crate::error::{classify, unreadable_model, violation, Violation};
 use crate::folder_totals;
-use crate::query::first;
+use crate::query::{collect, first};
 use crate::rows;
 
 mod apply;
@@ -36,13 +37,26 @@ pub(crate) use snapshot::{checkpoint, library_name, snapshot};
 fn read_checkpoint(
     connection: &Connection,
 ) -> IndexResult<Option<(IndexCheckpoint, Option<ControlObjectName>)>> {
-    first(
+    const OPERATION: &str = "reading the live Keyring segments";
+    let Some((checkpoint, adopted_from)) = first(
         connection,
         "SELECT * FROM checkpoint",
         [],
         "reading the checkpoint",
         rows::checkpoint,
-    )
+    )?
+    else {
+        return Ok(None);
+    };
+    let segments = collect(
+        connection,
+        "SELECT * FROM keyring_segments ORDER BY generation",
+        [],
+        OPERATION,
+        rows::keyring_segment,
+    )?;
+    let live = LiveKeyringSegments::new(segments).map_err(unreadable_model(OPERATION))?;
+    Ok(Some((checkpoint.map_keyring(|()| live), adopted_from)))
 }
 
 /// Writes the state a restore or a replay reached, leaving the record of which
@@ -53,17 +67,13 @@ fn write_checkpoint(connection: &Connection, checkpoint: &IndexCheckpoint) -> In
         .execute(
             "INSERT INTO checkpoint (
                  only_row, master_key_epoch, head_generation, journal_generation,
-                 next_commit_slot, keyring_generation, keyring_replica_count,
-                 keyring_set_digest, adopted_snapshot
-             ) VALUES (0, ?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)
+                 next_commit_slot, adopted_snapshot
+             ) VALUES (0, ?1, ?2, ?3, ?4, NULL)
              ON CONFLICT (only_row) DO UPDATE SET
                  master_key_epoch = excluded.master_key_epoch,
                  head_generation = excluded.head_generation,
                  journal_generation = excluded.journal_generation,
-                 next_commit_slot = excluded.next_commit_slot,
-                 keyring_generation = excluded.keyring_generation,
-                 keyring_replica_count = excluded.keyring_replica_count,
-                 keyring_set_digest = excluded.keyring_set_digest",
+                 next_commit_slot = excluded.next_commit_slot",
             params![
                 rows::to_integer(
                     OPERATION,
@@ -81,16 +91,32 @@ fn write_checkpoint(connection: &Connection, checkpoint: &IndexCheckpoint) -> In
                     checkpoint.journal_generation().get(),
                 )?,
                 checkpoint.next_commit_slot(),
-                rows::to_integer(
-                    OPERATION,
-                    "keyring_generation",
-                    checkpoint.keyring().generation().get(),
-                )?,
-                i64::from(checkpoint.keyring().replica_count()),
-                checkpoint.keyring().set_digest(),
             ],
         )
         .map_err(classify(OPERATION))?;
+    write_segments(connection, checkpoint.keyring())
+}
+
+/// Replaces the live Keyring segments the checkpoint row stands on, inside
+/// the transaction that writes the row (spec: KL-20).
+fn write_segments(connection: &Connection, live: &LiveKeyringSegments) -> IndexResult<()> {
+    const OPERATION: &str = "writing the live Keyring segments";
+    connection
+        .execute("DELETE FROM keyring_segments", [])
+        .map_err(classify(OPERATION))?;
+    for segment in live.segments() {
+        connection
+            .execute(
+                "INSERT INTO keyring_segments (generation, replica_count, set_digest)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    rows::to_integer(OPERATION, "generation", segment.generation().get())?,
+                    i64::from(segment.replica_count()),
+                    segment.set_digest(),
+                ],
+            )
+            .map_err(classify(OPERATION))?;
+    }
     Ok(())
 }
 

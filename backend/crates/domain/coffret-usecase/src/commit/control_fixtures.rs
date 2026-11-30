@@ -56,7 +56,7 @@ pub(super) fn commitment() -> KeyringCommitment {
 /// Empty on purpose: what these cases are about is which objects a flow reads
 /// and in what order, and a record carrying Containers would only make the
 /// fixture longer.
-pub(super) fn record_at(head: Generation) -> JournalRecord {
+pub(super) fn record_at(head: Generation) -> JournalRecord<KeyringCommitment> {
     JournalRecord::new(
         head,
         head.get().checked_sub(1).map(generation),

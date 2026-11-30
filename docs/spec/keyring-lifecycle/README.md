@@ -29,7 +29,8 @@ Concept background: [Keyring](../../concepts/keyring/),
 - **KL-2.** A replica set is **complete** when its valid replicas agree on
   one epoch, generation, replica count, and `set_digest`, and every replica
   position declared by that count is present exactly once. A candidate set can
-  reach completeness before any commit selects it. *(Form: test)*
+  reach completeness before any commit selects it. The Keyring is complete
+  when every live segment's set is (KL-20). *(Form: test)*
 - **KL-3.** A replica set becomes **committed** only when a successful
   Journal commit or Master Key epoch activation selects its exact commitment
   tuple — `master_key_epoch`, generation, replica count, and `set_digest`
@@ -56,24 +57,39 @@ Concept background: [Keyring](../../concepts/keyring/),
   mapped either to its Key Envelope or to an explicit **key-lost marker**
   recording that the committed control state has no reachable envelope for
   it. The marker makes no claim about authenticated local key material outside
-  Storage, which may later restore an envelope through RV-8. *(Form: test)*
+  Storage, which may later restore an envelope through RV-8. A Container is
+  mapped by one live segment only, so recording its key as lost is a commit
+  that replaces the segment holding it, as FM-15 spells. *(Form: test)*
 - **KL-8.** A generation's commitment selects the replica count required for
   that generation; a newly prepared generation uses the current replica
   policy, whose initial value is three. *(Form: test)*
-- **KL-9.** Replication is effective only within one generation: envelopes
-  introduced by a newer generation are protected only by that generation's
-  replicas, never by older generations still on Storage, which `prune`
-  disposes of once superseded (KL-18). *(Form: test)*
+- **KL-9.** Replication is effective only within one generation: the
+  envelopes a segment holds are protected only by that segment's replicas,
+  never by another segment or by older generations still on Storage, which
+  `prune` disposes of once superseded (KL-18). A segment that lost every
+  replica is not re-materialized out of another generation; it is replaced
+  under KL-16. *(Form: test)*
 - **KL-10.** Every Keyring generation belongs to one `master_key_epoch`; the
   generation numbers the successive envelope sets across the Library's whole
   life and never restarts at a rotation, so a generation number is never
   reused and determines its epoch. *(Form: test; not yet implemented:
   generations across a Master Key rotation)*
-- **KL-11.** Restore may use any one committed valid replica. If at least one
-  but fewer than the committed count remain, restore proceeds with the
-  degraded set, but the set must be repaired to complete before another
-  write, `prune`, or Master Key rotation. *(Form: test; not yet implemented: the
-  repair before a `prune` or a Master Key rotation)*
+- **KL-11.** Restore may use any one committed valid replica of each live
+  segment. If at least one but fewer than the committed count remain, restore
+  proceeds with the degraded set, but the set must be repaired to complete
+  before another write, `prune`, or Master Key rotation. *(Form: test; not yet
+  implemented: the repair before a `prune` or a Master Key rotation)*
+  - Before each commit the writer confirms, from the control-object listing
+    and never from a listing of the Containers, that every replica position of
+    every live segment is present and valid (KL-1), and repairs the ones that
+    are not (KL-13). A device records, for each replica it read and verified,
+    the digest Storage reported for it in the listing it read it through; a
+    position listed under that same digest holds the bytes that read back
+    valid and is not read again. A position seen for the first time, one whose
+    listed digest changed, one a merge or a rebuild of its segment needs
+    (FM-17), and every position on a provider that reports no digest are read.
+    The record is device state: nothing of it reaches Storage (CK-7), and
+    losing it costs one read of each replica.
 - **KL-12.** A valid replica set with no reachable committed Journal record
   or Index Snapshot is treated as a suspected orphan; its disposal follows the
   orphan-cleanup rules (OC-2, OC-3, OC-4). A superseded generation (KL-18)
@@ -84,10 +100,10 @@ Concept background: [Keyring](../../concepts/keyring/),
   replica set degraded (KL-5) rewrites the missing replicas from any
   committed valid replica, restoring the full committed count. Repair only
   re-materializes the committed generation — it never invents state and
-  never deletes anything. Repair rewrites only the generation the device's
-  head selects after it has caught up (CK-9); a device that finds replicas
-  missing from an older generation catches up first and repairs nothing if
-  that generation has been superseded (KL-18). *(Form: test)*
+  never deletes anything. Repair rewrites only the live segments of the head
+  the device stands at after it has caught up (CK-9); a device that finds
+  replicas missing from an older generation catches up first and repairs
+  nothing if that generation has been superseded (KL-18). *(Form: test)*
 - **KL-14.** Replica objects are identified by generation and replica
   position — a generation belongs to exactly one epoch (KL-10) — and a replica
   at `(generation, set_digest, position)` has exactly one valid content: the
@@ -111,19 +127,21 @@ Concept background: [Keyring](../../concepts/keyring/),
     write *different* content, and here they cannot.
 - **KL-15.** Replica loss and the repair performed are surfaced to the user
   as a health event, never silently, by a run that read the replica set: a
-  catch-up that reads the committed Keyring (KL-19), the examination before
-  a commit (KL-11), a restore, or a fetch that reads the key table because
-  the device keeps no envelope it may use. A fetch that opens its Containers
-  with envelopes the device keeps (KL-19) reads no replica and so reports no
-  loss; a loss that befell the set since the last read is surfaced by the
-  next run that reads the replicas. *(Form: test)*
+  catch-up that reads the committed Keyring (KL-19), the check before a
+  commit (KL-11), a restore, or a fetch that reads the key table because
+  the device keeps no envelope it may use. A position the check showed valid
+  by its listed digest alone was not read, and is reported as nothing. A
+  fetch that opens its Containers with envelopes the device keeps (KL-19)
+  reads no replica and so reports no loss; a loss that befell the set since
+  the last read is surfaced by the next run that reads the replicas.
+  *(Form: test)*
   - A run reports as loss only what a read established: a replica missing,
     or read and found invalid (KL-1). Of a position Storage would not hand
     over, it says loss there is not established, since the replica there may
     still be valid; a run that stepped over only such positions does not call
     the set degraded (KL-5).
   - A run that opens its Containers under a key table its process kept from
-    an earlier read under the same Keyring commitment does not read the
+    an earlier read under the same live segments does not read the
     Keyring again, and carries the finding that earlier read made. A finding
     that the set was short is kept only until this process next catches up
     or runs a write (sync, freeze, delete); either one forgets it, so the
@@ -137,6 +155,16 @@ Concept background: [Keyring](../../concepts/keyring/),
   rotation remain refused (KL-11), while reads and restore remain allowed
   from the surviving committed valid replicas. The failure is reported and
   retried; the gate is never partially relaxed. *(Form: test)*
+  - A live segment no replica of which is valid, and none merely not handed
+    over, has nothing to repair from. A writer standing at the head that can
+    name the segment's current elements from the entries it keeps (KL-19)
+    admits its commit by replacing the segment: the record removes the lost
+    one and adds a segment carrying those elements (FM-15). A lost segment
+    with no current element is removed with nothing in its place, unless it is
+    the newest live one, which is replaced by a segment mapping nothing
+    (FM-15). Where some current
+    Container is mapped neither by an entry it keeps nor by a live segment it
+    read, it cannot, and the commit is refused as Keyring loss (RV-7).
 - **KL-17.** A current Container mapped to a key-lost marker by the committed
   Keyring remains current: nothing authorizes deleting its ciphertext, and it
   leaves the current set only through a genuine committed removal — the user
@@ -151,17 +179,18 @@ Concept background: [Keyring](../../concepts/keyring/),
     whether `update` or `freeze` (PK-13) builds it, and only a replacement
     whose content differs is stamped with a new one.
 - **KL-18.** A Keyring generation is **superseded** once a later generation
-  of the same epoch is committed and complete (KL-2, KL-3). `prune` disposes
-  of every replica of each superseded generation older than the generation
-  its Snapshot records (CK-3, CK-5), after it has deleted the Journal records
-  that Snapshot covers (CK-4, CK-6), and never of the generation the Snapshot
-  records or the generation the current head selects. Disposal is a
+  of the same epoch is committed and complete (KL-2, KL-3) and it is no live
+  segment. `prune` disposes of every replica of each generation older than the
+  oldest live segment its Snapshot records (CK-3, CK-5), after it has deleted
+  the Journal records that Snapshot covers (CK-4, CK-6), and never of a live
+  segment's. Disposal is a
   recoverable `trash`, the same removal `prune` applies to Journal records;
   only a Master Key rotation deletes Keyring replicas irreversibly (MR-3).
   *(Form: test; not yet implemented: disposal in a Library past its first
-  epoch, which keeps every generation until rotation is implemented)*
+  epoch, which keeps every generation until rotation is implemented, and of a
+  segment a record removed while an older one stays live)*
   - Nothing left on Storage after `prune` reaches such a generation: every
-    current Container is mapped by the Snapshot's generation or a later one
+    current Container is mapped by a live segment the Snapshot records
     (KL-7), the Journal records that selected the older generations are gone,
     and an older Index Snapshot that records one can no longer be replayed to
     the head, so it is not a starting point a recovery could use (CK-9, RV-1);
@@ -181,27 +210,32 @@ Concept background: [Keyring](../../concepts/keyring/),
     the next `prune` takes both.
 - **KL-19.** A device keeps, in its Index, what the committed Keyring maps
   each current Container to — its Key Envelope or its key-lost marker
-  (KL-7) — taken from the committed generation its checkpoint names, with
-  that generation and its `master_key_epoch`. A fetch opens a Container with
+  (KL-7) — taken from the live segment that maps it, with that segment's
+  generation and its `master_key_epoch`. A fetch opens a Container with
   the envelope the device keeps, and reports a Container whose kept entry is
   the key-lost marker as key-lost (KL-17), without reading the Keyring; where
-  the device keeps nothing for a current Container from the generation its
-  checkpoint names, the fetch reads the committed Keyring (KL-6) and keeps
+  the device keeps nothing for a current Container from a live segment its
+  checkpoint names, the fetch reads the live segments (KL-6, KL-20) and keeps
   what it read. The replicas on Storage stay the copies a restore, a repair
   and a commit rely on (KL-6, KL-11, KL-13): what the device keeps is a cache
-  of one committed replica, and nothing a commit, restore or repair decides
-  is taken from it. *(Form: test)*
-  - The device keeps a generation's entries only while its checkpoint names
-    that generation, and replaces every entry it kept when it does: an entry
-    of a Container that left the current set goes, and so does every entry of
-    an earlier epoch at a Master Key rotation (KL-10). Entries of a
-    generation the checkpoint has moved past are not used, even for a
-    Container whose element a later generation carried over unchanged.
+  of one committed replica, nothing a restore or repair decides is taken from
+  it, and a commit takes from it only the current elements of a live segment
+  that lost every replica (KL-16). A segment a commit finds mostly stale by
+  counting what it keeps is confirmed against that segment's replica before it
+  is rebuilt (FM-17). *(Form: test)*
+  - The device keeps a segment's entries only while its checkpoint names
+    that segment as live: when it keeps entries, an entry of a Container that
+    left the current set goes, so does an entry of a segment no longer live,
+    and so does every entry of an earlier epoch at a Master Key rotation
+    (KL-10). Entries of a segment the checkpoint no longer names are not used,
+    even for a Container whose element a replacement carried over unchanged.
   - A catch-up made on its own, or the one a fetch begins with, that moves
-    the catalog reads the committed Keyring of the head it reached and keeps
-    its entries; a read that fails keeps nothing and fails no catch-up, and
+    the catalog reads the live segments that became live while it caught up —
+    every one, for a catalog that stood at no committed state — and keeps
+    their entries; a read that fails keeps nothing and fails no catch-up, and
     the fetch after it reads the Keyring itself. A commit made on the device
-    keeps the entries of the generation it selected. Its finding, where it
+    keeps the entries of the segments it added, and of every live segment it
+    read. Its finding, where it
     had to step over a position, is the run's to report as any read's is
     (KL-15). The catch-up a writing run begins with keeps nothing, so where
     that run commits nothing the next fetch reads the Keyring itself.
@@ -225,5 +259,4 @@ Concept background: [Keyring](../../concepts/keyring/),
   added one is newer than every segment live before it. A record of the
   whole-Keyring form, naming one Keyring tuple, makes the live set exactly that one; an
   existing Keyring generation is so inherited as one live segment, and is not
-  split. *(Form: test; not yet implemented: commits, catch-ups and restores
-  reading the live segments, which still read the one tuple of the whole-Keyring form)*
+  split. *(Form: test)*

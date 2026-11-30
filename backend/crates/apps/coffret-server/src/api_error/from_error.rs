@@ -201,6 +201,12 @@ fn from_commit(commit: &CommitError) -> ApiError {
         CommitError::DuplicateControlObject { .. } => ApiError::unverified(
             "Storage holds two control objects under one name, so the Library is inconsistent",
         ),
+        // The records name live Keyring segments that map a current Container
+        // twice or not at all (spec: KL-7, KL-20): control state the Library
+        // cannot be read from, like a corrupt object.
+        CommitError::InconsistentKeyring { .. } => ApiError::unverified(
+            "the Library's Keyring does not map every current Container exactly once",
+        ),
         CommitError::EpochActivated { .. } => ApiError::epoch(),
         CommitError::Index(_) => catalog_unusable(),
         CommitError::EntryPathCollision { .. }

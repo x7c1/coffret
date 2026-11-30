@@ -1,7 +1,7 @@
 use std::error;
 use std::fmt;
 
-use coffret_model::{ControlObjectName, KeyringCommitment, MasterKeyEpoch, Redacted};
+use coffret_model::{ControlObjectName, LiveKeyringSegments, MasterKeyEpoch, Redacted};
 
 use crate::commit::ShortKeyring;
 use crate::prune::refused_piece::RefusedPiece;
@@ -22,8 +22,8 @@ pub enum PruneRefusal {
     /// The Library has committed nothing — not even its first head — so there
     /// is no head to checkpoint and no record to remove (spec: FM-13).
     NothingCommitted,
-    /// The Snapshot does not record the Keyring tuple the head committed
-    /// (spec: CK-3, CK-5, KL-3).
+    /// The Snapshot does not record the live Keyring segments the head stands
+    /// on (spec: CK-3, CK-5, KL-3, KL-20).
     ///
     /// A Snapshot of the head is meant to carry exactly what the head selected,
     /// so this is a Snapshot another writer got wrong; once the records were
@@ -34,12 +34,12 @@ pub enum PruneRefusal {
         snapshot: ControlObjectName,
         /// The epoch the Snapshot records.
         recorded_epoch: MasterKeyEpoch,
-        /// The Keyring commitment the Snapshot records.
-        recorded: KeyringCommitment,
+        /// The live Keyring segments the Snapshot records.
+        recorded: LiveKeyringSegments,
         /// The epoch the head committed under.
         committed_epoch: MasterKeyEpoch,
-        /// The Keyring commitment the head committed.
-        committed: KeyringCommitment,
+        /// The live Keyring segments the head stands on.
+        committed: LiveKeyringSegments,
     },
     /// The committed Keyring set is not complete on Storage: a position its
     /// count declares is lost, or Storage would not hand it over (spec: KL-2,
@@ -101,17 +101,14 @@ impl fmt::Display for PruneRefusal {
                 committed,
             } => write!(
                 f,
-                "the checkpoint {snapshot} records Keyring generation {} ({} replicas) of \
-                 epoch {recorded_epoch}, but the head committed generation {} ({} replicas) \
-                 of epoch {committed_epoch}",
-                recorded.generation(),
-                recorded.replica_count(),
-                committed.generation(),
-                committed.replica_count(),
+                "the checkpoint {snapshot} records the live Keyring segments [{}] of epoch \
+                 {recorded_epoch}, but the head stands on [{}] of epoch {committed_epoch}",
+                generations(recorded),
+                generations(committed),
             ),
             Self::KeyringIncomplete { short, .. } if short.established() => write!(
                 f,
-                "the committed Keyring generation {} is missing {} of its {} replicas; the \
+                "the live Keyring segment {} is missing {} of its {} replicas; the \
                  next sync, freeze or rename that commits a change repairs it",
                 short.generation(),
                 short.lost(),
@@ -119,8 +116,8 @@ impl fmt::Display for PruneRefusal {
             ),
             Self::KeyringIncomplete { short, .. } => write!(
                 f,
-                "Storage did not hand over {} of the {} replicas of the committed Keyring \
-                 generation {}, so the set is not known to be complete",
+                "Storage did not hand over {} of the {} replicas of the live Keyring segment \
+                 {}, so the set is not known to be complete",
                 short.unfetched(),
                 short.replicas(),
                 short.generation(),
@@ -192,10 +189,10 @@ impl Redacted for PruneRefusal {
                 committed,
                 ..
             } => format!(
-                "PruneRefusal::KeyringNotCommitted(snapshot={snapshot}, recorded={}, \
-                 committed={})",
-                recorded.generation(),
-                committed.generation(),
+                "PruneRefusal::KeyringNotCommitted(snapshot={snapshot}, recorded=[{}], \
+                 committed=[{}])",
+                generations(recorded),
+                generations(committed),
             ),
             Self::KeyringIncomplete { snapshot, short } => format!(
                 "PruneRefusal::KeyringIncomplete(snapshot={snapshot}, generation={}, \
@@ -225,4 +222,14 @@ impl Redacted for PruneRefusal {
             ),
         }
     }
+}
+
+/// The generations of `live`, spelled as a list: what a refusal names a set
+/// of live Keyring segments by.
+fn generations(live: &LiveKeyringSegments) -> String {
+    live.segments()
+        .iter()
+        .map(|segment| segment.generation().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
