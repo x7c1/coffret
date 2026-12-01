@@ -20,6 +20,7 @@ use crate::commit::control_keys::ControlKeys;
 use crate::commit::control_listing::ControlListing;
 use crate::commit::control_object;
 use crate::object_store::ObjectStore;
+use crate::provider_hash::ProviderHash;
 use crate::retry::RetryPolicy;
 
 // The walk a commit makes over the committed set before it writes, and the
@@ -35,13 +36,14 @@ pub(crate) use completeness::shortfall;
 // The read of the committed set for a flow that needs its key table
 // (spec: KL-6).
 mod read_keyring;
-pub(crate) use read_keyring::read_committed;
+pub(crate) use read_keyring::{read_committed, read_segments, LiveTables};
 
 // Writing the candidate set a head selects (spec: CP-8, KL-2).
 mod replicate;
 pub(super) use replicate::{replicate, write_generation};
 
 mod short_keyring;
+pub(crate) use short_keyring::gravest;
 pub use short_keyring::ShortKeyring;
 
 mod short_report;
@@ -167,6 +169,9 @@ async fn read_replica(
 /// Otherwise it is the reason of the copy tried last, which is the one listed
 /// first, or [`UnusableReplica::Absent`] where the listing holds no object
 /// under the name at all.
+///
+/// The valid copy's digest comes back beside its key table, as the listing
+/// reported it, for the check before a commit to record (spec: KL-11).
 async fn read_position(
     store: &dyn ObjectStore,
     keys: &ControlKeys,
@@ -174,11 +179,16 @@ async fn read_position(
     listing: &ControlListing,
     name: &ControlObjectName,
     expected: &str,
-) -> std::result::Result<KeyTable, UnusableReplica> {
+) -> std::result::Result<(KeyTable, Option<ProviderHash>), UnusableReplica> {
     let mut verdict = UnusableReplica::Absent;
-    for object in listing.replica_copies(&name.to_string()).iter().rev() {
+    let spelling = name.to_string();
+    let copies = listing.replica_copies(&spelling);
+    let hashes = listing.replica_hashes(&spelling);
+    for (position, object) in copies.iter().enumerate().rev() {
         match read_replica(store, keys, retry, name, object, expected).await {
-            Ok(key_table) => return Ok(key_table),
+            Ok(key_table) => {
+                return Ok((key_table, hashes.get(position).cloned().flatten()));
+            }
             Err(cause) => {
                 if !matches!(verdict, UnusableReplica::Unfetchable(_)) {
                     verdict = cause;

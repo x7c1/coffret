@@ -1,10 +1,10 @@
 use coffret_format::{
-    decode_control_object, decode_keyring, encode_control_object, encode_journal_record,
-    encode_keyring, keyring_set_digest, ControlEncodeRequest, Purpose,
+    decode_control_object, decode_keyring, encode_control_object, encode_keyring,
+    encode_segmented_journal_record, keyring_set_digest, ControlEncodeRequest, Purpose,
 };
 use coffret_model::{
     ContainerId, ContainerKeyStatus, ControlObjectKind, ControlObjectName, JournalRecord, KeyTable,
-    KeyringCommitment, KeyringElement, MasterKeyEpoch,
+    KeyringCommitment, KeyringElement, KeyringSegmentChange, MasterKeyEpoch,
 };
 
 use crate::byte_stream::ByteStream;
@@ -16,19 +16,21 @@ use crate::fetch_conformance::fixtures::objects::{handles, overwrite, replica_na
 use crate::index::Index;
 use crate::object_store::ObjectStore;
 
-/// Commits a Keyring generation that records one Container's key as lost, and
-/// the head that selects it (spec: KL-3, KL-7, RV-7).
+/// Commits a Keyring segment that records one Container's key as lost in
+/// place of the live segment that held it, and the head that adds the one and
+/// removes the other (spec: FM-15, KL-3, KL-7, RV-7).
 ///
 /// Written by hand because no flow produces it: losing a key is not something a
 /// commit does, and `replicate` refuses to invent a marker for a Container the
 /// held key table has an envelope for — rightly, since that would record a loss
 /// the Library never suffered. What a device *would* meet is the state after
 /// another device rebuilt the Keyring from the material it had (spec: RV-8), and
-/// this is that state: the surviving envelopes carried forward, a marker where
-/// the key is gone, and a Journal record selecting the whole tuple.
+/// this is that state: the segment's surviving envelopes carried forward into a
+/// replacement, a marker where the key is gone, and a Journal record adding the
+/// replacement and removing the segment it replaces.
 ///
-/// The record adds and removes nothing. Nothing in the Library changes but which
-/// Keyring generation is committed, which is exactly what a rebuild changes.
+/// The record adds and removes no Container. Nothing in the Library changes but
+/// which Keyring segments are live, which is exactly what a rebuild changes.
 ///
 /// `index` is the catalog of a device caught up to the Library's head, which
 /// the record succeeds; it is read, never written. The control objects are
@@ -41,9 +43,20 @@ pub async fn lose_key(store: &dyn ObjectStore, index: &dyn Index, container_id: 
         .await
         .expect("reading a checkpoint must succeed")
         .expect("the source device has committed");
-    let committed = &checkpoint.keyring();
-
-    let held = read_keyring(store, committed).await;
+    let live = checkpoint.keyring();
+    let mut holding = None;
+    for segment in live.segments() {
+        let table = read_keyring(store, segment).await;
+        if table
+            .elements()
+            .iter()
+            .any(|element| element.container_id == container_id)
+        {
+            holding = Some((segment.clone(), table));
+        }
+    }
+    let (committed, held) =
+        holding.unwrap_or_else(|| panic!("a live segment must map {container_id}"));
     let key_table = KeyTable::new(
         held.elements()
             .iter()
@@ -66,8 +79,9 @@ pub async fn lose_key(store: &dyn ObjectStore, index: &dyn Index, container_id: 
         "the committed Keyring must have held an envelope for {container_id} to lose",
     );
 
-    let generation = committed
-        .generation()
+    let generation = live
+        .newest()
+        .expect("a committed Library has a live segment")
         .next()
         .expect("a generation has a successor");
     let digest = keyring_set_digest(&key_table).expect("a key table always digests");
@@ -108,7 +122,8 @@ pub async fn lose_key(store: &dyn ObjectStore, index: &dyn Index, container_id: 
         head,
         Some(checkpoint.head_generation()),
         MasterKeyEpoch::FIRST,
-        commitment,
+        KeyringSegmentChange::new(vec![commitment], vec![committed.generation()])
+            .expect("one segment added and one removed are in order"),
         next_commit_slot.as_provider_id().map(str::to_owned),
         snapshot_slot.as_provider_id().map(str::to_owned),
         Vec::new(),
@@ -116,7 +131,7 @@ pub async fn lose_key(store: &dyn ObjectStore, index: &dyn Index, container_id: 
     )
     .expect("a fixture holds a record succeeding the head it read");
     let name = ControlObjectName::head(head).to_string();
-    let payload = encode_journal_record(&record).expect("a record always encodes");
+    let payload = encode_segmented_journal_record(&record).expect("a record always encodes");
     let bytes = control_bytes(&name, ControlObjectKind::Journal, &payload);
     // Into the slot the head it succeeds carries where that is a minted
     // identifier, as a commit would; by name otherwise (spec: CP-2).
@@ -133,7 +148,7 @@ pub async fn lose_key(store: &dyn ObjectStore, index: &dyn Index, container_id: 
     }
 }
 
-/// The key table the committed Keyring holds, read from its first replica
+/// The key table one live segment holds, read from its first replica
 /// (spec: KL-1, KL-6).
 async fn read_keyring(store: &dyn ObjectStore, commitment: &KeyringCommitment) -> KeyTable {
     let name = replica_name(commitment, 0);
@@ -173,6 +188,7 @@ fn control_bytes(
             ControlObjectKind::Journal => Purpose::ControlJournal,
             ControlObjectKind::IndexSnapshot => Purpose::ControlIndexSnapshot,
             ControlObjectKind::ActivationSnapshot => Purpose::ControlActivationSnapshot,
+            ControlObjectKind::IndexSnapshotPiece => Purpose::ControlIndexSnapshotPiece,
         }),
         payload,
     ))

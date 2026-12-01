@@ -26,6 +26,21 @@ pub enum Purpose {
     /// the key, not only on the admission table its name is checked against
     /// (spec: FM-12).
     ControlActivationSnapshot,
+    /// Payloads of the pieces an Index Snapshot's manifest lists
+    /// (spec: FM-11, FM-16).
+    ///
+    /// Separate from [`Purpose::ControlIndexSnapshot`] so that a piece
+    /// presented as a checkpoint — or the reverse — fails on the key as well as
+    /// on the admission table (spec: FM-12).
+    ControlIndexSnapshotPiece,
+    /// The key of the digest a piece's name carries (spec: FM-12, FM-16).
+    ///
+    /// The one purpose whose key encrypts nothing: it keys a BLAKE3 hash. A
+    /// digest of a piece's plaintext under no key would let the Storage
+    /// provider confirm a guess at what a piece holds; under this key it can
+    /// confirm nothing, and a Master Key rotation, which draws a new Master
+    /// Key, gives every piece of the new epoch a new name.
+    IndexSnapshotPieceName,
     /// Retired: a Library's previous per-Library OAuth token cache on this
     /// device (spec: KD-4, KD-10), which no device opens any longer. The
     /// purpose stays so that its info string is never given to another; the
@@ -54,6 +69,8 @@ impl Purpose {
             Self::ControlKeyring => "coffret/v1/control/keyring",
             Self::ControlIndexSnapshot => "coffret/v1/control/index-snapshot",
             Self::ControlActivationSnapshot => "coffret/v1/control/activation-snapshot",
+            Self::ControlIndexSnapshotPiece => "coffret/v1/control/index-snapshot-piece",
+            Self::IndexSnapshotPieceName => "coffret/v1/index-snapshot-piece-name",
             Self::TokenCache => "coffret/v1/token-cache",
             Self::AccountCacheWrap => "coffret/v1/account-cache-wrap",
         }
@@ -63,14 +80,15 @@ impl Purpose {
     ///
     /// Exhaustive over [`ControlObjectKind`] and nothing else: a purpose that
     /// encrypts no control object — [`Purpose::TokenCache`],
-    /// [`Purpose::AccountCacheWrap`] — is reached by naming it, not through a
-    /// kind invented to stand for it.
+    /// [`Purpose::AccountCacheWrap`], [`Purpose::IndexSnapshotPieceName`] — is
+    /// reached by naming it, not through a kind invented to stand for it.
     pub const fn of_control_object(kind: ControlObjectKind) -> Self {
         match kind {
             ControlObjectKind::Journal => Self::ControlJournal,
             ControlObjectKind::Keyring => Self::ControlKeyring,
             ControlObjectKind::IndexSnapshot => Self::ControlIndexSnapshot,
             ControlObjectKind::ActivationSnapshot => Self::ControlActivationSnapshot,
+            ControlObjectKind::IndexSnapshotPiece => Self::ControlIndexSnapshotPiece,
         }
     }
 }
@@ -83,12 +101,14 @@ impl fmt::Display for Purpose {
 
 /// Every purpose the v1 registry lists, for tests that must cover them all.
 #[cfg(test)]
-pub(crate) const ALL: [Purpose; 7] = [
+pub(crate) const ALL: [Purpose; 9] = [
     Purpose::ContainerWrap,
     Purpose::ControlJournal,
     Purpose::ControlKeyring,
     Purpose::ControlIndexSnapshot,
     Purpose::ControlActivationSnapshot,
+    Purpose::ControlIndexSnapshotPiece,
+    Purpose::IndexSnapshotPieceName,
     Purpose::TokenCache,
     Purpose::AccountCacheWrap,
 ];
@@ -111,6 +131,14 @@ mod tests {
         assert_eq!(
             Purpose::ControlActivationSnapshot.info(),
             "coffret/v1/control/activation-snapshot"
+        );
+        assert_eq!(
+            Purpose::ControlIndexSnapshotPiece.info(),
+            "coffret/v1/control/index-snapshot-piece"
+        );
+        assert_eq!(
+            Purpose::IndexSnapshotPieceName.info(),
+            "coffret/v1/index-snapshot-piece-name"
         );
         assert_eq!(Purpose::TokenCache.info(), "coffret/v1/token-cache");
         assert_eq!(
@@ -149,6 +177,10 @@ mod tests {
         assert_eq!(
             Purpose::of_control_object(ControlObjectKind::ActivationSnapshot),
             Purpose::ControlActivationSnapshot
+        );
+        assert_eq!(
+            Purpose::of_control_object(ControlObjectKind::IndexSnapshotPiece),
+            Purpose::ControlIndexSnapshotPiece
         );
     }
 }

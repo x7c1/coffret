@@ -174,20 +174,25 @@ the Library is added there.
 `make large-seed` and `make large-measure` are for measuring the explorer
 against a Library of about a hundred thousand files, the size a filter over
 the whole Library has to be designed for, or of about a million, the size
-that tells how the filter's cost grows. Like `make local` they need Docker
-and no cloud account, and `make large-measure` needs a browser too unless it
-is told to take the filter's measurements alone, so neither is part of
-`make check`. `make large-measure` also needs `jq` on the `PATH`, which reads
-the filter's answers and the browser token it asks them with.
+that tells how the filter's cost grows. `make large-transfer` measures, against
+the same Libraries, what a small change transfers to Storage: what a commit
+and the checkpoint after it write, and how long a new device takes to join —
+which is meant not to grow with the Library. Like `make local` they need
+Docker and no cloud account, and `make large-measure` needs a browser too
+unless it is told to take the filter's measurements alone, so none of them is
+part of `make check`. `make large-measure` and `make large-transfer` also need
+`jq` on the `PATH`, which reads the filter's answers and the browser token it
+asks them with, and the command line's answers.
 
 Two variables choose what they work on:
 
-- `LARGE_FILES` — `100000`, the default, or `1000000`. Each size is a Library
-  of its own, in a directory of its own (`.tmp/large/` and
-  `.tmp/large-million/`) with a MinIO container of its own, so the two never
-  mix and either can be kept while the other is made, measured or removed.
-  Every `large-*` target works on the one it names, so the million-file
-  Library is `make large-seed LARGE_FILES=1000000`, then
+- `LARGE_FILES` — `100000`, the default, `1000000`, or `150000`, the
+  Library of a hundred and fifty thousand Containers below. Each is a Library
+  of its own, in a directory of its own (`.tmp/large/`,
+  `.tmp/large-million/` and `.tmp/large-containers/`) with a MinIO container
+  of its own, so they never mix and any can be kept while another is made,
+  measured or removed. Every `large-*` target works on the one it names, so
+  the million-file Library is `make large-seed LARGE_FILES=1000000`, then
   `make large-measure LARGE_FILES=1000000`, and so on. Any other value is
   refused.
 - `LARGE_MEASURE` — `all`, the default, or `filter`, which takes measurements
@@ -221,6 +226,18 @@ The targets:
   minute and 4 GB, and the freezes then ran at about six and a half seconds
   each, steadily from the first: the whole seed took 12,477 seconds (about
   three and a half hours) and kept 8.3 GB under `.tmp/large-million/`.
+
+  With `LARGE_FILES=150000` it fills the Library with `--scenario
+  large-containers` (`backend/crates/apps/coffret-fixtures/src/synced.rs`)
+  and syncs it rather than freezing it: 150,000 tiny photos in albums, a
+  folder a month under a top-level folder a year from 2010 to 2024, each year
+  mapped and synced in a run of its own. A sync makes every file a Container
+  of its own, so the Keyring, which holds an element for each Container,
+  has 150,000 elements here; the frozen Libraries hold a few thousand Packs
+  however many pages they have. It lives under
+  `.tmp/large-containers/`. On the same 4-CPU Linux machine, the layout at a
+  tenth of its size (1,000 files a year) synced at about seven seconds a
+  year, 102 seconds in all, and kept 207 MB.
 - `make large-measure` takes five measurements against it and prints one
   report, also kept in `report.txt` in the Library's directory: the entry
   count, and the median and worst in milliseconds of
@@ -255,27 +272,72 @@ The targets:
   `COFFRET_LARGE_ROWS` (`5000,20000`) and `COFFRET_LARGE_PRESSES` (`15`) change
   what the tree is timed at, and `COFFRET_CHROMIUM` names a Chromium to run
   instead of the one Playwright installs.
+- `make large-transfer` adds one book to the Library and measures what that
+  change transfers, in three steps, each beside the total it is to be
+  compared with, and prints one report, also kept in `transfer/report.txt` in
+  the Library's directory:
+  1. the commit: eight tiny pages generated into a new folder,
+     `Added/Book <UTC time>` (`Added` is mapped as a top-level folder of its
+     own), frozen and so committed, timed. It reports what the commit wrote by
+     kind — the Pack, the Journal record, the Keyring replicas and how many
+     segments they are of — beside the Library's whole live Keyring (every
+     replica of every live segment) and the count of Containers in the
+     catalog. A commit writes the replicas of the segment its batch adds, and
+     once more than sixteen segments under half full are live it merges them
+     into one written with it, which the segment count shows;
+  2. the checkpoint that follows: a commit writes one only once the Journal
+     past the newest checkpoint has grown past the checkpoint policy's
+     threshold, so it is written by `coffret prune`, which makes sure the head
+     is checkpointed before it trashes what the checkpoint covers. It reports the manifest and
+     the pieces written, and their count, beside the Library's whole current
+     Snapshot (the manifest and every piece it lists), and the time of the
+     whole prune, its trash moves included — which it also counts, as copies
+     Storage made itself rather than bytes uploaded;
+  3. a new device joining: `coffret join` from the Recovery Code into a
+     state directory of its own under `transfer/`, which restores the
+     Snapshot the head rests on, timed as a whole, with the bytes MinIO sent
+     it — its own count, from its metrics — and its catalog checked against
+     the seeding device's, Entry for Entry, and the Snapshot it was restored
+     from named. The joined device's directory is removed once compared.
+
+  The bytes written are counted from Storage itself, not from the code under
+  test: the bucket is listed (every key, its size and its ETag) before and
+  after each step, and what is new or written over is tallied by what its
+  name says it is (`coffret-transfer`,
+  `backend/crates/apps/coffret-transfer/`); the listings are kept under
+  `transfer/`. The Library is pruned first, so that its head is checkpointed
+  and nothing the seed left is taken for part of the change. It is opt-in, a
+  target of its own rather than part of `make large-measure`, because it
+  changes the Library as using it would: every run prunes it and adds a book,
+  and leaves both, so the explorer's measurements taken after it count a few
+  more Entries. It starts
+  MinIO alone, with its metrics answering without a token on the loopback
+  address, and stops it when it ends. Against the Library of
+  `LARGE_FILES=150000` laid out at a tenth of its size, it took under ten
+  seconds besides the build.
 - `make large-down` stops anything an interrupted seed or measurement left
   running, and keeps the Library; `make large-reset` is `make large-down`,
   then removes the Library's directory, which is the whole of it. With
   `LARGE_FILES=1000000`, both work on the million-file Library, and
-  `make large-reset LARGE_FILES=1000000` is how it is removed.
+  `make large-reset LARGE_FILES=1000000` is how it is removed; likewise
+  `LARGE_FILES=150000`.
 
 Each seed says how long it took and how much it keeps, and
-`make large-measure` repeats both, and the machine it ran on, at the top of
-its report.
+`make large-measure` and `make large-transfer` repeat both, and the machine
+they ran on, at the top of their reports.
 
-Everything lives under `.tmp/large/` (or `.tmp/large-million/`), apart from
+Everything lives under `.tmp/large/` (or `.tmp/large-million/`, or
+`.tmp/large-containers/`), apart from
 `make local`'s `.tmp/local/`: MinIO's data (`minio/`), the device's state
 directory (`state/`), the mapped folders (`library/`), the logs (`logs/`, the
 seed's own in `seed.log`), and the pid files and output of the three
 processes (`run/`). The ports are their own too — the server on 8807, the
 explorer on 5193 and MinIO on 19040, moved by `LARGE_PORT`, `LARGE_WEB_PORT`
-and `LARGE_MINIO_PORT` — so `make local` can stay up beside them; the two
-sizes share them, so seed and measure one size at a time: a seed holds
+and `LARGE_MINIO_PORT` — so `make local` can stay up beside them; the three
+Libraries share them, so seed, measure and transfer one at a time: a seed holds
 MinIO's port until it is done, which for the million-file Library is hours.
 MinIO's port is written into the Library's settings when it is seeded, so
-`make large-measure` has to be given the same one.
+`make large-measure` and `make large-transfer` have to be given the same one.
 
 ## Production CLI operations
 
@@ -310,10 +372,11 @@ follows it to `logs` beside the Libraries. Two things first:
 | `make local` | MinIO in Docker and, on the first start, a Library on it created and seeded under `.tmp/local/`; then the three `make dev` starts, over that Library, with the explorer at `http://127.0.0.1:5183/`; run again, it stops the three and MinIO and starts them afresh, which is the restart (see [the local Library](#the-local-library)) |
 | `make local-down` | Stops the three `make local` started and the MinIO container, keeping everything under `.tmp/local/`; `make local-down local` is the same restart as a second `make local` |
 | `make local-reset` | `make local-down`, then removes `.tmp/local/`, so the next `make local` seeds a fresh Library |
-| `make large-seed` | MinIO in Docker and a Library of about 100,000 tiny files on it, created, filled and committed under `.tmp/large/`, or with `LARGE_FILES=1000000` of about a million under `.tmp/large-million/`; does nothing where it is seeded already (see [the large Library](#the-large-library)) |
+| `make large-seed` | MinIO in Docker and a Library of about 100,000 tiny files on it, created, filled and committed under `.tmp/large/`, or with `LARGE_FILES=1000000` of about a million under `.tmp/large-million/`, or with `LARGE_FILES=150000` of 150,000 synced a Container each under `.tmp/large-containers/`; does nothing where it is seeded already (see [the large Library](#the-large-library)) |
 | `make large-measure` | Against that Library (`LARGE_FILES` names which), times the full-scan match and the n most recent books over the Index, the same over paths normalized once and held in memory, `GET /api/filter` through the host, the folder listing, and the tree's `↓` with about 5,000 and 20,000 rows open in headless Chromium, and prints the report; `LARGE_MEASURE=filter` takes the first three alone, with no browser |
-| `make large-down` | Stops anything the two above left running, keeping everything under `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`) |
-| `make large-reset` | `make large-down`, then removes `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`) |
+| `make large-transfer` | Against that Library (`LARGE_FILES` names which), adds one book and reports, from listings of the bucket, what its commit wrote beside the live Keyring and what the checkpoint after it wrote beside the current Snapshot, then times a new device's join, with the bytes MinIO sent it; it prunes the Library first and leaves the book (see [the large Library](#the-large-library)) |
+| `make large-down` | Stops anything the three above left running, keeping everything under `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`, `.tmp/large-containers/` with `LARGE_FILES=150000`) |
+| `make large-reset` | `make large-down`, then removes `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`, `.tmp/large-containers/` with `LARGE_FILES=150000`) |
 | `make desktop-build` | Builds the explorer, the Node-API addon and the Electron app, then bundles it for this host under `frontend/packages/apps/desktop/release/` (`Coffret_<version>_aarch64.dmg` on macOS, `coffret-desktop_<version>_amd64.deb` on Linux) and checks the bundle (see [building it](#building-it)) |
 | `make desktop` | `make desktop-build`, then installs the bundle: `sudo apt install --reinstall` of the newest `.deb`, or `/Applications/Coffret.app` replaced |
 | `make desktop-dev-build` | Builds the explorer, the Node-API addon and the Electron app, without bundling or starting it |
@@ -367,10 +430,14 @@ and shows the explorer in a window of its own rather than in the system
 browser. The Passphrase is typed into a second, small window,
 served by the app's Passphrase door: the page there submits to the door
 directly, and no page of the app reaches the app's own process. Once the
-Library is open that window goes and the explorer's comes. When the explorer
-asks for the Library to be unlocked — a press of *Unlock*, or the idle lock
-seen — the Passphrase window comes back to take the Passphrase, and goes again
-once the Library is unlocked; the explorer comes back in place.
+Library is open that window goes and the explorer's comes. When the Library
+locks itself after the idle interval, the explorer shows its locked state with
+*Unlock*, and nothing else announces it: no window comes forward and no
+notification is shown. The Passphrase window comes back to take the
+Passphrase only when the person asks for it — a press of *Unlock* in the
+explorer, the tray's *Unlock…*, or bringing the explorer back while the
+Library is locked (below) — and goes again once the Library is unlocked; the
+explorer comes back in place.
 The windows' title bars and other native chrome are drawn in the colour
 scheme chosen in the explorer's header (System follows the operating system),
 from when the explorer's window opens and again as soon as another is chosen;

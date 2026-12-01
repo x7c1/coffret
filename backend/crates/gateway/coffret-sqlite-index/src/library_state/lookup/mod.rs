@@ -7,6 +7,9 @@ pub(crate) use containers_among::containers_among;
 mod containers_under;
 pub(crate) use containers_under::containers_under;
 
+mod entries_between;
+pub(crate) use entries_between::entries_between;
+
 mod entries_in;
 pub(crate) use entries_in::entries_in;
 

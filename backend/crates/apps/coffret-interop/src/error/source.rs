@@ -29,6 +29,8 @@ impl error::Error for Error {
             | Self::NotRefused { .. }
             | Self::SetDigestDiffers { .. }
             | Self::NoSetDigest
+            | Self::NoPieceDigest
+            | Self::PieceUnlisted { .. }
             | Self::EpochDiffers { .. }
             | Self::NotAMap { .. }
             | Self::FieldCount { .. }

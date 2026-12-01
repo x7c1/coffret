@@ -21,9 +21,9 @@ defined under [Storage](../storage/#the-grant-on-a-device).
 An envelope is bound to its Container's id, so an envelope cannot be swapped
 between Containers (spec: FM-14). Envelopes live outside the Containers in the
 Keyring, which is what keeps Master Key rotation from touching
-the Containers themselves; a [Journal](../journal/) record that adds or
-removes Containers selects the Keyring generation whose key table covers the
-matching Container set (spec: CP-10).
+the Containers themselves; a [Journal](../journal/) record that adds
+Containers selects the Keyring segment that holds their envelopes, beside the
+live segments that hold the rest (spec: CP-10, KL-20).
 
 ## Examples
 

@@ -26,7 +26,7 @@ fn record(
         generation(number),
         prev.map(generation),
         master_key_epoch(),
-        keyring_commitment(),
+        keyring_commitment().into(),
         None,
         None,
         additions,
@@ -149,7 +149,7 @@ fn canonical_sorts_a_record_and_then_holds_to_the_same_rule() {
         generation(1),
         Some(generation(0)),
         master_key_epoch(),
-        keyring_commitment(),
+        keyring_commitment().into(),
         None,
         None,
         vec![addition(2), addition(1)],
@@ -166,11 +166,11 @@ fn canonical_sorts_a_record_and_then_holds_to_the_same_rule() {
     .expect("the same record, handed over sorted");
     assert_eq!(sorted, expected);
 
-    let duplicated = JournalRecord::canonical(
+    let duplicated = JournalRecord::<KeyringSelection>::canonical(
         generation(1),
         Some(generation(0)),
         master_key_epoch(),
-        keyring_commitment(),
+        keyring_commitment().into(),
         None,
         None,
         Vec::new(),
@@ -194,7 +194,9 @@ fn canonical_sorts_a_record_and_then_holds_to_the_same_rule() {
 fn the_checkpoint_a_record_reaches_stands_at_its_own_generation() {
     let record =
         record(5, Some(4), vec![addition(1)], Vec::new()).expect("a record of one addition");
-    let checkpoint = record.checkpoint();
+    let checkpoint = record
+        .checkpoint_after(&LiveKeyringSegments::default())
+        .expect("the record adds no segment to none");
 
     assert_eq!(checkpoint.head_generation(), generation(5));
     assert_eq!(checkpoint.journal_generation(), generation(5));

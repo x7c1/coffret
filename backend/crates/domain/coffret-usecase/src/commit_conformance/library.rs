@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_format::{
-    decode_control_object, decode_index_snapshot, decode_journal_record, decode_keyring,
-    encode_control_object, encode_keyring, keyring_set_digest, ControlEncodeRequest, Purpose,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_keyring,
+    decode_segmented_journal_record, decode_snapshot_piece, encode_control_object, encode_keyring,
+    keyring_set_digest, ControlEncodeRequest, DecodedCheckpoint, IndexSnapshotManifest, Purpose,
 };
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, Generation, JournalRecord, KeyTable,
-    KeyringCommitment, KeyringElement, MasterKeyEpoch, ObjectRef, ReplicaPosition, SnapshotContent,
+    KeyringCommitment, KeyringElement, KeyringSelection, LiveKeyringSegments, MasterKeyEpoch,
+    ObjectRef, ReplicaPosition, SnapshotContent,
 };
 
 use crate::byte_stream::ByteStream;
@@ -155,17 +157,93 @@ impl Library {
         assert_eq!(decoded.kind, ControlObjectKind::Journal);
         assert_eq!(decoded.generation, generation);
         assert_eq!(decoded.replica, ReplicaPosition::SINGLE);
-        decode_journal_record(&decoded.payload, generation).unwrap_or_else(|error| {
+        decode_segmented_journal_record(&decoded.payload, generation).unwrap_or_else(|error| {
             panic!("{spelling:?} must decode as FM-15: {}", every_link(&error))
         })
     }
 
-    /// The ordinary Index Snapshot checkpointing one head (spec: CK-10, FM-16).
+    /// The live Keyring segments the head at `head` stands on, and the
+    /// Containers current there, by applying every record from the first to
+    /// it (spec: FM-15, KL-20).
+    pub(super) async fn live(
+        &self,
+        store: &dyn ObjectStore,
+        head: Generation,
+    ) -> (LiveKeyringSegments, BTreeSet<ContainerId>) {
+        let mut live = LiveKeyringSegments::default();
+        let mut current = BTreeSet::new();
+        for number in 0..=head.get() {
+            let generation = Generation::new(number).expect("a number below a head is one");
+            let record = self.record(store, generation).await;
+            live = live
+                .after(record.keyring())
+                .unwrap_or_else(|error| panic!("record {number} must apply: {error}"));
+            for removed in record.removals() {
+                current.remove(removed);
+            }
+            current.extend(
+                record
+                    .additions()
+                    .iter()
+                    .map(|addition| addition.container().id),
+            );
+        }
+        (live, current)
+    }
+
+    /// The Library's key table at the head `head`: the union of the live
+    /// segments over the current Containers, each segment checked whole as
+    /// [`keyring`](Self::keyring) checks one, in Container ID order, refusing a
+    /// current Container two of them map or none does (spec: KL-1, KL-2,
+    /// KL-7, KL-20).
+    pub(super) async fn key_table(
+        &self,
+        store: &dyn ObjectStore,
+        head: Generation,
+    ) -> Vec<KeyringElement> {
+        let (live, current) = self.live(store, head).await;
+        let mut union: BTreeMap<ContainerId, KeyringElement> = BTreeMap::new();
+        for segment in live.segments() {
+            for element in self.keyring(store, segment).await {
+                if !current.contains(&element.container_id) {
+                    continue;
+                }
+                assert!(
+                    union.insert(element.container_id, element).is_none(),
+                    "{} is mapped by two live segments",
+                    element.container_id,
+                );
+            }
+        }
+        for id in &current {
+            assert!(union.contains_key(id), "{id} is mapped by no live segment");
+        }
+        union.into_values().collect()
+    }
+
+    /// The ordinary Index Snapshot checkpointing one head, whichever form it
+    /// is in, its pieces assembled where it is a manifest (spec: CK-10,
+    /// FM-16).
     pub(super) async fn snapshot(
         &self,
         store: &dyn ObjectStore,
         generation: Generation,
     ) -> SnapshotContent {
+        let (content, _) = self.checkpoint(store, generation).await;
+        content
+    }
+
+    /// The ordinary Index Snapshot checkpointing one head, and the manifest it
+    /// is, or `None` where it is whole (spec: CK-10, FM-16).
+    ///
+    /// Each piece a manifest lists is read by its name, opened under the piece
+    /// purpose key, and held to its digest and range by the format layer, and
+    /// the pieces are assembled as a reader adopting the Snapshot would.
+    pub(super) async fn checkpoint(
+        &self,
+        store: &dyn ObjectStore,
+        generation: Generation,
+    ) -> (SnapshotContent, Option<IndexSnapshotManifest>) {
         let name = ControlObjectName::index_snapshot(generation);
         let spelling = name.to_string();
         let decoded = decode_control_object(
@@ -182,11 +260,46 @@ impl Library {
 
         assert_eq!(decoded.kind, ControlObjectKind::IndexSnapshot);
         assert_eq!(decoded.generation, generation);
-        decode_index_snapshot(&decoded.payload, decoded.kind, generation)
-            .unwrap_or_else(|error| {
+        let read =
+            decode_checkpoint(&decoded.payload, decoded.kind, generation).unwrap_or_else(|error| {
                 panic!("{spelling:?} must decode as FM-16: {}", every_link(&error))
-            })
-            .content
+            });
+        let (payload, manifest) = match read {
+            DecodedCheckpoint::Whole(payload) => (payload, None),
+            DecodedCheckpoint::Manifest(manifest) => {
+                let mut pieces = Vec::with_capacity(manifest.pieces().len());
+                for (position, reference) in manifest.pieces().iter().enumerate() {
+                    let piece = reference.object_name().to_string();
+                    let opened = decode_control_object(
+                        &self.bytes(store, &piece).await,
+                        &piece,
+                        &purpose_key(Purpose::ControlIndexSnapshotPiece),
+                    )
+                    .unwrap_or_else(|error| {
+                        panic!("{piece:?} must open as a piece: {}", every_link(&error))
+                    });
+                    pieces.push(
+                        decode_snapshot_piece(
+                            &opened.payload,
+                            &purpose_key(Purpose::IndexSnapshotPieceName),
+                            reference,
+                            manifest.range_end(position),
+                        )
+                        .unwrap_or_else(|error| {
+                            panic!("{piece:?} must decode as FM-16: {}", every_link(&error))
+                        }),
+                    );
+                }
+                let payload = assemble_snapshot(&manifest, pieces).unwrap_or_else(|error| {
+                    panic!(
+                        "the pieces of {spelling:?} must assemble: {}",
+                        every_link(&error)
+                    )
+                });
+                (payload, Some(manifest))
+            }
+        };
+        (payload.content, manifest)
     }
 
     /// The Containers the committed Keyring maps, having checked the whole set.
@@ -288,6 +401,34 @@ fn valid_replica(
         return Err("it carries a key table its name does not promise".to_owned());
     }
     Ok(key_table)
+}
+
+/// The one segment a record adds (spec: FM-15).
+///
+/// # Panics
+///
+/// Where the record is not of the segment form or adds another number of
+/// segments than one.
+pub(super) fn added(record: &JournalRecord) -> &KeyringCommitment {
+    let KeyringSelection::Segments(change) = record.keyring() else {
+        panic!("a record this build commits is of the segment form");
+    };
+    let [segment] = change.added() else {
+        panic!("the record adds {} segments, not one", change.added().len());
+    };
+    segment
+}
+
+/// The segments a record adds and the generations it removes (spec: FM-15).
+///
+/// # Panics
+///
+/// Where the record is not of the segment form.
+pub(super) fn change(record: &JournalRecord) -> (&[KeyringCommitment], &[Generation]) {
+    let KeyringSelection::Segments(change) = record.keyring() else {
+        panic!("a record this build commits is of the segment form");
+    };
+    (change.added(), change.removed())
 }
 
 /// The Containers a key table covers, in the order the wire form fixes.

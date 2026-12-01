@@ -1,12 +1,17 @@
 use coffret_usecase::{IndexResult, SnapshotContent};
 use rusqlite::Connection;
 
+use coffret_model::EntryPath;
+use coffret_usecase::snapshot_pieces::changed_paths;
+
 use super::{
-    insert_container, insert_entry, write_adopted_from, write_checkpoint, write_library_name,
+    containers, entries_under, insert_container, insert_entry, write_adopted_from,
+    write_checkpoint, write_library_name,
 };
 use crate::device_state;
 use crate::error::classify;
 use crate::folder_totals;
+use crate::snapshot_pieces;
 
 /// Replaces the whole Library-wide state with a Snapshot's content
 /// (spec: CK-7, CK-9, RV-1).
@@ -16,6 +21,10 @@ pub(crate) fn restore(connection: &Connection, snapshot: SnapshotContent) -> Ind
     // that was already there (spec: EP-6).
     let stood = device_state::standing(connection)?;
     let replaced = device_state::current_containers(connection)?;
+    // The catalog being replaced, against which the Snapshot's changes are
+    // told apart: a range it holds as the catalog did stays unmarked
+    // (spec: FM-16).
+    let before = (containers(connection)?, entries_under(connection, None)?);
 
     // Entries first: each one refers to a Container.
     connection
@@ -27,6 +36,8 @@ pub(crate) fn restore(connection: &Connection, snapshot: SnapshotContent) -> Ind
 
     let name = snapshot.library_name().cloned();
     let (checkpoint, adopted_from, containers, entries) = snapshot.into_parts();
+    let changed = changed_paths((&before.0, &before.1), (&containers, &entries));
+    snapshot_pieces::mark(connection, changed.iter().map(EntryPath::as_str))?;
     for container in &containers {
         insert_container(connection, container)?;
     }

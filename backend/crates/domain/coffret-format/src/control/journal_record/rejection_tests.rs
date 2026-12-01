@@ -5,7 +5,8 @@ use ciborium::Value;
 use coffret_model::{Generation, MAX_FORMAT_INTEGER};
 
 use super::testing::{first_record, record, renamed_record, GENERATION};
-use super::{decode, encode, LOWEST_READ_SCHEMA, SCHEMA};
+use super::whole_keyring::SCHEMA;
+use super::{decode, encode, LOWEST_READ_SCHEMA};
 use crate::control::testing::{
     array, body_map, field, raw_body, spelled_by_name, with_body_map, with_raw_body,
 };
@@ -20,7 +21,7 @@ fn tampered(change: impl FnOnce(&mut Vec<(Value, Value)>)) -> ControlPayload {
 
 /// The same, starting from the record handed in.
 fn tampered_from(
-    record: &coffret_model::JournalRecord,
+    record: &coffret_model::JournalRecord<coffret_model::KeyringCommitment>,
     change: impl FnOnce(&mut Vec<(Value, Value)>),
 ) -> ControlPayload {
     let payload = encode(record).expect("encoding succeeds");
@@ -33,7 +34,9 @@ fn tampered_from(
     )
 }
 
-fn read(payload: &ControlPayload) -> crate::Result<coffret_model::JournalRecord> {
+fn read(
+    payload: &ControlPayload,
+) -> crate::Result<coffret_model::JournalRecord<coffret_model::KeyringCommitment>> {
     decode(payload, generation(GENERATION))
 }
 

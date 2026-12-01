@@ -1,17 +1,17 @@
-use ciborium::Value;
 use coffret_model::{
-    ContainerSummary, ControlObjectKind, EntryLocation, Generation, IndexCheckpoint,
-    KeyringCommitment, LibraryName, SnapshotContent,
+    ControlObjectKind, Generation, IndexCheckpoint, KeyringCommitment, LibraryName, SnapshotContent,
 };
 
 use super::{
-    IndexSnapshotPayload, SnapshotActivation, ACTIVATION_SLOT, BASE_HEAD_GENERATION, CONTAINER,
-    CONTAINERS, ENTRIES, ENTRY, HEAD_GENERATION, JOURNAL_GENERATION, KEYRING_GENERATION,
-    KEYRING_REPLICA_COUNT, KEYRING_SET_DIGEST, LIBRARY_NAME, LOWEST_READ_SCHEMA, NEXT_COMMIT_SLOT,
+    IndexSnapshotPayload, KEYRING_GENERATION, KEYRING_REPLICA_COUNT, KEYRING_SET_DIGEST,
+    LOWEST_READ_SCHEMA, SCHEMA,
 };
-use crate::control::cbor::{deserialization_failed, entry_number, read_body, Fields, SCHEMA_FIELD};
-use crate::control::wire_catalog_entry::WireCatalogEntry;
-use crate::control::{wire_container, ControlPayload};
+use crate::control::cbor::{read_body, Fields, SCHEMA_FIELD};
+use crate::control::snapshot_parts::{
+    read_activation, read_catalog, refused_content, HEAD_GENERATION, JOURNAL_GENERATION,
+    LIBRARY_NAME, NEXT_COMMIT_SLOT, REQUIRED_SCHEMA,
+};
+use crate::control::ControlPayload;
 use crate::error::{Error, MalformedDetail, Result};
 use crate::field_numbers;
 
@@ -52,36 +52,52 @@ pub fn decode(
     kind: ControlObjectKind,
     generation: Generation,
 ) -> Result<IndexSnapshotPayload> {
-    let activating = match kind {
-        ControlObjectKind::IndexSnapshot => false,
-        ControlObjectKind::ActivationSnapshot => true,
-        other => return Err(Error::NotAnIndexSnapshotKind { kind: other }),
-    };
-
     let value = read_body(
         &payload.body,
         malformed_detail,
         &field_numbers::INDEX_SNAPSHOT,
     )?;
     let fields = Fields::of(&value, malformed)?;
-
     let schema = fields.uint(SCHEMA_FIELD)?;
+    decode_fields(&fields, schema, payload, kind, generation)
+}
+
+/// [`decode`] over a body already read, whose `schema` is `schema`.
+///
+/// For the reader that takes both forms of the kind
+/// ([`decode_checkpoint`](crate::decode_checkpoint)), which reads the body once
+/// to learn which form it holds and hands it here when it is this one.
+///
+/// A body naming a `required_schema` above the schema this form implements is a
+/// manifest, or something newer still, and is refused with
+/// [`Error::IndexSnapshotNeedsNewerBuild`] rather than read as a malformed whole
+/// Snapshot (spec: FM-9, FM-16). No whole Snapshot names one.
+pub(in crate::control) fn decode_fields(
+    fields: &Fields<'_>,
+    schema: u64,
+    payload: &ControlPayload,
+    kind: ControlObjectKind,
+    generation: Generation,
+) -> Result<IndexSnapshotPayload> {
+    let activating = match kind {
+        ControlObjectKind::IndexSnapshot => false,
+        ControlObjectKind::ActivationSnapshot => true,
+        other => return Err(Error::NotAnIndexSnapshotKind { kind: other }),
+    };
     if schema < LOWEST_READ_SCHEMA {
         return Err(Error::UnsupportedIndexSnapshotSchema { schema });
     }
+    if let Some(required) = fields.optional_uint(REQUIRED_SCHEMA)? {
+        if required > SCHEMA {
+            return Err(Error::IndexSnapshotNeedsNewerBuild {
+                generation,
+                required,
+                implemented: SCHEMA,
+            });
+        }
+    }
 
-    let containers = fields
-        .array(CONTAINERS)?
-        .iter()
-        .map(|value| wire_container::from_fields(&fields.map(value)?, malformed))
-        .collect::<Result<Vec<ContainerSummary>>>()?;
-
-    let entries = fields
-        .array(ENTRIES)?
-        .iter()
-        .enumerate()
-        .map(|(index, value)| entry(index, value, &fields, &containers))
-        .collect::<Result<Vec<_>>>()?;
+    let (containers, entries) = read_catalog(fields, malformed, malformed_detail)?;
 
     let head_generation = fields.generation(HEAD_GENERATION)?;
     if head_generation != generation {
@@ -117,114 +133,7 @@ pub fn decode(
         content: SnapshotContent::new(checkpoint, adopted_from, containers, entries)
             .map_err(refused_content)?
             .with_library_name(library_name),
-        activation: activation(&fields, activating, head_generation)?,
-    })
-}
-
-/// A Snapshot's own refusal, in this crate's vocabulary (spec: CK-1, FM-16).
-///
-/// The order and the dangling Container already have names here, and a reader
-/// that told them apart before keeps telling them apart.
-fn refused_content(error: coffret_model::Error) -> Error {
-    match error {
-        coffret_model::Error::CollectionOutOfCanonicalOrder { collection, index } => {
-            Error::ControlPayloadOutOfOrder {
-                array: collection,
-                index,
-            }
-        }
-        coffret_model::Error::SnapshotEntryWithoutContainer {
-            entry,
-            container_id,
-        } => Error::SnapshotEntryWithoutContainer {
-            entry,
-            container_id,
-        },
-        coffret_model::Error::SnapshotNamesOneEntryTwice {
-            entry,
-            container_id,
-            entry_number,
-        } => Error::SnapshotNamesOneEntryTwice {
-            entry,
-            container_id,
-            entry_number,
-        },
-        coffret_model::Error::CheckpointJournalAheadOfHead {
-            head_generation,
-            journal_generation,
-        } => Error::CheckpointJournalAheadOfHead {
-            head_generation,
-            journal_generation,
-        },
-        other => Error::Model(other),
-    }
-}
-
-/// The activation fields, checked against the kind the header declared and the
-/// head this Snapshot takes.
-fn activation(
-    fields: &Fields<'_>,
-    activating: bool,
-    head_generation: Generation,
-) -> Result<Option<SnapshotActivation>> {
-    if !activating {
-        for field in [BASE_HEAD_GENERATION, ACTIVATION_SLOT] {
-            if fields.get(field).is_some() {
-                return Err(Error::ActivationFieldOnOrdinarySnapshot { field });
-            }
-        }
-        return Ok(None);
-    }
-    let base_head_generation = fields.optional_generation(BASE_HEAD_GENERATION)?.ok_or(
-        Error::ActivationSnapshotFieldMissing {
-            field: BASE_HEAD_GENERATION,
-        },
-    )?;
-    if base_head_generation >= head_generation {
-        return Err(Error::ActivationBaseHeadNotEarlier {
-            head_generation,
-            base_head_generation,
-        });
-    }
-    Ok(Some(SnapshotActivation {
-        base_head_generation,
-        activation_slot: fields.optional_text(ACTIVATION_SLOT)?,
-    }))
-}
-
-/// One Entry: the catalog's entry map, plus the Container it names by index and
-/// its entry number in that Container (spec: FM-16).
-fn entry(
-    index: usize,
-    value: &Value,
-    outer: &Fields<'_>,
-    containers: &[ContainerSummary],
-) -> Result<EntryLocation> {
-    let fields = outer.map(value)?;
-    let container = fields.uint(CONTAINER)?;
-    let position = usize::try_from(container)
-        .ok()
-        .filter(|position| *position < containers.len());
-    let Some(position) = position else {
-        return Err(Error::DanglingContainerIndex {
-            entry: index,
-            container,
-            containers: containers.len(),
-        });
-    };
-    let entry_number = entry_number(&fields, ENTRY, malformed)?;
-    // `container` and `entry` are the Snapshot's own fields and no part of the
-    // entry map, and `WireCatalogEntry` ignores what it does not know, so the
-    // whole map is handed over as it stands.
-    let (entry, deposited_at) = value
-        .deserialized::<WireCatalogEntry>()
-        .map_err(|error| deserialization_failed(error, malformed_detail))?
-        .to_catalog(malformed)?;
-    Ok(EntryLocation {
-        container_id: containers[position].id,
-        entry_number,
-        entry,
-        deposited_at,
+        activation: read_activation(fields, activating, head_generation)?,
     })
 }
 

@@ -5,6 +5,7 @@ use coffret_model::{ContainerId, SnapshotContent};
 use super::{insert_container, insert_entry, State};
 use crate::entry_ref::EntryRef;
 use crate::index_error::IndexResult;
+use crate::snapshot_pieces::changed_paths;
 
 impl State {
     /// Replaces the Library-wide half with a Snapshot's content, leaving device
@@ -29,6 +30,20 @@ impl State {
         // Entry that was already there (spec: EP-6).
         let stood = self.standing_of(|_| true);
         let replaced: BTreeSet<ContainerId> = self.containers.keys().copied().collect();
+        // Every path whose Entry the Snapshot changes marks its piece's range:
+        // a range the Snapshot holds as the catalog did is still unchanged
+        // (spec: FM-16).
+        let changed = changed_paths(
+            (
+                &self.containers.values().cloned().collect::<Vec<_>>(),
+                &self.entries.values().cloned().collect::<Vec<_>>(),
+            ),
+            (
+                &containers.values().cloned().collect::<Vec<_>>(),
+                &entries.values().cloned().collect::<Vec<_>>(),
+            ),
+        );
+        self.mark_changed(&changed);
         self.containers = containers;
         self.entries = entries;
         self.checkpoint = Some(checkpoint);

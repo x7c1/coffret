@@ -37,8 +37,9 @@ Concept background: [Journal](../../concepts/journal/),
     and the successor's role (CP-15, FM-12), so the two spellings cannot drift
     apart.
   - A Library's first head is written when the Library is created: `head-0`,
-    a Journal record that adds and removes nothing and carries the slot the
-    first commit consumes (FM-13, FM-15). No commit therefore starts from no
+    a Journal record that adds and removes no Container, adds the Library's
+    first Keyring segment, mapping nothing, and carries the slot the first
+    commit consumes (FM-13, FM-15). No commit therefore starts from no
     head, and no batch is committed into a slot its writer reserved for
     itself: where the Storage mints identifiers, such a slot would be that
     writer's alone, and two writers each holding one would both succeed
@@ -103,19 +104,30 @@ Concept background: [Journal](../../concepts/journal/),
     change, the record it conflicts with, and the rule; the batch is not
     committed (CP-1), and `sync`, `freeze`, and `delete` end the run with the
     refusal as with any other refused commit (CP-18).
-- **CP-8.** Before a Journal commit, the writer computes the post-commit
-  Container set as `(current - removals) union additions`, then writes and
-  read-back verifies a complete candidate Keyring replica set (KL-2) whose
-  Container IDs exactly equal that set. *(Form: test)*
+- **CP-8.** Before a Journal commit, the writer writes and read-back
+  verifies a complete candidate replica set (KL-2) of each Keyring segment
+  the commit adds (FM-15): together they hold the elements of the batch's
+  additions, beside the current elements of every live segment the same record
+  replaces (FM-15, KL-16), cut into segments of no more elements than the
+  writer puts in one (FM-17). The live segments together then map the
+  post-commit Container set `(current - removals) union additions` (KL-7,
+  KL-20). A commit that adds no Container writes no Keyring object beyond the
+  replacement of a segment that lost every replica (KL-16) and the replicas a
+  repair puts back (KL-13): merging and rebuilding wait for a commit that adds
+  one (FM-15).
+  *(Form: test)*
 - **CP-9.** The previously committed Keyring remains authoritative until the
-  Journal commit, so the candidate excludes removed Containers without making
-  the pre-commit state unreadable. *(Form: test)*
-- **CP-10.** A Journal record commits to the candidate Keyring's
-  `master_key_epoch`, generation, replica count, and `set_digest`; the digest
-  binds the canonical complete key table from Container IDs to Key Envelopes
-  and key-lost markers (KL-7).
-  Successfully creating the record commits the batch and selects that exact
-  Keyring replica set in one state transition. *(Form: test)*
+  Journal commit: no live segment is removed before it, and none is written
+  except where a repair puts back the content its name already fixes (KL-13,
+  KL-14), so the pre-commit state stays readable, and an element of a
+  removed Container that stays in a live segment is no part of the key table
+  (KL-20). *(Form: test)*
+- **CP-10.** A Journal record commits to each candidate segment it adds by
+  its `master_key_epoch`, generation, replica count, and `set_digest`; the
+  digest binds the segment's canonical key table from Container IDs to Key
+  Envelopes and key-lost markers (KL-7, FM-17).
+  Successfully creating the record commits the batch and selects those exact
+  Keyring replica sets in one state transition. *(Form: test)*
   - A candidate with any different commitment is not selected, even if it has
     the same generation.
 - **CP-11.** Journal additions carry each new Container's ciphertext hash,

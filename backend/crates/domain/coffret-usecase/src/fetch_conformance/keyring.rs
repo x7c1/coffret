@@ -156,6 +156,9 @@ pub async fn a_mangled_first_keyring_replica_falls_back(fixture: &FetchUnderTest
         .expect("reading the source checkpoint must succeed")
         .expect("the source device committed")
         .keyring()
+        .segments()
+        .last()
+        .expect("a committed Library has a live segment")
         .clone();
     assert!(
         committed.replica_count() >= 2,
@@ -240,6 +243,9 @@ pub async fn an_entry_fetch_over_a_short_keyring_says_so(fixture: &FetchUnderTes
         .expect("reading the source checkpoint must succeed")
         .expect("the source device committed")
         .keyring()
+        .segments()
+        .last()
+        .expect("a committed Library has a live segment")
         .clone();
     overwrite(
         fixture.store(),

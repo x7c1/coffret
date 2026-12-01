@@ -231,7 +231,7 @@ fn an_entry_carries_its_deposit_time() {
     let snapshot = ordinary();
     let payload = encode(&snapshot).expect("encoding succeeds");
     let decoded = read(&payload, ControlObjectKind::IndexSnapshot).expect("it reads back");
-    let times = |content: &coffret_model::SnapshotContent| {
+    let times = |content: &coffret_model::SnapshotContent<coffret_model::KeyringCommitment>| {
         content
             .entries()
             .iter()
@@ -352,4 +352,56 @@ fn a_snapshot_carries_the_library_name() {
     let decoded =
         read(&older, ControlObjectKind::IndexSnapshot).expect("a schema-4 Snapshot reads");
     assert_eq!(decoded.content.library_name(), None);
+}
+
+// FM-16: a whole Snapshot still reads, through the reader of
+// both forms, as the value a manifest and its pieces assemble into: its one
+// Keyring tuple is the one live Keyring segment, and its catalog is the one the
+// pieces hold between them.
+#[test]
+fn a_whole_snapshot_reads_as_the_value_a_manifest_and_its_pieces_assemble_into() {
+    use crate::control::snapshot_manifest::testing::manifest_and_pieces_at_one_segment;
+    use crate::control::testing::keyring;
+    use crate::control::{assemble_snapshot, decode_checkpoint, DecodedCheckpoint};
+    use coffret_model::{ContainerKind, LibraryName, LiveKeyringSegments};
+
+    let whole = IndexSnapshotPayload::ordinary(
+        super::testing::content_holding(
+            vec![
+                crate::control::testing::summary(0x40, ContainerKind::Pack),
+                crate::control::testing::summary(0x21, ContainerKind::OneFile),
+                crate::control::testing::summary(0x33, ContainerKind::Pack),
+            ],
+            vec![
+                super::testing::located(0x33, 0, "photos/2019/b.jpg", 0, 90),
+                super::testing::located(0x40, 0, "albums/spring/a.jpg", 0, 100),
+                super::testing::located(0x21, 0, "books/atlas/page-001.png", 0, 200),
+                super::testing::located(0x40, 1, "photos/2019/a.jpg", 100, 80),
+            ],
+        )
+        .with_library_name(Some(
+            LibraryName::parse("Photos").expect("a fixture names the Library"),
+        )),
+    );
+    let payload = encode(&whole).expect("the whole Snapshot encodes");
+    let read = match decode_checkpoint(
+        &payload,
+        ControlObjectKind::IndexSnapshot,
+        generation(GENERATION),
+    )
+    .expect("a whole Snapshot reads")
+    {
+        DecodedCheckpoint::Whole(read) => read,
+        other => panic!("a whole Snapshot reads as one, got {other:?}"),
+    };
+    assert_eq!(
+        read.content.checkpoint().keyring(),
+        &LiveKeyringSegments::single(keyring(GENERATION))
+    );
+
+    let (manifest, pieces) = manifest_and_pieces_at_one_segment(GENERATION);
+    assert_eq!(
+        read,
+        assemble_snapshot(&manifest, pieces).expect("the pieces assemble")
+    );
 }

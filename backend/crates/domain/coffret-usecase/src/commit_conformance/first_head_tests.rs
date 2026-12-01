@@ -19,7 +19,7 @@ use crate::commit::{catch_up, commit_batch, write_first_head, CommitError, Prepa
 use crate::commit_conformance::fixtures::{
     container_id, control_keys, policy, prepared, request, request_under,
 };
-use crate::commit_conformance::library::{replica_name, Library};
+use crate::commit_conformance::library::{added, replica_name, Library};
 use crate::commit_slot::CommitSlot;
 use crate::error::Result;
 use crate::generations::generation;
@@ -255,7 +255,7 @@ async fn two_copies_of_one_keyring_replica_are_read_as_one() {
     committed_once(&store).await;
     let library = Library::read(&store).await;
     let committed = library.record(&store, generation(1)).await;
-    let replica = replica_name(committed.keyring(), 0);
+    let replica = replica_name(added(&committed), 0);
     duplicate(&store, &replica.to_string()).await;
 
     let batch = uploaded(&store, 2).await;

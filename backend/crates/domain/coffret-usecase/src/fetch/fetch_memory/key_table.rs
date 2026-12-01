@@ -1,20 +1,20 @@
 use std::sync::Arc;
 
-use coffret_model::{KeyTable, KeyringCommitment};
+use coffret_model::LiveKeyringSegments;
 use tracing::debug;
 
 use super::{FetchMemory, Flight, Turn};
-use crate::commit::{CommitError, ShortKeyring};
+use crate::commit::{CommitError, LiveTables, ShortKeyring};
 
 /// What one read of the committed key table came to, and what it found of the
 /// set.
-pub(crate) type KeyTableRead = Result<(Arc<KeyTable>, Option<ShortKeyring>), CommitError>;
+pub(crate) type KeyTableRead = Result<(Arc<LiveTables>, Option<ShortKeyring>), CommitError>;
 
 /// What a reader of the committed key table is to do.
 pub(crate) type KeyTableTurn<'m> = Turn<
     'm,
-    (Arc<KeyTable>, Option<ShortKeyring>),
-    (KeyringCommitment, KeyTableGeneration),
+    (Arc<LiveTables>, Option<ShortKeyring>),
+    (LiveKeyringSegments, KeyTableGeneration),
     KeyTableRead,
 >;
 
@@ -30,8 +30,8 @@ pub(crate) struct KeyTableGeneration(u64);
 /// One committed key table, and the commitment it was read under.
 #[derive(Debug)]
 pub(super) struct Opened {
-    commitment: KeyringCommitment,
-    key_table: Arc<KeyTable>,
+    commitment: LiveKeyringSegments,
+    key_table: Arc<LiveTables>,
     short: Option<ShortKeyring>,
 }
 
@@ -47,7 +47,7 @@ impl FetchMemory {
     /// [`remember_key_table`](Self::remember_key_table).
     pub(crate) fn key_table_for(
         &self,
-        commitment: &KeyringCommitment,
+        commitment: &LiveKeyringSegments,
     ) -> (KeyTableTurn<'_>, KeyTableGeneration) {
         let mut kept = self.locked();
         let read_under = kept.forgotten;
@@ -129,8 +129,8 @@ impl FetchMemory {
     pub(crate) fn remember_key_table(
         &self,
         read_under: KeyTableGeneration,
-        commitment: KeyringCommitment,
-        key_table: Arc<KeyTable>,
+        commitment: LiveKeyringSegments,
+        key_table: Arc<LiveTables>,
         short: Option<ShortKeyring>,
     ) {
         let mut kept = self.locked();
@@ -150,7 +150,7 @@ impl FetchMemory {
 mod tests {
     use std::sync::Arc;
 
-    use coffret_model::{Generation, KeyringCommitment};
+    use coffret_model::{Generation, KeyringCommitment, LiveKeyringSegments};
 
     use super::{FetchMemory, Turn};
 
@@ -159,8 +159,10 @@ mod tests {
         matches!(memory.key_table_for(&commitment()).0, Turn::Kept(_))
     }
 
-    fn commitment() -> KeyringCommitment {
-        KeyringCommitment::new(Generation::FIRST, 1, "beef").expect("a valid commitment")
+    fn commitment() -> LiveKeyringSegments {
+        LiveKeyringSegments::single(
+            KeyringCommitment::new(Generation::FIRST, 1, "beef").expect("a valid commitment"),
+        )
     }
 
     // A write run forgets the key table once it has repaired the set

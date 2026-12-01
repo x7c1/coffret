@@ -8,6 +8,7 @@ impl error::Error for IndexError {
             Self::PendingRowsBusy { cause }
             | Self::UnreadableCatalog { cause, .. }
             | Self::Backend { cause, .. } => Some(cause.as_ref()),
+            Self::KeyringSegmentsRefused { cause, .. } => Some(cause),
             _ => None,
         }
     }

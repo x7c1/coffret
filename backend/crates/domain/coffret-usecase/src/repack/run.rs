@@ -101,6 +101,7 @@ pub async fn repack_folder(request: RepackRequest<'_>) -> RepackResult<RepackOut
         .expect("a catalog holding a current Pack stands at a committed head");
     let read = read_committed(
         store,
+        index,
         keys.control(),
         &policy.retry,
         &caught.listing,
@@ -109,7 +110,7 @@ pub async fn repack_folder(request: RepackRequest<'_>) -> RepackResult<RepackOut
     .await?;
     // Said as the run ends, from wherever it ends, unless the commit's
     // examination of the same set speaks for it (spec: KL-15).
-    let short = ShortReport::armed(read.short);
+    let short = ShortReport::armed(read.short());
     // Every Pack to be rewritten is looked up before any is read, so a
     // key-lost one refuses the run before a byte has moved (spec: KL-17).
     let envelopes = replaced

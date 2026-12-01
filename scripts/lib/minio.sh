@@ -1,10 +1,11 @@
 # shellcheck shell=bash
 #
 # MinIO in Docker, as every script here that needs real S3 runs it: the image,
-# the way the container is started and waited on, and the way a bucket is made
-# in it. Sourced, not run, by scripts/s3-store-it.sh, scripts/e2e-it.sh,
-# scripts/e2e-electron.sh, scripts/local.sh and scripts/large.sh, so that every
-# one of them runs the same images, pinned under docker/ (see below).
+# the way the container is started and waited on, the way a bucket is made in
+# it and listed, and the traffic MinIO counts. Sourced, not run, by
+# scripts/s3-store-it.sh, scripts/e2e-it.sh, scripts/e2e-electron.sh,
+# scripts/local.sh and scripts/large.sh, so that every one of them runs the
+# same images, pinned under docker/ (see below).
 #
 # Each function answers with its status and leaves what to say about a failure
 # to the script, since what a failure means differs: a suite that never ran,
@@ -130,4 +131,38 @@ minio_create_bucket() {
     --env "AWS_SECRET_ACCESS_KEY=${secret_key}" \
     --env "AWS_REGION=us-east-1" \
     "$AWS_CLI_IMAGE" s3api create-bucket --bucket "$bucket" --endpoint-url "http://127.0.0.1:${port}" >/dev/null
+}
+
+# Lists every object in the bucket $4 of the MinIO in container $1, signing as
+# $2 with $3, the trash included: one object a line, its key, its size in
+# bytes and its ETag, separated by tabs, which is the AWS CLI's text form of
+# the query below (and the one line `None` for an empty bucket). Reached as
+# minio_create_bucket reaches MinIO, on port 9000 or the one $5 names.
+minio_list_objects() {
+  local container="$1" access_key="$2" secret_key="$3" bucket="$4" port="${5:-9000}"
+  docker run --rm \
+    --network "container:${container}" \
+    --env "AWS_ACCESS_KEY_ID=${access_key}" \
+    --env "AWS_SECRET_ACCESS_KEY=${secret_key}" \
+    --env "AWS_REGION=us-east-1" \
+    "$AWS_CLI_IMAGE" s3api list-objects-v2 --bucket "$bucket" --endpoint-url "http://127.0.0.1:${port}" \
+    --output text --query 'Contents[].[Key,Size,ETag]'
+}
+
+# Prints how many bytes $2 is of the MinIO on 127.0.0.1:$1, as its own
+# metrics count them: `sent`, the bytes it has sent in answer to S3 requests
+# since it started — object bodies read and listings — or `received`, the
+# bytes it has taken in. Read from the v3 metrics, which count as the
+# requests are answered, where the v2 ones are refreshed only every few
+# seconds. MinIO answers them only where its container was started with
+# `--env MINIO_PROMETHEUS_AUTH_TYPE=public` among the further arguments, and
+# asks for a token signed by its root user otherwise; they are on the
+# loopback address with the rest of MinIO, so nothing off this machine reads
+# them.
+minio_traffic() {
+  local port="$1" direction="$2" metrics
+  metrics="$(curl --fail --silent "http://127.0.0.1:${port}/minio/metrics/v3/api/requests")" || return 1
+  LC_ALL=C awk -v metric="minio_api_requests_traffic_${direction}_bytes" '
+    index($1, metric "{") == 1 && index($1, "type=\"s3\"") > 0 { total += $NF; found = 1 }
+    END { if (!found) exit 1; printf "%.0f\n", total }' <<<"$metrics"
 }

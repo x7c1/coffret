@@ -658,6 +658,121 @@ pub enum Error {
         /// The kind the object's header declared.
         kind: ControlObjectKind,
     },
+    /// An Index Snapshot manifest names a `required_schema` above the one this
+    /// build implements (spec: FM-9, FM-16).
+    ///
+    /// Refused rather than read with the fields this build does not know
+    /// ignored, as [`JournalRecordNeedsNewerBuild`](Self::JournalRecordNeedsNewerBuild)
+    /// is for a record.
+    IndexSnapshotNeedsNewerBuild {
+        /// The generation the object's header declared.
+        generation: Generation,
+        /// The schema the manifest says its reader must implement.
+        required: u64,
+        /// The schema this build implements.
+        implemented: u64,
+    },
+    /// A piece of an Index Snapshot is not the CBOR shape FM-16 defines.
+    MalformedSnapshotPiece {
+        /// Which field, and what was found there instead — or the CBOR
+        /// decoder's refusal of the bytes.
+        detail: MalformedDetail,
+    },
+    /// A piece of an Index Snapshot declares a schema this build cannot read.
+    UnsupportedSnapshotPieceSchema {
+        /// The schema number found.
+        schema: u64,
+    },
+    /// A piece's content does not digest to the digest its manifest names it
+    /// by (spec: FM-12, FM-16).
+    ///
+    /// The digest is keyed, so both values are safe to write down: neither says
+    /// anything about the content to a reader without the Master Key.
+    ///
+    /// The two digests are boxed so that this variant is no wider than the
+    /// ones already here, which every `Result` of this crate pays for.
+    PieceDigestMismatch {
+        /// The digest the manifest names the piece by.
+        stated: Box<str>,
+        /// The digest of the piece this reader opened.
+        computed: Box<str>,
+    },
+    /// A piece holds a different number of Entries than its manifest says
+    /// (spec: FM-16).
+    PieceEntryCountMismatch {
+        /// The count the manifest states.
+        stated: u64,
+        /// The count the piece holds.
+        found: u64,
+    },
+    /// An Entry of a piece lies outside the range its manifest gives the piece:
+    /// the first Entry is not at the path the range starts at, or an Entry is
+    /// at or past the path the next piece starts at (spec: FM-16).
+    PieceEntryOutsideRange {
+        /// Position of the offending Entry in the piece's `entries`.
+        entry: usize,
+    },
+    /// A piece lists a Container none of its Entries belongs to (spec: FM-16).
+    ///
+    /// A piece carries the Containers its Entries belong to and no others, so
+    /// one range of Entries has one encoding.
+    PieceContainerUnreferenced {
+        /// Position of the Container in the piece's `containers`.
+        container: usize,
+    },
+    /// Two pieces of one Snapshot record one Container differently
+    /// (spec: FM-16).
+    ///
+    /// A Container whose Entries span two pieces appears in each with
+    /// identical content, so a disagreement is two statements about one
+    /// Container and neither is chosen.
+    PiecesDisagreeOnContainer {
+        /// The Container the two pieces record.
+        container_id: coffret_model::ContainerId,
+    },
+    /// The pieces handed over to assemble a Snapshot are not the ones its
+    /// manifest lists, one per element (spec: FM-16).
+    PiecesDoNotMatchManifest {
+        /// How many pieces the manifest lists.
+        listed: usize,
+        /// How many were handed over.
+        given: usize,
+    },
+    /// A piece of an Index Snapshot holds no Entries, or a manifest lists one
+    /// that holds none (spec: FM-16).
+    ///
+    /// A piece covers a range of the Library's Entries starting at its first,
+    /// so one of none covers nothing; a Library of no Entries has a manifest of
+    /// no pieces.
+    PieceWithoutEntries,
+    /// A manifest lists a piece first written by a checkpoint after the one the
+    /// manifest stands at (spec: FM-13, FM-16).
+    ///
+    /// A piece's name carries the generation of the checkpoint that first wrote
+    /// it, and a checkpoint lists only pieces it or an earlier one wrote.
+    PieceNewerThanCheckpoint {
+        /// Position of the piece in the manifest's `pieces`.
+        piece: usize,
+        /// The generation the piece's name carries.
+        generation: Generation,
+        /// The head the manifest stands at.
+        head_generation: Generation,
+    },
+    /// An activation Index Snapshot's manifest lists a piece first written by a
+    /// checkpoint before the activation (spec: FM-13, FM-16).
+    ///
+    /// A rotation rewrites every piece under the new epoch's keys for the
+    /// activation Snapshot, so an activation lists only pieces of its own head
+    /// generation, and old-epoch cleanup tells a piece's epoch from its
+    /// generation alone.
+    ActivationListsEarlierPiece {
+        /// Position of the piece in the manifest's `pieces`.
+        piece: usize,
+        /// The generation the piece's name carries.
+        generation: Generation,
+        /// The head the activation takes.
+        head_generation: Generation,
+    },
     /// The leading bytes are not the stored Master Key magic.
     UnknownStoredMasterKeyMagic {
         /// The bytes found where the magic should be.

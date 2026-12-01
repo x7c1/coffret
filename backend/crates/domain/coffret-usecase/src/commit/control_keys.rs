@@ -4,13 +4,13 @@ use zeroize::ZeroizeOnDrop;
 
 /// The keys one Master Key epoch opens and seals control objects with.
 ///
-/// A commit touches four kinds — it writes Journal records, Keyring replicas,
-/// and ordinary Index Snapshots, and it may meet an activation Snapshot while
-/// catching up — and each kind has a purpose key of its own (spec: KD-4,
-/// FM-11). Deriving them once and choosing by kind is what keeps the flow from
-/// ever presenting a key to the wrong payload; the encoder and decoder refuse
-/// that anyway, so what this really buys is that the refusal is impossible to
-/// reach rather than merely handled.
+/// A commit touches five kinds — it writes Journal records, Keyring replicas,
+/// and ordinary Index Snapshots and their pieces, and it may meet an
+/// activation Snapshot while catching up — and each kind has a purpose key of
+/// its own (spec: KD-4, FM-11). Deriving them once and choosing by kind is
+/// what keeps the flow from ever presenting a key to the wrong payload; the
+/// encoder and decoder refuse that anyway, so what this really buys is that
+/// the refusal is impossible to reach rather than merely handled.
 ///
 /// The epoch travels with the keys because it is not a separate decision: the
 /// Master Key those keys came from *is* an epoch, and every control payload
@@ -30,6 +30,10 @@ pub struct ControlKeys {
     keyring: PurposeKey,
     index_snapshot: PurposeKey,
     activation_snapshot: PurposeKey,
+    index_snapshot_piece: PurposeKey,
+    /// The key a piece's digest is taken under, which no object is sealed
+    /// with (spec: FM-12, FM-16, KD-4).
+    piece_name: PurposeKey,
 }
 
 impl ControlKeys {
@@ -41,6 +45,11 @@ impl ControlKeys {
             keyring: PurposeKey::derive(master_key, Purpose::ControlKeyring),
             index_snapshot: PurposeKey::derive(master_key, Purpose::ControlIndexSnapshot),
             activation_snapshot: PurposeKey::derive(master_key, Purpose::ControlActivationSnapshot),
+            index_snapshot_piece: PurposeKey::derive(
+                master_key,
+                Purpose::ControlIndexSnapshotPiece,
+            ),
+            piece_name: PurposeKey::derive(master_key, Purpose::IndexSnapshotPieceName),
         }
     }
 
@@ -56,7 +65,14 @@ impl ControlKeys {
             ControlObjectKind::Keyring => &self.keyring,
             ControlObjectKind::IndexSnapshot => &self.index_snapshot,
             ControlObjectKind::ActivationSnapshot => &self.activation_snapshot,
+            ControlObjectKind::IndexSnapshotPiece => &self.index_snapshot_piece,
         }
+    }
+
+    /// The key an Index Snapshot piece's digest is taken under, which is what
+    /// its name and its manifest name it by (spec: FM-12, FM-16, KD-4).
+    pub(super) const fn piece_name(&self) -> &PurposeKey {
+        &self.piece_name
     }
 }
 

@@ -1,23 +1,24 @@
-use coffret_model::{
-    ControlObjectKind, ControlObjectName, Generation, MasterKeyEpoch, ObjectRef, Redacted,
-};
+use coffret_model::{ControlObjectKind, ControlObjectName, Generation, Redacted};
 use tracing::{debug, info, warn};
 
 use crate::commit::{
-    catch_up, checkpoint_head, fetch_header, read_records, shortfall, Checkpointed, CommitError,
-    CommitPolicy, ControlListing,
+    catch_up, checkpoint_head, fetch_header, moved_past, read_records, shortfall, Checkpointed,
+    CommitError, CommitPolicy, ControlListing, PieceListing,
 };
 use crate::error::Error;
 use crate::object_store::ObjectStore;
+use crate::prune::keyring_disposal::{dispose_of_superseded, Superseded};
+use crate::prune::piece_gate::check_pieces;
 use crate::prune::prune_error::PruneResult;
 use crate::prune::prune_outcome::PruneOutcome;
 use crate::prune::prune_refusal::PruneRefusal;
 use crate::prune::prune_request::PruneRequest;
+use crate::prune::snapshot_disposal::{dispose_of_older_snapshots, dispose_of_unused_pieces};
 use crate::prune::unremoved_record::UnremovedRecord;
-use crate::prune::unremoved_replica::UnremovedReplica;
 
 /// Removes the Journal records the Snapshot of the current head covers, all
-/// but the head itself, and then the Keyring generations that head superseded
+/// but the head itself, then the Keyring generations that head superseded, and
+/// then the Snapshots older than it and the pieces it does not list
 /// (spec: CK-4, CK-5, CK-6, CK-8, KL-18).
 ///
 /// The steps, and the rule each answers to, are listed in the
@@ -27,7 +28,9 @@ use crate::prune::unremoved_replica::UnremovedReplica;
 /// before anything is removed; the Snapshot the run made sure of stands either
 /// way. Once removing has begun nothing stops it: a record that will not go is
 /// reported in [`PruneOutcome::unremoved`], a replica that will not go in
-/// [`PruneOutcome::unremoved_replicas`], and the run goes on to the next.
+/// [`PruneOutcome::unremoved_replicas`], an older Snapshot or a piece in
+/// [`PruneOutcome::unremoved_snapshots`] or [`PruneOutcome::unremoved_pieces`],
+/// and the run goes on to the next.
 pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcome> {
     let PruneRequest {
         store,
@@ -43,9 +46,8 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
     };
     let listing = caught.listing;
 
-    // The head's own record, for the two things only it holds: the slot its
-    // Snapshot goes in, and the Keyring tuple it committed (spec: CK-10,
-    // CP-10). An activation standing at the head is reported as the replay
+    // The head's own record, for the slot its Snapshot goes in (spec: CK-10).
+    // An activation standing at the head is reported as the replay
     // reports one, rather than handled (spec: CP-5).
     let record = read_records(store, keys, &policy.retry, &listing, [head])
         .await?
@@ -56,17 +58,27 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
         object: snapshot,
         written,
         checkpoint,
+        manifest,
     } = checkpoint_head(store, index, keys, &policy, &listing, &record).await?;
 
-    let committed = record.checkpoint();
+    // The live Keyring segments the head stands on are the catalog's, caught
+    // up to it: the records before the head are what says them, and the
+    // checkpoint has to record them before those go (spec: CK-3, KL-20). A
+    // catalog another process moved past the head since is refused as the
+    // checkpoint's own pieces are: the head is on Storage, the catalog is not
+    // at it.
+    let committed = match index.checkpoint().await.map_err(CommitError::from)? {
+        Some(at) if at.head_generation() == head => at,
+        other => return Err(moved_past(&record, other.as_ref()).into()),
+    };
     if checkpoint.master_key_epoch() != committed.master_key_epoch()
         || checkpoint.keyring() != committed.keyring()
     {
         warn!(
             object = %snapshot,
-            recorded = checkpoint.keyring().generation().get(),
-            committed = committed.keyring().generation().get(),
-            "the checkpoint does not record the committed Keyring tuple; pruning nothing",
+            recorded = checkpoint.keyring().segments().len(),
+            committed = committed.keyring().segments().len(),
+            "the checkpoint does not record the live Keyring segments; pruning nothing",
         );
         return Err(PruneRefusal::KeyringNotCommitted {
             snapshot,
@@ -83,6 +95,12 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
         short.report();
         return Err(PruneRefusal::KeyringIncomplete { snapshot, short }.into());
     }
+    // Listed after the checkpoint stands, so the pieces this run wrote for it
+    // are among them; and once, for the gate and the disposal alike.
+    let pieces = PieceListing::read(store, &policy.retry).await?;
+    if let Some(manifest) = &manifest {
+        check_pieces(store, &policy.retry, keys, &pieces, &snapshot, manifest).await?;
+    }
 
     let covered_through = checkpoint.journal_generation();
     let mut outcome = PruneOutcome {
@@ -96,6 +114,10 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
         unremoved: Vec::new(),
         removed_replicas: Vec::new(),
         unremoved_replicas: Vec::new(),
+        removed_snapshots: Vec::new(),
+        unremoved_snapshots: Vec::new(),
+        removed_pieces: Vec::new(),
+        unremoved_pieces: Vec::new(),
     };
     // At or before what the Snapshot applies, and older than the head, which is
     // never eligible (spec: CK-4). Only names in the head chain are looked at,
@@ -124,125 +146,43 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
     }
 
     // Last, and only once every record the Snapshot covers is gone: a record
-    // left in place still selects the generation it committed, and the
-    // generation goes after it (spec: KL-18). The next prune takes both.
+    // left in place still selects the generations it committed, and they go
+    // after it (spec: KL-18). The next prune takes both.
     match outcome.unremoved.is_empty() {
-        true => {
-            let recorded = checkpoint.keyring().generation();
-            let selected = committed.keyring().generation();
-            match superseded_below(checkpoint.master_key_epoch(), recorded, selected) {
-                Some(bound) => dispose_of_superseded(store, &policy, &listing, bound, &mut outcome).await,
-                None => info!(
-                    epoch = checkpoint.master_key_epoch().get(),
-                    "the Library is past its first Master Key epoch; no Keyring generation is disposed of",
-                ),
+        true => match Superseded::of(checkpoint.master_key_epoch(), checkpoint.keyring()) {
+            Some(superseded) => {
+                dispose_of_superseded(store, &policy, &listing, &superseded, &mut outcome).await
             }
-        }
+            None => info!(
+                epoch = checkpoint.master_key_epoch().get(),
+                "the Library is past its first Master Key epoch; no Keyring generation is disposed of",
+            ),
+        },
         false => info!(
             unremoved = outcome.unremoved.len(),
             "Journal records were left in place; the superseded Keyring generations wait for the next prune",
         ),
     }
 
+    // Then the older checkpoints, and last the pieces, so that a run stopped
+    // between the two leaves no older manifest naming a piece already gone
+    // (an older one Storage would not trash is still left naming them).
+    // Neither waits on the records, and the pieces do not wait on the older
+    // checkpoints: the Snapshot of the head has passed the gate, and a
+    // catch-up starts from it whatever older objects are left (spec: CK-9).
+    dispose_of_older_snapshots(store, &policy, &listing, head, &mut outcome).await;
+    dispose_of_unused_pieces(
+        store,
+        &policy,
+        &pieces,
+        head,
+        manifest.as_ref(),
+        &mut outcome,
+    )
+    .await;
+
     finished(&outcome);
     Ok(outcome)
-}
-
-/// The generation below which every listed Keyring replica belongs to a
-/// generation of the current epoch that a later one superseded, or `None`
-/// where the run cannot tell which older generations are the epoch's own
-/// (spec: KL-10, KL-18).
-///
-/// Below both the generation the Snapshot records and the one the head selects
-/// — one and the same, since the gate has just shown the Snapshot records the
-/// head's tuple (spec: CK-5), but each is a generation KL-18 never disposes of,
-/// so both bound it. Every generation below is superseded: a later one, the
-/// head's, is committed and complete (spec: KL-2, KL-3).
-///
-/// Only in the first epoch. A generation's number determines its epoch and
-/// never restarts (spec: KL-10), so in the first epoch every older generation
-/// is the epoch's own; past a rotation the older numbers include the previous
-/// epochs' generations, whose replicas no name tells apart from the current
-/// epoch's, and rotation — which deletes those outright (spec: MR-3) — is not
-/// implemented. A Library past its first epoch keeps every generation.
-///
-/// Every set listed under an older number goes, whatever its digest: a
-/// candidate that lost its commit slot at that number is no more reachable
-/// than the committed set beside it, and which digest the records committed is
-/// nothing the names say (spec: KL-14).
-fn superseded_below(
-    epoch: MasterKeyEpoch,
-    recorded: Generation,
-    selected: Generation,
-) -> Option<Generation> {
-    (epoch == MasterKeyEpoch::FIRST).then_some(recorded.min(selected))
-}
-
-/// Trashes every replica of every Keyring generation below `bound`
-/// (spec: KL-18).
-///
-/// Trash and not purge, for the reason a record is trashed: only a Master Key
-/// rotation deletes Keyring replicas irreversibly (spec: MR-3). A replica that
-/// will not go is reported and the run goes on to the next.
-async fn dispose_of_superseded(
-    store: &dyn ObjectStore,
-    policy: &CommitPolicy,
-    listing: &ControlListing,
-    bound: Generation,
-    outcome: &mut PruneOutcome,
-) {
-    for (replica, copies) in listing.keyring_replicas() {
-        if replica.generation() >= bound {
-            continue;
-        }
-        match trash_copies(store, policy, copies).await {
-            Ok(true) => outcome.removed_replicas.push(replica.clone()),
-            Ok(false) => debug!(
-                object = %replica,
-                "a superseded Keyring replica was already gone",
-            ),
-            Err(cause) => {
-                warn!(
-                    object = %replica,
-                    reason = %cause.redacted(),
-                    "a superseded Keyring replica was not trashed; the next prune takes it",
-                );
-                outcome.unremoved_replicas.push(UnremovedReplica {
-                    replica: replica.clone(),
-                    cause,
-                });
-            }
-        }
-    }
-}
-
-/// Trashes every object listed under one replica name, and says whether any
-/// was there to trash.
-///
-/// Every copy, because on a Storage whose names are not unique a name can
-/// carry several (spec: KL-14), and a copy left behind is a replica left
-/// behind. One already gone is where the run was taking it; the first failure
-/// is what the replica is reported with, after the rest have been tried.
-async fn trash_copies(
-    store: &dyn ObjectStore,
-    policy: &CommitPolicy,
-    copies: &[ObjectRef],
-) -> Result<bool, CommitError> {
-    let mut trashed = false;
-    let mut failed = None;
-    for object in copies {
-        match policy.retry.run("trash", || store.trash(object)).await {
-            Ok(()) => trashed = true,
-            Err(Error::NotFound { .. }) => {}
-            Err(error) => {
-                failed.get_or_insert(CommitError::from(error));
-            }
-        }
-    }
-    match failed {
-        Some(cause) => Err(cause),
-        None => Ok(trashed),
-    }
 }
 
 /// What became of one eligible head position.
@@ -314,6 +254,11 @@ fn finished(outcome: &PruneOutcome) {
         unremoved = outcome.unremoved.len(),
         removed_replicas = outcome.removed_replicas.len(),
         unremoved_replicas = outcome.unremoved_replicas.len(),
-        "pruned the Journal records the checkpoint covers and the Keyring generations it superseded",
+        removed_snapshots = outcome.removed_snapshots.len(),
+        unremoved_snapshots = outcome.unremoved_snapshots.len(),
+        removed_pieces = outcome.removed_pieces.len(),
+        unremoved_pieces = outcome.unremoved_pieces.len(),
+        "pruned the Journal records the checkpoint covers, the Keyring generations it \
+         superseded, the older checkpoints and the pieces no longer listed",
     );
 }

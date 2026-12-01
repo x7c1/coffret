@@ -36,6 +36,7 @@ const KIND_BYTES: Readonly<Record<ControlObjectKind, number>> = {
   keyring: 0x02,
   'index-snapshot': 0x03,
   'activation-snapshot': 0x04,
+  'index-snapshot-piece': 0x05,
 };
 
 /**
@@ -47,7 +48,8 @@ const KIND_BYTES: Readonly<Record<ControlObjectKind, number>> = {
  * 0       5     magic = "CFCTL"
  * 5       1     format version = 0x01
  * 6       1     kind (0x01 Journal / 0x02 Keyring / 0x03 Index Snapshot
- *                   / 0x04 activation Index Snapshot)
+ *                   / 0x04 activation Index Snapshot
+ *                   / 0x05 Index Snapshot piece)
  * 7       1     reserved = 0x00
  * 8       8     generation
  * 16      2     replica position (0-based)

@@ -122,6 +122,35 @@ export {
   type SnapshotActivation,
 } from './control/indexSnapshot.js';
 export {
+  SEGMENTED_JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN,
+  SEGMENTED_JOURNAL_RECORD_SCHEMA,
+  decodeSegmentedJournalRecord,
+  encodeSegmentedJournalRecord,
+  type AnyJournalRecord,
+  type KeyringSegmentChange,
+  type KeyringSelection,
+  type SegmentedJournalRecord,
+} from './control/journalRecordSegments.js';
+export {
+  INDEX_SNAPSHOT_MANIFEST_SCHEMA,
+  decodeCheckpoint,
+  encodeIndexSnapshotManifest,
+  manifestKind,
+  pieceObjectName,
+  requirePieceRange,
+  type DecodedCheckpoint,
+  type IndexSnapshotManifest,
+  type ManifestCheckpoint,
+  type PieceReference,
+} from './control/indexSnapshotManifest.js';
+export {
+  SNAPSHOT_PIECE_SCHEMA,
+  decodeSnapshotPiece,
+  encodeSnapshotPiece,
+  snapshotPieceDigest,
+  type SnapshotPiece,
+} from './control/snapshotPiece.js';
+export {
   KEYRING_SCHEMA,
   decodeKeyring,
   encodeKeyring,
@@ -132,6 +161,7 @@ export {
   formatControlObjectName,
   headName,
   indexSnapshotName,
+  indexSnapshotPieceName,
   keyringReplicaName,
   nameAdmitsKind,
   parseControlObjectName,

@@ -2,7 +2,7 @@
 
 use coffret_model::{
     Btime, ContainerAddition, ContainerId, ContainerKind, EntryMetadata, EntryNumber, EntryRename,
-    Generation, JournalRecord, MasterKeyEpoch,
+    Generation, JournalRecord, KeyringCommitment, MasterKeyEpoch,
 };
 
 use crate::control::testing::{container_id, deposited_at, entry, epoch, keyring, summary};
@@ -34,7 +34,7 @@ pub(super) fn record_epoch() -> MasterKeyEpoch {
 /// which is the whole of what `canonical` is for. One addition caches the
 /// provider's handle and one does not, and one carries two Entries so that an
 /// entry table of more than one element travels.
-pub(super) fn record() -> JournalRecord {
+pub(super) fn record() -> JournalRecord<KeyringCommitment> {
     record_of(
         vec![
             addition(0x40, ContainerKind::Pack),
@@ -49,7 +49,7 @@ pub(super) fn record() -> JournalRecord {
 ///
 /// Two of them are in one Container, so the order within a Container — by
 /// entry number — travels as well as the order across Containers.
-pub(super) fn renamed_record() -> JournalRecord {
+pub(super) fn renamed_record() -> JournalRecord<KeyringCommitment> {
     record()
         .with_renames(vec![
             rename(0x05, 0, "albums/renamed/first.jpg"),
@@ -74,7 +74,7 @@ pub(super) fn rename(seed: u8, number: u32, path: &str) -> EntryRename {
 pub(super) fn record_of(
     additions: Vec<ContainerAddition>,
     removals: Vec<ContainerId>,
-) -> JournalRecord {
+) -> JournalRecord<KeyringCommitment> {
     JournalRecord::canonical(
         generation(GENERATION),
         Some(generation(GENERATION - 1)),
@@ -93,12 +93,14 @@ pub(super) fn record_of(
 /// A name-keyed Storage mints no identifier, so both slots are absent here
 /// (spec: CP-2, CP-15) — and generation 0 has no predecessor to state
 /// (spec: FM-13).
-pub(super) fn first_record() -> JournalRecord {
+pub(super) fn first_record() -> JournalRecord<KeyringCommitment> {
     first_record_of(vec![addition(0x40, ContainerKind::Pack)])
 }
 
 /// The Library's first record, adding what the list names.
-pub(super) fn first_record_of(additions: Vec<ContainerAddition>) -> JournalRecord {
+pub(super) fn first_record_of(
+    additions: Vec<ContainerAddition>,
+) -> JournalRecord<KeyringCommitment> {
     JournalRecord::canonical(
         Generation::FIRST,
         None,

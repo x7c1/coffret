@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use coffret_model::{
-    ContainerId, ContainerSummary, EntryLocation, EntryPath, IndexCheckpoint, JournalRecord,
-    LibraryName, SnapshotContent,
+    ContainerId, ContainerSummary, EntryLocation, EntryPath, Generation, IndexCheckpoint,
+    JournalRecord, LibraryName, SnapshotContent,
 };
 
 use crate::committed_batch::CommittedBatch;
 use crate::device_state::{
-    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
-    LocalObservation, Mapping, PendingRow, Reservation, ReservationId,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope,
+    KeptPieceList, KeptPieces, LocalEntry, LocalObservation, Mapping, PendingRow, Reservation,
+    ReservationId, VerifiedReplica,
 };
 use crate::filter::{derive_recent_books, DepositedBook};
 use crate::folder_figures::{
@@ -110,7 +111,7 @@ pub trait Index: Send + Sync {
     /// the same content (spec: CK-7). What makes adopting another device's Snapshot *safe* is a
     /// separate matter and not this operation's: the Snapshot is authenticated
     /// under a purpose key derived from the Master Key, and its checkpoint names
-    /// the committed Keyring tuple it depends on (spec: CK-9, CK-3, RV-3).
+    /// the committed Keyring tuples it depends on (spec: CK-9, CK-3, RV-3).
     ///
     /// The Library's name the content carries replaces the one the catalog
     /// held, and a content carrying none leaves the catalog naming none
@@ -272,6 +273,27 @@ pub trait Index: Send + Sync {
     /// the Entry at that path, if any, together with everything beneath it —
     /// the subtree a device maps a local root to (spec: EP-9).
     async fn entries_under(&self, prefix: Option<&EntryPath>) -> IndexResult<Vec<EntryLocation>>;
+
+    /// Every current Entry from `from` on and before `before`, ordered by
+    /// Entry Path bytes (spec: EP-3); `None` leaves that side open.
+    ///
+    /// The Entries of one range of an Index Snapshot piece, which a checkpoint
+    /// cuts afresh where the range changed (spec: FM-16). The default reads
+    /// every Entry and keeps those in the range; an adapter that keeps the
+    /// Entries in path order reads the range alone.
+    async fn entries_between(
+        &self,
+        from: Option<&EntryPath>,
+        before: Option<&EntryPath>,
+    ) -> IndexResult<Vec<EntryLocation>> {
+        Ok(self
+            .entries_under(None)
+            .await?
+            .into_iter()
+            .filter(|entry| from.is_none_or(|from| entry.path() >= from))
+            .filter(|entry| before.is_none_or(|before| entry.path() < before))
+            .collect())
+    }
 
     /// Every current Entry one Container holds, ordered by entry number.
     ///
@@ -730,24 +752,27 @@ pub trait Index: Send + Sync {
     /// or shedding is simply run again (spec: OC-8, PK-21).
     async fn let_go_parcel(&self, container_id: ContainerId, index: u64) -> IndexResult<()>;
 
-    /// Keeps, as this device's own, the envelope or key-lost marker `envelopes`
-    /// maps each current Container to, in place of every row kept before —
-    /// where the checkpoint this Index stands at names exactly that committed
-    /// Keyring generation and Master Key epoch (spec: KL-3, KL-19).
+    /// Keeps, as this device's own, the envelope or key-lost marker each key
+    /// table of `envelopes` maps a current Container to, beside the rows kept
+    /// before — where the checkpoint this Index stands at names exactly the
+    /// live Keyring segments and Master Key epoch `envelopes` was read under
+    /// (spec: KL-3, KL-19, KL-20).
     ///
-    /// Answers whether it kept them. Where the checkpoint names another
-    /// generation — another process caught the catalog up past it, or it is
-    /// one this catalog has not reached — or the Index stands at no committed
+    /// Answers whether it kept them. Where the checkpoint names other live
+    /// segments — another process caught the catalog up past them, or they are
+    /// ones this catalog has not reached — or the Index stands at no committed
     /// state, nothing is written and the answer is `false`: the rows never name
-    /// a generation the catalog does not stand at, which is what makes one a
-    /// fetch may open a Container with. The check and the write are one atomic
-    /// operation, so a catch-up landing between them cannot leave rows of a
-    /// generation the catalog has moved past.
+    /// a segment the catalog does not stand on, which is what makes one a fetch
+    /// may open a Container with. The check and the write are one atomic
+    /// operation, so a catch-up landing between them cannot leave rows of
+    /// segments the catalog has moved past.
     ///
-    /// Every row is replaced, so a Container no longer current loses its row
-    /// and a Master Key rotation, which brings a new epoch, replaces every one
-    /// (spec: KL-10). An element of the key table for a Container the catalog
-    /// does not hold is not kept.
+    /// A row kept before survives where its Container is current and the
+    /// segment it was taken from is live under the checkpoint's epoch; every
+    /// other row is dropped in the same operation, so a Container no longer
+    /// current loses its row, a replaced segment's rows go, and a Master Key
+    /// rotation, which brings a new epoch, drops every one (spec: KL-10). An
+    /// element for a Container the catalog does not hold is not kept.
     ///
     /// Device state: never in an Index Snapshot (spec: CK-7), and neither
     /// [`restore`](Self::restore) nor [`apply`](Self::apply) writes it.
@@ -758,12 +783,79 @@ pub trait Index: Send + Sync {
     ///
     /// A Container it keeps nothing of is absent from the answer. Each row says
     /// which generation and epoch it was taken from, and only one taken from
-    /// the generation the checkpoint names opens a Container
+    /// a live segment the checkpoint names opens a Container
     /// ([`KeptEnvelope::taken_at`]).
     async fn kept_envelopes(
         &self,
         containers: &BTreeSet<ContainerId>,
     ) -> IndexResult<BTreeMap<ContainerId, KeptEnvelope>>;
+
+    /// How many current Containers this device keeps a row for, by the
+    /// generation of the live Keyring segment each was taken from, under the
+    /// epoch the checkpoint names (spec: KL-19, KL-20).
+    ///
+    /// What a commit weighs a segment's current elements by when it decides
+    /// whether to merge or rebuild it. A row of a segment that is not live is
+    /// not counted. Empty on an Index that stands at no committed state.
+    async fn kept_envelope_counts(&self) -> IndexResult<BTreeMap<Generation, u64>>;
+
+    /// The Keyring replicas this device read and verified, by replica name,
+    /// with the digest Storage reported for each in the listing it was read
+    /// through and the element count of its key table, as
+    /// [`keep_verified_replicas`](Self::keep_verified_replicas) last kept them
+    /// (spec: KL-11).
+    ///
+    /// Device state, like the kept envelopes: never in an Index Snapshot
+    /// (spec: CK-7), and losing it costs a read of each replica and nothing
+    /// else.
+    async fn verified_replicas(&self) -> IndexResult<BTreeMap<String, VerifiedReplica>>;
+
+    /// Keeps `replicas` as the Keyring replicas this device has verified, in
+    /// place of every row kept before (spec: KL-11).
+    ///
+    /// What a commit's check of the live segments keeps once it has shown
+    /// every replica present: the replicas it carried over unread and the
+    /// ones it read, and none of a segment no longer live.
+    async fn keep_verified_replicas(
+        &self,
+        replicas: BTreeMap<String, VerifiedReplica>,
+    ) -> IndexResult<()>;
+
+    /// The pieces of the latest Index Snapshot manifest this device wrote or
+    /// adopted, as [`keep_pieces`](Self::keep_pieces) last kept them, and the
+    /// ranges of them the catalog has changed in since (spec: FM-16).
+    ///
+    /// Every catalog write — [`restore`](Self::restore),
+    /// [`apply`](Self::apply), and so [`refresh`](Self::refresh) — marks, in
+    /// the same atomic operation, the range of the kept list each Entry Path
+    /// it changed falls in ([`KeptPieceList::range_of`]): one it adds, removes,
+    /// renames to or from, or whose Entry or Container a restore replaces with
+    /// another. A refused write marks nothing.
+    ///
+    /// `None` where no list is kept — an Index that has not yet written or
+    /// adopted a manifest, one upgraded from a layout that kept none, or one
+    /// whose list held no piece — which is every range changed: there is no
+    /// piece a checkpoint could list again.
+    ///
+    /// Device state: never in an Index Snapshot (spec: CK-7).
+    async fn kept_pieces(&self) -> IndexResult<Option<KeptPieces>>;
+
+    /// Keeps `list` as this device's piece list in place of the one kept
+    /// before, and clears every mark of a changed range — where the checkpoint
+    /// this Index stands at is the one `list` is of (spec: FM-16).
+    ///
+    /// What a checkpoint does once it has written the manifest of `list`, and
+    /// a catch-up once it has adopted one. A list of no pieces keeps none,
+    /// which is what a catch-up that adopted a whole Snapshot keeps: every
+    /// range changed, since no piece of it is on Storage. Answers whether it
+    /// kept it. Where the catalog stands at another head — another process
+    /// carried it past the manifest's — or at none, nothing is written and the
+    /// answer is `false`: the marks then still say what changed since the list
+    /// kept before, and clearing them would lose the changes past the
+    /// manifest. The check and the write are one atomic operation.
+    ///
+    /// Device state: never in an Index Snapshot (spec: CK-7).
+    async fn keep_pieces(&self, list: KeptPieceList) -> IndexResult<bool>;
 
     /// Records a drop's choice to add its files to `folder` as a Pack, before
     /// any of them has landed, and answers with the reservation's identifier

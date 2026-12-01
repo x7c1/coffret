@@ -2,11 +2,11 @@
 
 use coffret_model::{
     Btime, ContainerKind, ContainerSummary, ControlObjectName, EntryLocation, EntryNumber,
-    SnapshotContent,
+    KeyringCommitment, SnapshotContent,
 };
 
-use super::{IndexSnapshotPayload, SnapshotActivation};
 use crate::control::testing::{checkpoint, container_id, deposited_at, entry, summary};
+use crate::control::{IndexSnapshotPayload, SnapshotActivation};
 use crate::entry_paths::entry_path;
 use crate::generations::generation;
 
@@ -35,7 +35,7 @@ pub(super) const CAPTURED_PATH: &str = "imports/a.jpg";
 /// written and the rest had none, so both spellings of the optional field
 /// travel (spec: FM-16). The same Entry carries a captured path apart from its
 /// current one, as a renamed Entry would, and the rest carry their current one.
-pub(super) fn content() -> SnapshotContent {
+pub(super) fn content() -> SnapshotContent<KeyringCommitment> {
     // Which checkpoint this Index adopted is device state, and no Snapshot
     // carries it (spec: CK-7). It is set here so that the encoder has
     // something to leave out.
@@ -44,12 +44,12 @@ pub(super) fn content() -> SnapshotContent {
 
 /// The same Library as a decoded Snapshot reports it: no provenance, because
 /// none of it was encoded (spec: CK-7).
-pub(super) fn decoded_content() -> SnapshotContent {
+pub(super) fn decoded_content() -> SnapshotContent<KeyringCommitment> {
     content_of(None)
 }
 
 /// That Library's content, recorded as adopted from what the caller names.
-fn content_of(adopted_from: Option<ControlObjectName>) -> SnapshotContent {
+fn content_of(adopted_from: Option<ControlObjectName>) -> SnapshotContent<KeyringCommitment> {
     let mut born = located(0x40, 0, "albums/spring/a.jpg", 0, 100);
     born.entry.btime = Some(BORN);
     born.entry.captured_path = entry_path(CAPTURED_PATH);
@@ -102,7 +102,7 @@ pub(super) fn located(seed: u8, number: u32, path: &str, offset: u64, size: u64)
 pub(super) fn content_holding(
     containers: Vec<ContainerSummary>,
     entries: Vec<EntryLocation>,
-) -> SnapshotContent {
+) -> SnapshotContent<KeyringCommitment> {
     SnapshotContent::canonical(checkpoint(GENERATION), None, containers, entries)
         .expect("a fixture holds a Library an Index could stand at")
 }

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -15,7 +15,7 @@ import {
 } from '@coffret/api';
 
 import { ENDED, Explorer, HOW_TO_OPEN, LOCKED_POLL_MS, NO_SESSION } from './Explorer';
-import { LOCKED_HEADING } from './Locked';
+import { LOCKED_HEADING, UNLOCK } from './Locked';
 import { ReaderView } from './ReaderView';
 import { establish, KEPT_PREFIX, shelf, type DesktopSession, type Opened } from './session';
 import { fileKey, type FileRow } from './tree';
@@ -350,11 +350,12 @@ it('lets the session go when it runs out', async () => {
   expect(heldToken()).toBeNull();
 });
 
-// DK-1, LA-14: a Library that locks while somebody is looking brings the
-// app's Passphrase window forward by itself. Behind the host every request
-// under `/api` but the unlock is refused as locked — the work answer too — so
-// the explorer's own screen hears the lock only as those refusals.
-it('asks for the unlock on its own once the host refuses the screen as locked', async () => {
+// DK-1, LA-14: a Library that locks while somebody is looking is shown by the
+// screen's locked state alone, and the app's Passphrase window is asked for
+// only by a press of Unlock. Behind the host every request under `/api` but the
+// unlock is refused as locked — the work answer too — so the explorer's own
+// screen hears the lock only as those refusals.
+it('asks for the unlock only when Unlock is pressed once the host refuses the screen as locked', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   library = 'locked';
@@ -381,7 +382,14 @@ it('asks for the unlock on its own once the host refuses the screen as locked', 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(LOCKED_POLL_MS * 3);
   });
+  expect(made.filter((asked) => asked === 'POST /api/unlock')).toHaveLength(0);
+
+  fireEvent.click(screen.getAllByRole('button', { name: UNLOCK })[0]);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(LOCKED_POLL_MS);
+  });
   expect(made.filter((asked) => asked === 'POST /api/unlock')).toHaveLength(1);
+  expect(await screen.findAllByText('asking in the app')).not.toHaveLength(0);
   focused.mockRestore();
 });
 

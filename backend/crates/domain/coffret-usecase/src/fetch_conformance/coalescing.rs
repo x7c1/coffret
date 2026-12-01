@@ -235,6 +235,9 @@ struct Library {
     keys: LibraryKeys,
     container_id: ContainerId,
     container: ObjectRef,
+    /// How many live Keyring segments the Library stands on: one read of the
+    /// key table reads a replica of each (spec: KL-20).
+    segments: usize,
 }
 
 async fn a_library() -> Library {
@@ -280,11 +283,21 @@ async fn a_library() -> Library {
     .expect("the target device catches up");
     let container_id = entry_at(fixture.source(), PAGES[0]).await.container_id;
     let container = container_handle(fixture.store(), container_id).await;
+    let segments = fixture
+        .target()
+        .checkpoint()
+        .await
+        .expect("reading the checkpoint must succeed")
+        .expect("the target stands at a committed state")
+        .keyring()
+        .segments()
+        .len();
     Library {
         fixture,
         keys,
         container_id,
         container,
+        segments,
     }
 }
 
@@ -357,8 +370,9 @@ async fn a_page_fetch_waits_for_what_the_read_ahead_is_reading() {
         assert_eq!(counts[&Kind::Meta], 1, "one meta section, held at {held:?}");
         assert_eq!(
             counts[&Kind::KeyTable],
-            1,
-            "one key-table read: the first replica is whole, held at {held:?}",
+            library.segments,
+            "one key-table read: the first replica of each live segment is whole, held at \
+             {held:?}",
         );
         assert_eq!(
             counts[&Kind::Parcel],
@@ -457,9 +471,15 @@ async fn a_dropped_reader_leaves_its_waiter_to_read_for_itself() {
             panic!("the page fetch reads for itself, held at {held:?}: {error:?}")
         });
         assert_eq!(fetched.fetch, EntryFetch::Placed, "{held:?}");
+        // A read of the key table reads a replica of each live segment, and
+        // the dropped one was held at its first.
+        let reads = match held {
+            Kind::KeyTable => 1 + library.segments,
+            _ => 2,
+        };
         assert_eq!(
             store.count(held),
-            2,
+            reads,
             "the dropped read, and the fetch's own, held at {held:?}",
         );
         assert_eq!(

@@ -221,6 +221,34 @@ impl Index for InMemoryIndex {
         Ok(self.locked().kept_envelopes(containers))
     }
 
+    async fn kept_envelope_counts(
+        &self,
+    ) -> IndexResult<std::collections::BTreeMap<coffret_model::Generation, u64>> {
+        Ok(self.locked().kept_envelope_counts())
+    }
+
+    async fn verified_replicas(
+        &self,
+    ) -> IndexResult<std::collections::BTreeMap<String, crate::device_state::VerifiedReplica>> {
+        Ok(self.locked().verified_replicas())
+    }
+
+    async fn keep_verified_replicas(
+        &self,
+        replicas: std::collections::BTreeMap<String, crate::device_state::VerifiedReplica>,
+    ) -> IndexResult<()> {
+        self.locked().keep_verified_replicas(replicas);
+        Ok(())
+    }
+
+    async fn kept_pieces(&self) -> IndexResult<Option<crate::device_state::KeptPieces>> {
+        Ok(self.locked().kept_pieces())
+    }
+
+    async fn keep_pieces(&self, list: crate::device_state::KeptPieceList) -> IndexResult<bool> {
+        Ok(self.locked().keep_pieces(list))
+    }
+
     async fn hold_parcel(&self, parcel: crate::device_state::HeldParcel) -> IndexResult<()> {
         self.locked().hold_parcel(parcel);
         Ok(())

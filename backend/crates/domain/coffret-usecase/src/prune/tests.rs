@@ -5,8 +5,11 @@
 //! commit wrote, and the records a prune removes are the ones a catch-up would
 //! otherwise replay. What a case asserts about Storage is read off its listing
 //! afterwards, by name, because what `prune` promises is which objects are
-//! still there: every one but the eligible Journal records and the replicas of
-//! the Keyring generations older than the one the Snapshot records.
+//! still there: every one but the eligible Journal records, the replicas of
+//! the Keyring generations the Snapshot's live segments superseded, the older
+//! Snapshots, and the pieces the Snapshot does not list. The pieces have cases
+//! of their own, in `snapshot_tests`, and a Keyring of several live segments
+//! has its own, in `segment_tests`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -18,12 +21,15 @@ use coffret_format::{
 };
 use coffret_model::{
     ContainerKind, ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint,
-    KeyringCommitment, MasterKeyEpoch, ObjectRef, ReplicaPosition, SnapshotContent,
+    KeyringCommitment, LiveKeyringSegments, MasterKeyEpoch, ObjectRef, ReplicaPosition,
+    SnapshotContent,
 };
 
 use super::{prune_journal, PruneError, PruneOutcome, PruneRefusal, PruneRequest};
 use crate::byte_stream::ByteStream;
-use crate::commit::{commit_batch, write_first_head, CommitPolicy, CommitRequest, PreparedBatch};
+use crate::commit::{
+    commit_batch, write_first_head, CommitPolicy, CommitRequest, PreparedBatch, SegmentPolicy,
+};
 use crate::commit_conformance::faulty_store::FaultyStore;
 use crate::commit_conformance::fixtures::{container_id, master_key, prepared};
 use crate::commit_slot::CommitSlot;
@@ -40,16 +46,23 @@ use crate::page_token::PageToken;
 use crate::uploaded_object::UploadedObject;
 
 /// The keys of the Library's first epoch, under the suite's Master Key.
-fn keys() -> LibraryKeys {
+pub(super) fn keys() -> LibraryKeys {
     LibraryKeys::derive(&master_key(), MasterKeyEpoch::FIRST)
 }
 
-/// Two replicas, so a case can lose one and still hold a set; and a threshold
-/// no case reaches, so a Snapshot is on Storage only where a case asked for one.
-fn policy() -> CommitPolicy {
+/// Two replicas, so a case can lose one and still hold a set; a threshold no
+/// case reaches, so a Snapshot is on Storage only where a case asked for one;
+/// and small Keyring segments merged at every commit, so that each commit
+/// leaves one live segment and every segment before it superseded, which is
+/// what the disposal of superseded generations is about (spec: FM-17, KL-18).
+pub(super) fn policy() -> CommitPolicy {
     CommitPolicy::default()
         .with_replica_count(2)
         .with_checkpoint_threshold(1_000)
+        .with_segment_policy(SegmentPolicy {
+            small_segment_limit: 0,
+            ..SegmentPolicy::default()
+        })
 }
 
 /// The prune of the Library in `store` through the device whose catalog is
@@ -96,7 +109,7 @@ async fn library(store: &InMemoryStore, index: &dyn Index, keys: &LibraryKeys, c
 }
 
 /// Stores `bytes` under `name`, unconditionally.
-async fn put(store: &dyn ObjectStore, name: &str, bytes: &[u8]) {
+pub(super) async fn put(store: &dyn ObjectStore, name: &str, bytes: &[u8]) {
     store
         .put(name, ByteStream::from(bytes.to_vec()))
         .await
@@ -104,7 +117,7 @@ async fn put(store: &dyn ObjectStore, name: &str, bytes: &[u8]) {
 }
 
 /// Every name the listing holds.
-async fn names(store: &dyn ObjectStore) -> BTreeSet<String> {
+pub(super) async fn names(store: &dyn ObjectStore) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut token = None;
     loop {
@@ -121,9 +134,27 @@ async fn names(store: &dyn ObjectStore) -> BTreeSet<String> {
 }
 
 /// The names of the heads at `generations`.
-fn heads(generations: Range<u64>) -> BTreeSet<String> {
+pub(super) fn heads(generations: Range<u64>) -> BTreeSet<String> {
     generations
         .map(|number| ControlObjectName::head(generation(number)).to_string())
+        .collect()
+}
+
+/// The names in `names` of the pieces of Index Snapshots (spec: FM-12).
+///
+/// What a Snapshot written by the prune brings beside its manifest: the
+/// pieces the manifest lists, which the prune resting on it keeps
+/// (spec: CK-6, FM-16).
+fn pieces(names: &BTreeSet<String>) -> BTreeSet<String> {
+    names
+        .iter()
+        .filter(|name| {
+            matches!(
+                ControlObjectName::parse(name),
+                Ok(ControlObjectName::IndexSnapshotPiece { .. })
+            )
+        })
+        .cloned()
         .collect()
 }
 
@@ -145,7 +176,10 @@ fn replicas_of(names: &BTreeSet<String>, generation: Generation) -> BTreeSet<Str
 
 /// The names in `names` of the Keyring replicas whose generation `keep` says
 /// yes to.
-fn replicas_where(names: &BTreeSet<String>, keep: impl Fn(Generation) -> bool) -> BTreeSet<String> {
+pub(super) fn replicas_where(
+    names: &BTreeSet<String>,
+    keep: impl Fn(Generation) -> bool,
+) -> BTreeSet<String> {
     names
         .iter()
         .filter(|name| {
@@ -159,7 +193,7 @@ fn replicas_where(names: &BTreeSet<String>, keep: impl Fn(Generation) -> bool) -
 }
 
 /// The names of the replicas an outcome says it trashed.
-fn trashed(outcome: &PruneOutcome) -> BTreeSet<String> {
+pub(super) fn trashed(outcome: &PruneOutcome) -> BTreeSet<String> {
     outcome
         .removed_replicas
         .iter()
@@ -167,13 +201,24 @@ fn trashed(outcome: &PruneOutcome) -> BTreeSet<String> {
         .collect()
 }
 
-/// The Keyring generation the head a catalog stands at selects.
+/// The generation of the one live Keyring segment the head a catalog stands
+/// at stands on.
 async fn keyring_generation(index: &dyn Index) -> Generation {
-    checkpoint(index).await.keyring().generation()
+    only_segment(index).await.generation()
+}
+
+/// The one live Keyring segment the head a catalog stands at stands on: every
+/// commit under [`policy`] merges the segments before it into its own.
+async fn only_segment(index: &dyn Index) -> KeyringCommitment {
+    let checkpoint = checkpoint(index).await;
+    let [segment] = checkpoint.keyring().segments() else {
+        panic!("the catalog stands on one live segment");
+    };
+    segment.clone()
 }
 
 /// The checkpoint a catalog stands at.
-async fn checkpoint(index: &dyn Index) -> IndexCheckpoint {
+pub(super) async fn checkpoint(index: &dyn Index) -> IndexCheckpoint {
     index
         .checkpoint()
         .await
@@ -182,7 +227,7 @@ async fn checkpoint(index: &dyn Index) -> IndexCheckpoint {
 }
 
 /// How many current Entries a catalog holds.
-async fn entries(index: &dyn Index) -> usize {
+pub(super) async fn entries(index: &dyn Index) -> usize {
     index
         .entries_under(None)
         .await
@@ -191,28 +236,47 @@ async fn entries(index: &dyn Index) -> usize {
 }
 
 /// Runs a prune that has to succeed.
-async fn pruned(store: &dyn ObjectStore, index: &dyn Index, keys: &LibraryKeys) -> PruneOutcome {
+pub(super) async fn pruned(
+    store: &dyn ObjectStore,
+    index: &dyn Index,
+    keys: &LibraryKeys,
+) -> PruneOutcome {
     prune_journal(request(store, index, keys))
         .await
         .unwrap_or_else(|error| panic!("the prune must succeed: {error}"))
 }
 
 /// Runs a prune that has to be refused, and hands back why.
-async fn refused(store: &dyn ObjectStore, index: &dyn Index, keys: &LibraryKeys) -> PruneRefusal {
+pub(super) async fn refused(
+    store: &dyn ObjectStore,
+    index: &dyn Index,
+    keys: &LibraryKeys,
+) -> PruneRefusal {
     match prune_journal(request(store, index, keys)).await {
         Err(PruneError::Refused(refusal)) => *refusal,
         other => panic!("expected the prune to be refused, got {other:?}"),
     }
 }
 
+/// `content` as a whole Snapshot carries it: its one live Keyring segment as
+/// the one Keyring tuple (spec: FM-16).
+pub(super) fn whole(content: SnapshotContent) -> SnapshotContent<KeyringCommitment> {
+    content.map_keyring(|live| {
+        let [segment] = live.segments() else {
+            panic!("a whole Snapshot names one live segment");
+        };
+        segment.clone()
+    })
+}
+
 /// Seals `content` as an ordinary Snapshot and stores it at `name`, as a
 /// writer other than the flow under test would.
-async fn store_snapshot(
+pub(super) async fn store_snapshot(
     store: &dyn ObjectStore,
     name: &ControlObjectName,
     content: SnapshotContent,
 ) {
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
+    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(whole(content)))
         .expect("a Snapshot of a real catalog encodes");
     let object = encode_control_object(&ControlEncodeRequest::new(
         name,
@@ -271,10 +335,16 @@ async fn every_record_the_snapshot_covers_goes_but_the_head() {
         .collect();
     expected.insert("idx-3.cfrt".to_owned());
     let after = names(&store).await;
+    let arrived = pieces(&after);
+    assert!(
+        !arrived.is_empty(),
+        "the Snapshot of a Library holding Entries lists pieces"
+    );
+    expected.extend(arrived);
     assert_eq!(
         after, expected,
-        "the records before the head and the older generations left, the Snapshot arrived, \
-         and nothing else changed",
+        "the records before the head and the older generations left, the Snapshot and its \
+         pieces arrived, and nothing else changed",
     );
     assert_eq!(
         replicas_where(&after, |_| true),
@@ -330,10 +400,11 @@ async fn a_snapshot_already_written_is_the_one_rested_on() {
     );
 }
 
-// CK-4, CK-6: an older Snapshot is not a Journal record, and stays where it is
-// once a newer one covers it: no rule says when a superseded Snapshot may go.
+// CK-4, CK-6: an older Snapshot is not a Journal record, and no record goes
+// for it; once a newer one is rested on, it goes to the trash on its own
+// account, and the newer one stays.
 #[tokio::test]
-async fn an_older_snapshot_stays() {
+async fn an_older_snapshot_goes_and_the_one_rested_on_stays() {
     let keys = keys();
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
@@ -353,9 +424,18 @@ async fn an_older_snapshot_stays() {
     let outcome = pruned(&store, &index, &keys).await;
 
     assert_eq!(outcome.removed, generations(0..3));
+    assert_eq!(
+        outcome.removed_snapshots,
+        vec![ControlObjectName::index_snapshot(generation(2))]
+    );
+    assert!(outcome.unremoved_snapshots.is_empty(), "{outcome:?}");
     let after = names(&store).await;
-    assert!(after.contains("idx-2.cfrt"), "{after:?}");
+    assert!(!after.contains("idx-2.cfrt"), "{after:?}");
     assert!(after.contains("idx-3.cfrt"), "{after:?}");
+    store
+        .get(&ObjectRef::new("idx-2.cfrt"), None)
+        .await
+        .expect("the older Snapshot is in the trash, not purged");
 }
 
 // CK-6: a head position holding an activation Snapshot is not a Journal
@@ -371,7 +451,7 @@ async fn an_activation_snapshot_in_a_head_position_stays() {
     // catch-up of it reads the object again.
     let name = ControlObjectName::head(generation(1));
     let content = index.snapshot().await.expect("the catalog snapshots");
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
+    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(whole(content)))
         .expect("a Snapshot of a real catalog encodes");
     let object = encode_control_object(&ControlEncodeRequest::new(
         &name,
@@ -405,12 +485,17 @@ async fn a_snapshot_recording_another_keyring_tuple_is_refused() {
         .expect("the catalog snapshots")
         .into_parts();
     let committed = held.keyring().clone();
-    let other = KeyringCommitment::new(
-        committed.generation(),
-        committed.replica_count() + 1,
-        committed.set_digest(),
-    )
-    .expect("a real digest under another count is a commitment");
+    let [segment] = committed.segments() else {
+        panic!("the catalog stands on one live segment");
+    };
+    let other = LiveKeyringSegments::single(
+        KeyringCommitment::new(
+            segment.generation(),
+            segment.replica_count() + 1,
+            segment.set_digest(),
+        )
+        .expect("a real digest under another count is a commitment"),
+    );
     let wrong = IndexCheckpoint::at_head(
         held.master_key_epoch(),
         held.head_generation(),
@@ -453,7 +538,7 @@ async fn an_incomplete_keyring_set_is_refused() {
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
     library(&store, &index, &keys, 3).await;
-    let committed = checkpoint(&index).await.keyring().clone();
+    let committed = only_segment(&index).await;
     let lost = ControlObjectName::keyring_replica(
         committed.generation(),
         committed.set_digest(),
@@ -477,10 +562,11 @@ async fn an_incomplete_keyring_set_is_refused() {
     }
     let mut expected = before;
     expected.insert("idx-3.cfrt".to_owned());
+    let after = names(&store).await;
+    expected.extend(pieces(&after));
     assert_eq!(
-        names(&store).await,
-        expected,
-        "the Snapshot was written, and nothing was removed",
+        after, expected,
+        "the Snapshot and its pieces were written, and nothing was removed",
     );
 }
 
@@ -492,7 +578,7 @@ async fn a_replica_storage_will_not_hand_over_is_refused_too() {
     let inner = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
     library(&inner, &index, &keys, 2).await;
-    let committed = checkpoint(&index).await.keyring().clone();
+    let committed = only_segment(&index).await;
     let hidden = ControlObjectName::keyring_replica(
         committed.generation(),
         committed.set_digest(),
@@ -546,6 +632,9 @@ async fn a_second_prune_removes_nothing() {
     assert!(again.already_gone.is_empty(), "{again:?}");
     assert!(again.removed_replicas.is_empty(), "{again:?}");
     assert!(again.unremoved_replicas.is_empty(), "{again:?}");
+    assert!(again.removed_snapshots.is_empty(), "{again:?}");
+    assert!(again.removed_pieces.is_empty(), "{again:?}");
+    assert!(!again.left_work(), "{again:?}");
     assert_eq!(names(&store).await, before);
 }
 
@@ -759,9 +848,9 @@ async fn a_device_joining_after_a_prune_finds_the_library() {
 /// A store over another that will not trash one object, and trashes every
 /// other: credentials that may not delete it, or a provider that keeps failing
 /// on it.
-struct RefusingOne<'a> {
-    inner: &'a dyn ObjectStore,
-    refused: String,
+pub(super) struct RefusingOne<'a> {
+    pub(super) inner: &'a dyn ObjectStore,
+    pub(super) refused: String,
 }
 
 #[async_trait]
@@ -894,17 +983,17 @@ async fn a_lost_candidate_goes_with_its_superseded_generation() {
     }
 }
 
-// KL-18: only generations older than the Snapshot's go. A set named past the
-// head — a candidate a commit is writing right now, or one a prepared Master
-// Key epoch wrote ahead of its activation — is no superseded generation of
-// this epoch, and stays.
+// KL-18: only generations at or below the newest live segment go. A set named
+// past it — a candidate a commit is writing right now, or one a prepared
+// Master Key epoch wrote ahead of its activation — is no superseded generation
+// of this epoch, and stays.
 #[tokio::test]
-async fn a_set_past_the_head_stays() {
+async fn a_set_past_the_newest_live_segment_stays() {
     let keys = keys();
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
     library(&store, &index, &keys, 3).await;
-    let committed = checkpoint(&index).await.keyring().clone();
+    let committed = only_segment(&index).await;
     let own = replicas_of(&names(&store).await, committed.generation());
     let ahead = committed
         .generation()

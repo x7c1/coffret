@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_model::{
-    ContainerId, ContainerSummary, ControlObjectName, EntryLocation, EntryPath, IndexCheckpoint,
-    LibraryName, SnapshotContent,
+    ContainerId, ContainerSummary, ControlObjectName, EntryLocation, EntryPath, Generation,
+    IndexCheckpoint, LibraryName, SnapshotContent,
 };
 
 use crate::device_state::{
-    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope, LocalEntry,
-    LocalEntryState, LocalObservation, Mapping, PendingRow, Reservation, ReservationId, SpoolState,
+    AttemptedSlot, BatchId, CommittedEnvelopes, DeviceTime, HeldParcel, KeptEnvelope,
+    KeptPieceList, KeptPieces, LocalEntry, LocalEntryState, LocalObservation, Mapping, PendingRow,
+    Reservation, ReservationId, SpoolState, VerifiedReplica,
 };
 use crate::index_error::{IndexError, IndexResult};
 
@@ -51,6 +52,15 @@ pub(super) struct State {
     /// What this device keeps of each current Container's key, as the last
     /// committed Keyring generation it kept left it (spec: KL-19).
     envelopes: BTreeMap<ContainerId, KeptEnvelope>,
+    /// The Keyring replicas this device read and verified, by name
+    /// (spec: KL-11).
+    verified_replicas: BTreeMap<String, VerifiedReplica>,
+    /// The pieces of the latest Index Snapshot manifest this device wrote or
+    /// adopted, never a list of none (spec: FM-16).
+    pieces: Option<KeptPieceList>,
+    /// The first path of each kept piece whose range the catalog has changed
+    /// in since the list was kept (spec: FM-16).
+    changed_pieces: BTreeSet<EntryPath>,
     /// The drops waiting for their Pack, keyed and so ordered by the
     /// identifier each was drawn (spec: PK-17).
     reservations: BTreeMap<ReservationId, Reservation>,
@@ -289,24 +299,56 @@ impl State {
         self.pending_rows.values().cloned().collect()
     }
 
-    /// Replaces every kept envelope with the ones `envelopes` maps the current
-    /// Containers to, where the checkpoint names its generation (spec: KL-19).
+    /// Keeps the envelopes `envelopes` maps the current Containers to beside
+    /// the rows still taken from a live segment, where the checkpoint stands on
+    /// the live segments it was read under (spec: KL-19, KL-20).
     pub(super) fn keep_envelopes(&mut self, envelopes: CommittedEnvelopes) -> bool {
-        if !self
+        let Some(checkpoint) = self
             .checkpoint
             .as_ref()
-            .is_some_and(|checkpoint| envelopes.named_by(checkpoint))
-        {
+            .filter(|checkpoint| envelopes.named_by(checkpoint))
+        else {
             return false;
+        };
+        let containers = &self.containers;
+        self.envelopes
+            .retain(|id, kept| containers.contains_key(id) && kept.taken_at(checkpoint));
+        for (generation, table) in &envelopes.tables {
+            for element in table.elements() {
+                if self.containers.contains_key(&element.container_id) {
+                    self.envelopes.insert(
+                        element.container_id,
+                        envelopes.kept(*generation, element.key),
+                    );
+                }
+            }
         }
-        self.envelopes = envelopes
-            .key_table
-            .elements()
-            .iter()
-            .filter(|element| self.containers.contains_key(&element.container_id))
-            .map(|element| (element.container_id, envelopes.kept(element.key)))
-            .collect();
         true
+    }
+
+    /// How many current Containers keep a row taken from each live segment
+    /// (spec: KL-19).
+    pub(super) fn kept_envelope_counts(&self) -> BTreeMap<Generation, u64> {
+        let mut counts = BTreeMap::new();
+        let Some(checkpoint) = &self.checkpoint else {
+            return counts;
+        };
+        for (id, kept) in &self.envelopes {
+            if self.containers.contains_key(id) && kept.taken_at(checkpoint) {
+                *counts.entry(kept.generation).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
+    /// The Keyring replicas this device verified (spec: KL-11).
+    pub(super) fn verified_replicas(&self) -> BTreeMap<String, VerifiedReplica> {
+        self.verified_replicas.clone()
+    }
+
+    /// Keeps `replicas` in place of the replicas verified before (spec: KL-11).
+    pub(super) fn keep_verified_replicas(&mut self, replicas: BTreeMap<String, VerifiedReplica>) {
+        self.verified_replicas = replicas;
     }
 
     /// The kept envelopes of `containers`, those it keeps any of.
@@ -318,6 +360,42 @@ impl State {
             .iter()
             .filter_map(|id| self.envelopes.get(id).map(|kept| (*id, *kept)))
             .collect()
+    }
+
+    /// The kept piece list and the ranges of it marked changed (spec: FM-16).
+    pub(super) fn kept_pieces(&self) -> Option<KeptPieces> {
+        self.pieces.clone().map(|list| KeptPieces {
+            list,
+            changed: self.changed_pieces.clone(),
+        })
+    }
+
+    /// Keeps `list` and clears the marks, where the catalog stands at the
+    /// checkpoint it is of (spec: FM-16).
+    pub(super) fn keep_pieces(&mut self, list: KeptPieceList) -> bool {
+        if !self
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.head_generation() == list.generation())
+        {
+            return false;
+        }
+        self.pieces = (!list.is_empty()).then_some(list);
+        self.changed_pieces.clear();
+        true
+    }
+
+    /// Marks the range of the kept list each of `paths` falls in
+    /// (spec: FM-16).
+    fn mark_changed<'a>(&mut self, paths: impl IntoIterator<Item = &'a EntryPath>) {
+        let Some(list) = &self.pieces else {
+            return;
+        };
+        for path in paths {
+            if let Some(first) = list.range_of(path) {
+                self.changed_pieces.insert(first.clone());
+            }
+        }
     }
 
     pub(super) fn hold_parcel(&mut self, parcel: HeldParcel) {

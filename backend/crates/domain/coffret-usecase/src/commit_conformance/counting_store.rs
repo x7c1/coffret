@@ -29,6 +29,7 @@ use crate::uploaded_object::UploadedObject;
 pub(super) struct CountingStore<'a> {
     inner: &'a dyn ObjectStore,
     written: Mutex<Vec<String>>,
+    read: Mutex<Vec<ObjectRef>>,
 }
 
 impl<'a> CountingStore<'a> {
@@ -37,7 +38,20 @@ impl<'a> CountingStore<'a> {
         Self {
             inner,
             written: Mutex::new(Vec::new()),
+            read: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Every object a read was made of, in the order it was, once per read.
+    ///
+    /// By handle, since a read names no object any other way; a case that asks
+    /// whether one replica was read looks its handles up in a listing
+    /// (spec: KL-11).
+    pub(super) fn read(&self) -> Vec<ObjectRef> {
+        self.read
+            .lock()
+            .expect("the counting store's own lock is never poisoned")
+            .clone()
     }
 
     /// Every name the unconditional write was aimed at, in the order it was.
@@ -77,6 +91,10 @@ impl ObjectStore for CountingStore<'_> {
     }
 
     async fn get(&self, object: &ObjectRef, range: Option<Range<u64>>) -> Result<ByteStream> {
+        self.read
+            .lock()
+            .expect("the counting store's own lock is never poisoned")
+            .push(object.clone());
         self.inner.get(object, range).await
     }
 

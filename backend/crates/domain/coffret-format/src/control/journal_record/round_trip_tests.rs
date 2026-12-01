@@ -198,7 +198,7 @@ fn unknown_fields_are_ignored() {
         map.push((Value::from(24u64), Value::from(1u64)));
     }
     // A newer writer would also have bumped `schema`.
-    *field(&mut fields, "schema") = Value::from(super::SCHEMA + 1);
+    *field(&mut fields, "schema") = Value::from(super::whole_keyring::SCHEMA + 1);
 
     let extended = with_body_map(
         payload.master_key_epoch,
@@ -362,7 +362,9 @@ fn every_key_on_the_wire_is_an_integer() {
 }
 
 /// `record`, naming the Library `books`.
-fn named(record: coffret_model::JournalRecord) -> coffret_model::JournalRecord {
+fn named(
+    record: coffret_model::JournalRecord<coffret_model::KeyringCommitment>,
+) -> coffret_model::JournalRecord<coffret_model::KeyringCommitment> {
     record.with_library_name(Some(
         coffret_model::LibraryName::parse("books").expect("a fixture's name is one"),
     ))
@@ -425,4 +427,38 @@ fn a_record_naming_the_library_with_nothing_is_refused() {
             coffret_model::Error::InvalidLibraryName { .. }
         ))
     ));
+}
+
+// FM-15: a record of the whole-Keyring form still reads, through the reader of both
+// forms, as the one Keyring tuple it names — which the live segments read as
+// "the live segments are this one", the same live segments a record of the
+// segment form adding that one segment leaves.
+#[test]
+fn a_record_of_the_whole_keyring_form_reads_as_one_live_segment() {
+    use coffret_model::{KeyringSegmentChange, KeyringSelection, LiveKeyringSegments};
+
+    let record = first_record();
+    let payload = encode(&record).expect("encoding succeeds");
+    let read = super::decode_segmented(&payload, Generation::FIRST)
+        .expect("a record of the whole-Keyring form reads");
+    assert_eq!(
+        read,
+        record.clone().map_keyring(KeyringSelection::from),
+        "the record reads as the one tuple it names"
+    );
+
+    let tuple = record.keyring().clone();
+    let added = KeyringSelection::Segments(
+        KeyringSegmentChange::new(vec![tuple.clone()], Vec::new())
+            .expect("one segment is in order"),
+    );
+    let none = LiveKeyringSegments::default();
+    assert_eq!(
+        none.after(read.keyring()).expect("a whole tuple replaces"),
+        none.after(&added).expect("a first segment is added"),
+    );
+    assert_eq!(
+        none.after(read.keyring()).expect("a whole tuple replaces"),
+        LiveKeyringSegments::single(tuple)
+    );
 }

@@ -38,8 +38,11 @@ pub use containers::the_containers_named_are_looked_up_by_id;
 mod envelopes;
 pub use envelopes::{
     a_new_epoch_replaces_every_kept_envelope,
+    a_record_removing_a_segment_that_is_not_live_is_refused,
+    the_envelopes_of_every_live_segment_are_kept_side_by_side,
     the_envelopes_of_the_generation_the_checkpoint_names_are_kept,
     the_next_generation_replaces_every_kept_envelope,
+    the_verified_replicas_are_kept_in_place_of_the_ones_before,
 };
 
 mod counts;
@@ -95,6 +98,15 @@ pub use paths::{
     a_prefix_covers_a_subtree_and_stops_at_the_separator,
     a_prefix_reports_only_what_this_device_materialized, case_distinguishes_two_entry_paths,
     the_containers_under_a_prefix_are_reported_once, width_variants_are_two_entry_paths,
+};
+
+mod pieces;
+pub use pieces::{
+    a_recut_reaches_the_pieces_a_cut_from_scratch_does, a_replay_marks_the_ranges_it_changes,
+    a_restore_marks_only_the_ranges_it_changes,
+    an_adopted_checkpoint_leaves_the_pieces_it_is_made_of,
+    no_pieces_are_kept_until_a_list_of_the_checkpoint_is,
+    the_entries_between_two_paths_are_listed_in_order,
 };
 
 mod refusals;
@@ -161,6 +173,15 @@ macro_rules! index_conformance {
             the_envelopes_of_the_generation_the_checkpoint_names_are_kept,
             the_next_generation_replaces_every_kept_envelope,
             a_new_epoch_replaces_every_kept_envelope,
+            the_envelopes_of_every_live_segment_are_kept_side_by_side,
+            a_record_removing_a_segment_that_is_not_live_is_refused,
+            the_verified_replicas_are_kept_in_place_of_the_ones_before,
+            no_pieces_are_kept_until_a_list_of_the_checkpoint_is,
+            a_replay_marks_the_ranges_it_changes,
+            a_restore_marks_only_the_ranges_it_changes,
+            an_adopted_checkpoint_leaves_the_pieces_it_is_made_of,
+            the_entries_between_two_paths_are_listed_in_order,
+            a_recut_reaches_the_pieces_a_cut_from_scratch_does,
             a_restore_round_trips_through_a_checkpoint,
             a_restore_replaces_the_whole_catalog,
             a_replay_reaches_what_a_restore_of_the_head_would,

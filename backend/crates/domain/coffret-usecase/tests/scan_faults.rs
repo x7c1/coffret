@@ -26,7 +26,8 @@ use async_trait::async_trait;
 
 use coffret_logging::testing::CapturedLogs;
 use coffret_model::{
-    ControlObjectName, KeyringCommitment, MasterKey, MasterKeyEpoch, ObjectRef, ReplicaPosition,
+    ControlObjectName, JournalRecord, KeyringCommitment, KeyringSelection, MasterKey,
+    MasterKeyEpoch, ObjectRef, ReplicaPosition,
 };
 use coffret_usecase::commit::{CommitError, CommitPolicy, ShortKeyring};
 use coffret_usecase::device_state::{BatchId, DeviceTime, Mapping, PendingRow, SpoolState};
@@ -404,15 +405,15 @@ async fn a_member_that_cannot_be_read_while_packing_leaves_a_spooling_row_and_up
 #[tokio::test]
 async fn a_freeze_stopped_before_the_commit_still_reports_a_short_keyring() {
     let device = Device::new().await.holding("a.jpg", b"the file's bytes");
-    let committed = device
-        .freeze(1)
-        .await
-        .expect("a freeze over a folder of new files must succeed")
-        .commit
-        .expect("the file is worth a commit")
-        .record
-        .keyring()
-        .clone();
+    let committed = added_segment(
+        &device
+            .freeze(1)
+            .await
+            .expect("a freeze over a folder of new files must succeed")
+            .commit
+            .expect("the file is worth a commit")
+            .record,
+    );
     lose_replica(&device.store, &committed, 0).await;
 
     // The second listing this disk is asked for, and the first of the second
@@ -474,15 +475,15 @@ async fn a_freeze_stopped_before_the_commit_still_reports_a_short_keyring() {
 #[tokio::test]
 async fn a_freeze_that_reaches_its_commit_reports_a_short_keyring_once_from_the_examination() {
     let device = Device::new().await.holding("a.jpg", b"the file's bytes");
-    let committed = device
-        .freeze(1)
-        .await
-        .expect("a freeze over a folder of new files must succeed")
-        .commit
-        .expect("the file is worth a commit")
-        .record
-        .keyring()
-        .clone();
+    let committed = added_segment(
+        &device
+            .freeze(1)
+            .await
+            .expect("a freeze over a folder of new files must succeed")
+            .commit
+            .expect("the file is worth a commit")
+            .record,
+    );
     lose_replica(&device.store, &committed, 0).await;
     // Something new, so that the second run has a batch to commit.
     let device = device.holding("b.jpg", b"the second file's bytes");
@@ -642,15 +643,26 @@ async fn a_freeze_that_commits_nothing_reports_a_short_keyring_on_its_outcome() 
 
 /// The Keyring commitment the first freeze of a case committed.
 async fn committed_keyring(device: &Device) -> KeyringCommitment {
-    device
-        .freeze(1)
-        .await
-        .expect("a freeze over a folder of new files must succeed")
-        .commit
-        .expect("the file is worth a commit")
-        .record
-        .keyring()
-        .clone()
+    added_segment(
+        &device
+            .freeze(1)
+            .await
+            .expect("a freeze over a folder of new files must succeed")
+            .commit
+            .expect("the file is worth a commit")
+            .record,
+    )
+}
+
+/// The one Keyring segment a commit's record adds (spec: FM-15).
+fn added_segment(record: &JournalRecord) -> KeyringCommitment {
+    let KeyringSelection::Segments(change) = record.keyring() else {
+        panic!("a record this build commits is of the segment form");
+    };
+    let [segment] = change.added() else {
+        panic!("the commit adds one segment");
+    };
+    segment.clone()
 }
 
 /// The name one position of a committed set is stored under (spec: FM-12).

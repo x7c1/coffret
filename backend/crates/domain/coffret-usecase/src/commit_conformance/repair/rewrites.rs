@@ -5,7 +5,7 @@ use crate::commit_conformance::fixtures::{
     container_id, control_keys, request, request_under, triplicate,
 };
 use crate::commit_conformance::library::{
-    lose_replica, mangle_replica, misdigest_replica, replica_name, Library,
+    added, lose_replica, mangle_replica, misdigest_replica, replica_name, Library,
 };
 
 use super::{adding, one_repair, replicas_written};
@@ -45,7 +45,7 @@ pub async fn a_lost_replica_is_rewritten_before_the_next_commit(fixture: &Commit
         "the Library's first commit had no committed Keyring to repair (spec: FM-13)",
     );
 
-    let mut committed = first.record.keyring().clone();
+    let mut committed = added(&first.record).clone();
     for (seed, position) in [(2u8, 0u16), (3, 1), (4, 2)] {
         lose_replica(store, &committed, position).await;
 
@@ -79,7 +79,7 @@ pub async fn a_lost_replica_is_rewritten_before_the_next_commit(fixture: &Commit
         // purpose key, all of them carrying one key table.
         Library::read(store).await.keyring(store, &committed).await;
 
-        committed = outcome.record.keyring().clone();
+        committed = added(&outcome.record).clone();
     }
 }
 
@@ -102,7 +102,7 @@ pub async fn an_unreadable_replica_is_replaced(fixture: &CommitUnderTest) {
         .await
         .expect("a commit into a newly created Library must succeed");
 
-    let mut committed = first.record.keyring().clone();
+    let mut committed = added(&first.record).clone();
     for (seed, position, mangle) in [(2u8, 1u16, true), (3, 0, false)] {
         match mangle {
             true => mangle_replica(store, &committed, position).await,
@@ -125,7 +125,7 @@ pub async fn an_unreadable_replica_is_replaced(fixture: &CommitUnderTest) {
         assert_eq!(repair.rewritten.iter().collect::<Vec<_>>(), vec![position]);
 
         Library::read(store).await.keyring(store, &committed).await;
-        committed = outcome.record.keyring().clone();
+        committed = added(&outcome.record).clone();
     }
 }
 
@@ -146,7 +146,7 @@ pub async fn a_complete_set_costs_no_writes_and_reports_no_repair(fixture: &Comm
     let first = commit_batch(request(store, fixture.index(), &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let committed = first.record.keyring().clone();
+    let committed = added(&first.record).clone();
 
     Library::upload_container(store, container_id(2)).await;
     let counting = CountingStore::around(store);
@@ -183,7 +183,7 @@ pub async fn a_generation_is_judged_by_the_count_it_committed_to(fixture: &Commi
     let first = commit_batch(request(store, fixture.index(), &keys, adding(1)))
         .await
         .expect("a commit into a newly created Library must succeed");
-    let doubled = first.record.keyring().clone();
+    let doubled = added(&first.record).clone();
     assert_eq!(doubled.replica_count(), 2);
 
     Library::upload_container(store, container_id(2)).await;
@@ -206,7 +206,7 @@ pub async fn a_generation_is_judged_by_the_count_it_committed_to(fixture: &Commi
         replicas_written(&counting, doubled.generation()).is_empty(),
         "and no third position is written for it",
     );
-    let tripled = second.record.keyring().clone();
+    let tripled = added(&second.record).clone();
     assert_eq!(
         tripled.replica_count(),
         3,
@@ -233,7 +233,7 @@ pub async fn a_generation_is_judged_by_the_count_it_committed_to(fixture: &Commi
     );
     Library::read(store).await.keyring(store, &tripled).await;
     assert_eq!(
-        third.record.keyring().replica_count(),
+        added(&third.record).replica_count(),
         2,
         "the generation prepared under a policy of two declares two",
     );

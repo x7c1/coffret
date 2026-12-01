@@ -14,6 +14,7 @@ use crate::error::classify;
 use crate::folder_totals;
 use crate::query::{collect, first};
 use crate::rows;
+use crate::snapshot_pieces;
 
 /// Replays one committed Journal record (spec: CP-1, CP-11, EP-6, FM-15),
 /// and recounts every folder above a path it touched (spec: LA-45).
@@ -31,7 +32,8 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
     // already, refused before any of it is applied (spec: CK-9, RV-5). The
     // transaction holds the write lock from its start, so no other process
     // commits between this reading and the writes below (spec: CK-13).
-    if let Some((at, _)) = read_checkpoint(connection)? {
+    let before = read_checkpoint(connection)?;
+    if let Some((at, _)) = &before {
         if record.generation() <= at.head_generation() {
             return Err(IndexError::AlreadyApplied {
                 generation: record.generation(),
@@ -39,7 +41,18 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
             });
         }
     }
-    let checkpoint = record.checkpoint();
+    // The live Keyring segments after it are the ones before it with its
+    // lists applied, held to KL-20 before anything of it is written.
+    let live = before
+        .map(|(at, _)| at.keyring().clone())
+        .unwrap_or_default();
+    let checkpoint =
+        record
+            .checkpoint_after(&live)
+            .map_err(|cause| IndexError::KeyringSegmentsRefused {
+                generation: record.generation(),
+                cause,
+            })?;
     let library_name = record.library_name().cloned();
     let added: Vec<ContainerId> = record
         .additions()
@@ -55,9 +68,12 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
     // record a path may pass from a replaced Container to its replacement
     // (spec: EP-6).
     let mut touched: BTreeSet<String> = BTreeSet::new();
+    // The paths whose Entry the record changes, whose pieces' ranges it marks:
+    // the ones it removes, renames from and to, and adds (spec: FM-16).
+    let mut changed: BTreeSet<String> = BTreeSet::new();
     let mut containers_removed: usize = 0;
     for removed in record.removals() {
-        touched.extend(collect(
+        let gone = collect(
             connection,
             "SELECT path FROM entries WHERE container_id = ?1",
             params![removed.as_bytes().as_slice()],
@@ -66,7 +82,9 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
                 row.get::<_, String>(0)
                     .map_err(classify("reading the paths of a Container's Entries"))
             },
-        )?);
+        )?;
+        touched.extend(gone.iter().cloned());
+        changed.extend(gone);
         connection
             .execute(
                 "DELETE FROM entries WHERE container_id = ?1",
@@ -91,6 +109,8 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
         |path| standing_at(connection, path),
     )?;
     for one in &renamed {
+        changed.insert(one.before.path().as_str().to_owned());
+        changed.insert(one.path.as_str().to_owned());
         touched.insert(one.before.path().as_str().to_owned());
         connection
             .execute(
@@ -124,6 +144,7 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
         insert_container(connection, &container)?;
         for entry in &located {
             insert_entry(connection, entry)?;
+            changed.insert(entry.path().as_str().to_owned());
             reached.insert(entry.path().as_str().to_owned());
         }
     }
@@ -138,6 +159,7 @@ fn replay(connection: &Connection, record: JournalRecord) -> IndexResult<BTreeSe
         "keeping the local files' rows about their Entries",
     )?;
     folder_totals::count_containers(connection, added.len(), containers_removed)?;
+    snapshot_pieces::mark(connection, changed.iter().map(String::as_str))?;
     // The checkpoint the record reaches; which Snapshot this catalog once
     // adopted is unchanged by a replay.
     write_checkpoint(connection, &checkpoint)?;

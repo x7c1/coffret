@@ -22,17 +22,49 @@ from the checkpoints (spec: FM-11, FM-12, KD-4).
 
 ## Mental Model
 
+### Manifest and pieces
+
+An Index Snapshot is stored as a **manifest** and the **pieces** it lists
+(spec: FM-16). A **piece** is an object holding a contiguous range of the
+Library's Entries, in [Entry Path](../entry-path/) order, together with the
+Containers those Entries belong to — everything needed to read that range,
+and nothing about the rest of the Library. A Container whose Entries fall in
+two pieces is listed, identically, in both. The **manifest** is the object at
+the Snapshot's own name: the checkpoint, the Library name, and the list of
+pieces — for each, the Entry Path its range starts at, the name it is stored
+under, and how many Entries it holds. The ranges follow one another in path
+order without overlapping.
+
+A piece's content never changes once made. A checkpoint that finds a range unchanged since an
+earlier checkpoint lists the piece that earlier checkpoint wrote, so a
+checkpoint uploads what changed rather than the whole Catalog, and a Library is
+no longer bounded by how large one object may be (spec: FM-11, FM-16). A
+piece's name carries the generation of the checkpoint that first wrote it and
+a **piece digest**: a fingerprint of its content, keyed by a key derived from
+the [Master Key](../master-key/), so one name stands for one content and the provider
+cannot test a guess at what a piece holds (spec: FM-12, KD-4). How a writer
+cuts the Library into pieces, and how large it makes them, is the writer's
+choice and no part of the format.
+
+A Snapshot written before pieces is **whole**: one object carrying the whole
+Catalog. Readers still take it, as the same Snapshot its pieces would have
+assembled into, so a Library checkpointed earlier needs no rewrite
+(spec: FM-16).
+
+### Contents
+
 Every Index Snapshot summarizes a committed Library state. The checkpoint
 content shared by ordinary and activation Snapshots includes four things
 (spec: CK-1, CK-2, CK-3, CP-6):
 
 - the control-head generation the Snapshot represents
 - the last Journal generation it applies
-- the committed [Keyring](../keyring/) commitment
+- the live [Keyring](../keyring/) segments — in a whole Snapshot, the one
+  committed Keyring commitment
 - the next commit slot, for its successor
 
-The Catalog copy beside it lists the current Containers and every current Entry
-with the Container holding it, in Container ID and [Entry Path](../entry-path/)
+The Catalog copy its pieces hold lists the current Containers and every
+current Entry with the Container holding it, in Container ID and Entry Path
 order, so one Library state has exactly one encoding whichever device wrote it
 (spec: FM-16). Each Entry carries its captured path beside its current one where
 the two differ, as the [Catalog](../catalog/#domain-rules) keeps it, its
@@ -48,8 +80,9 @@ covers left, so pruning them does not lose it (spec: FM-16).
 An ordinary Snapshot records an existing committed head. The Journal records
 it covers can then be pruned, because the Snapshot stands in for them.
 
-An activation Snapshot carries that same checkpoint, but consumes the current
-head's commit slot itself. This both activates the new epoch and fences writers
+An activation Snapshot carries that same checkpoint, as a manifest whose
+pieces the rotation writes afresh under the new epoch's keys, but consumes the
+current head's commit slot itself. This both activates the new epoch and fences writers
 still on the old one (spec: CP-2, CP-6, MR-2). It is stored under the head
 position's name — the same one an ordinary [Journal](../journal/) record would
 have taken — because the two compete for that one position (spec: FM-12).
@@ -61,7 +94,12 @@ have taken — because the two compete for that one position (spec: FM-12).
 
 ## Collocations
 
-- upload (an Index Snapshot when the checkpoint policy asks for one)
+- upload (an Index Snapshot when the checkpoint policy asks for one: the
+  pieces whose ranges changed, then the manifest)
+- cut (the Catalog into pieces, by the writer's own rule; a changed range
+  afresh, at a checkpoint)
+- list (an unchanged piece, in a later checkpoint's manifest)
+- assemble (a manifest and its pieces into the Catalog they hold)
 - restore (the cached Catalog in an Index from an Index Snapshot)
 - adopt (a checkpoint into a device's [Index](../index/))
 
@@ -71,16 +109,19 @@ have taken — because the two compete for that one position (spec: FM-12).
   and can be rebuilt. Once `prune` (deletion of covered Journal records;
   spec: CK-6) deletes that history, the snapshot becomes the required
   baseline for a restore until a newer valid checkpoint supersedes it
-  (spec: RV-1).
+  (spec: RV-1). A `prune` resting on the newer one moves the older one to the
+  trash, with the pieces the newer one no longer lists (spec: CK-6).
   - Losing that baseline does not alter Container ciphertext, but it limits
     recovery to [salvage](../journal/#domain-rules) rather than a restore
     (spec: RV-4).
 - `prune` may delete the records a Snapshot applies only while the Snapshot
-  records the exact committed
-  [Keyring commitment](../keyring/#keyring-commitment) and the replica set it
-  names is complete: after `prune`, the Keyring replicas are the envelopes' only
-  carriers, and the Snapshot's Keyring commitment is the only proof of which
-  replica set was selected (spec: CK-4, CK-5).
+  records the exact
+  [Keyring commitments](../keyring/#keyring-commitment) of the live segments
+  and every replica set they name is complete, and only while every piece it
+  lists is there and is the piece it names: after `prune`, the Keyring
+  replicas are the envelopes' only carriers, the Snapshot's Keyring
+  commitments are the only proof of which replica sets were selected, and the
+  Snapshot is the only checkpoint to restore from (spec: CK-4, CK-5, CK-6).
 - The Index Snapshot is an object on Storage with a recognizable name, so
   that recovery can find it without help. Its identity being visible to the
   provider is an accepted leak; what the provider still sees despite the

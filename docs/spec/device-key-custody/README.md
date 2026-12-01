@@ -36,14 +36,20 @@ Concept background: [Passphrase](../../concepts/passphrase/),
     that takes the Passphrase. That window is a window of the app's own that
     loads the page from the app's Passphrase door (LA-22, LA-23). The prompt
     is that window, not the explorer's page.
-    Whatever brings the window forward — a press of *Unlock*, the tray, or
-    the explorer asking on its own once it sees the Library locked — decides
-    only when it is shown; the Passphrase's path from the window to the
-    unlock is the same. A server started from the command line has no such
-    prompt, and is unlocked by starting it again with the Passphrase.
+    The window comes forward only when the person asks for it — a press of
+    *Unlock* in the explorer, the tray's *Unlock…*, or bringing the app back
+    (a second launch, the Dock, the tray's *Open the explorer* or a click on
+    its icon) while the Library is locked — and which of these it was decides
+    only when it is shown; the Passphrase's path from the window to the unlock
+    is the same.
+    Nothing brings it forward on its own: a Library that locked is shown by
+    the explorer's locked state alone, with no window and no notification. A
+    server started from the command line has no such prompt, and is unlocked
+    by starting it again with the Passphrase.
     *(Form: test for the next process starting locked,
-    and for a running server unlocked in place — served again, and locked
-    again by DK-4 after the interval; prose for the unlock ending with the
+    for a running server unlocked in place — served again, and locked
+    again by DK-4 after the interval — and for the Passphrase window coming
+    forward only when it is asked for; prose for the unlock ending with the
     process, honored by construction: the key is part of no serialized
     structure and of nothing a process leaves behind.)*
 - **DK-2.** While locked, every operation needing the Master Key fails and

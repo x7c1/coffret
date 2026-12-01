@@ -7,8 +7,9 @@
 // walked here: the Passphrase window served by the app's door, the explorer in
 // a window of the app's own that a launch ticket in its URL admits, a drop
 // taken by the paths of what was let go of rather than read into the page, the
-// idle lock bringing the Passphrase window back and the unlock landing in
-// place, and a quit that leaves nothing running.
+// idle lock leaving the Passphrase window hidden until *Unlock* is pressed in
+// the explorer, the unlock landing in place, and a quit that leaves nothing
+// running.
 //
 // One journey, in order: each step stands on the one before it, and the app is
 // started once.
@@ -42,12 +43,15 @@ const SYNC_MS = 120_000;
 const LOCK_MS = setting.idleMinutes * 60_000 * 2;
 
 /**
- * How long the explorer is given to ask for the Passphrase window by itself,
- * once it has seen the lock, before the journey presses *Unlock* for it. The
- * page asks on its own only while it has the focus, which a window on a
- * virtual display may never be given.
+ * How long the journey watches the Passphrase window stay hidden once the
+ * explorer shows the lock, before it presses *Unlock*: long enough for several
+ * of the work route's polls (700 ms), so a page that asked for the window by
+ * itself would have been seen to.
  */
-const OWN_ASK_MS = 10_000;
+const UNASKED_MS = 5_000;
+
+/** How often the Passphrase window is looked at while it is to stay hidden. */
+const UNASKED_LOOK_MS = 250;
 
 /** How long the app is given to end once it is asked to quit. */
 const QUIT_MS = 30_000;
@@ -339,10 +343,11 @@ test('open a Library, drop a file onto it, unlock it in place after the idle loc
     await expect(stateIcon(explorer, dropped)).toHaveAccessibleName(ON_THIS_DEVICE, { timeout: SYNC_MS });
     await shot(explorer, '03-dropped');
 
-    // Left alone for the idle interval, the server locks the Library. The next
-    // thing the explorer asks is refused as locked, and the Passphrase window
-    // comes back to take the Passphrase: asked for by the page itself, or by
-    // *Unlock* where the page did not have the focus to ask.
+    // DK-1, DK-4: left alone for the idle interval, the server locks the
+    // Library. The next thing the explorer asks is refused as locked, and the
+    // explorer shows its locked state — and nothing else does: the Passphrase
+    // window stays hidden until *Unlock* is pressed, and only then comes back
+    // to take the Passphrase.
     // The mapped folder closed and then focused is the folder the details pane
     // describes, its listing asked for afresh: the next thing the explorer
     // asks. The refusal is the lock heard, and the tree gives way to the
@@ -365,12 +370,16 @@ test('open a Library, drop a file onto it, unlock it in place after the idle loc
     await expect(explorer.getByRole('contentinfo', { name: 'Activity' }).getByText('Locked', { exact: true })).toBeVisible();
     await expect(row(explorer, setting.mapped)).toHaveCount(0);
     await shot(explorer, '04-locked');
-    try {
-      await expect.poll(() => shown(doorWindow), { timeout: OWN_ASK_MS }).toBe(true);
-    } catch {
-      await lockedState.getByRole('button', { name: 'Unlock', exact: true }).click();
-      await expect.poll(() => shown(doorWindow)).toBe(true);
+    // The explorer's window is in front, where a page that asked on its own
+    // would ask; the Passphrase window stays hidden all the same.
+    const explorerWindow = await app.browserWindow(explorer);
+    await explorerWindow.evaluate((held) => held.focus());
+    for (const until = Date.now() + UNASKED_MS; Date.now() < until; ) {
+      expect(await shown(doorWindow), 'the Passphrase window came forward with nothing pressed').toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, UNASKED_LOOK_MS));
     }
+    await lockedState.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await expect.poll(() => shown(doorWindow)).toBe(true);
     // The one Library served, listed under its name and chosen by its ID.
     await expect(door.locator('#library option:checked')).toHaveText(setting.library);
     await shot(door, '05-unlock');

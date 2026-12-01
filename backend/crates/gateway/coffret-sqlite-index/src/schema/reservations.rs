@@ -77,6 +77,8 @@ pub(super) fn add_the_received_mark(connection: &mut Connection) -> IndexResult<
         super::library_name::add_the_column(&transaction)?;
         super::folder_totals::add_the_totals(&transaction)?;
         super::envelopes::add_the_table(&transaction)?;
+        super::pieces::add_the_tables(&transaction)?;
+        super::segments::move_the_keyring(&transaction)?;
         transaction
             .pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(classify("stamping the Index file's schema version"))?;

@@ -235,7 +235,8 @@ mod tests {
             number.checked_sub(1).map(generation),
             MasterKeyEpoch::FIRST,
             KeyringCommitment::new(generation(number), 3, "beef")
-                .expect("a lowercase hex digest and a non-zero count are a commitment"),
+                .expect("a lowercase hex digest and a non-zero count are a commitment")
+                .into(),
             None,
             None,
             additions,

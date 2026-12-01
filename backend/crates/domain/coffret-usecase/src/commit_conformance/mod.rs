@@ -130,6 +130,17 @@ pub use happy_path::{
 
 mod library;
 
+// Also the piece fixtures `prune`'s own cases build their Libraries with.
+pub(crate) mod pieces;
+pub use pieces::{
+    a_checkpoint_writes_only_the_pieces_whose_ranges_changed,
+    a_library_checkpointed_whole_moves_to_manifests,
+    a_missing_piece_is_written_again_under_its_name,
+};
+
+#[cfg(test)]
+mod piece_tests;
+
 mod progress;
 pub use progress::{
     a_commit_is_seen_part_way_in_the_objects_it_stores,
@@ -179,6 +190,22 @@ pub use repair::{
 
 mod replica_overlap;
 pub use replica_overlap::a_commit_writes_and_reads_back_its_replicas_at_once;
+
+mod hashless_store;
+
+mod segments;
+pub use segments::{
+    a_commit_adding_no_container_leaves_a_stale_segment_live,
+    a_commit_adding_no_container_writes_no_keyring_object,
+    a_commit_writes_only_the_segment_it_adds,
+    a_library_of_one_whole_generation_commits_segments_beside_it,
+    a_lost_newest_segment_mapping_nothing_is_replaced,
+    a_manifest_of_several_live_segments_is_adopted,
+    a_mostly_stale_segment_is_rebuilt_in_the_record_that_adds_a_segment,
+    a_replica_listed_unchanged_is_not_read_again, a_replica_whose_digest_changed_is_read_again,
+    every_replica_is_read_where_the_store_reports_no_digest,
+    small_segments_are_merged_in_the_record_that_adds_a_segment,
+};
 
 mod rival_index;
 
@@ -302,6 +329,7 @@ macro_rules! commit_conformance {
             an_unfetchable_replica_stops_the_commit_unrewritten,
             a_keyring_no_replica_answers_stays_unreadable,
             an_older_generation_does_not_stand_in_for_a_lost_newer_one,
+            a_lost_newest_segment_mapping_nothing_is_replaced,
             a_generation_is_judged_by_the_count_it_committed_to,
             a_complete_set_costs_no_writes_and_reports_no_repair,
             a_repair_before_a_lost_slot_is_still_reported,
@@ -312,9 +340,22 @@ macro_rules! commit_conformance {
             repeated_checkpoint_failures_leave_the_journal_replayable,
             no_checkpoint_is_written_below_the_threshold,
             a_snapshot_slot_taken_by_a_sibling_converges,
+            a_checkpoint_writes_only_the_pieces_whose_ranges_changed,
+            a_library_checkpointed_whole_moves_to_manifests,
+            a_missing_piece_is_written_again_under_its_name,
             a_commit_is_seen_part_way_in_the_objects_it_stores,
             a_commit_that_rebases_counts_again_from_nothing,
             a_commit_writes_and_reads_back_its_replicas_at_once,
+            a_commit_writes_only_the_segment_it_adds,
+            a_commit_adding_no_container_writes_no_keyring_object,
+            a_library_of_one_whole_generation_commits_segments_beside_it,
+            a_replica_listed_unchanged_is_not_read_again,
+            a_replica_whose_digest_changed_is_read_again,
+            every_replica_is_read_where_the_store_reports_no_digest,
+            small_segments_are_merged_in_the_record_that_adds_a_segment,
+            a_mostly_stale_segment_is_rebuilt_in_the_record_that_adds_a_segment,
+            a_commit_adding_no_container_leaves_a_stale_segment_live,
+            a_manifest_of_several_live_segments_is_adopted,
         );
     };
     (@cases $setup:expr => $($case:ident),+ $(,)?) => {

@@ -12,8 +12,15 @@
 //! line falls, what survives on each side of it, and what a build guessing at a
 //! layout it never wrote is stopped from doing.
 //!
-//! In *this* build that line falls at layout 20: layouts 21 to 24 changed only
-//! the catalog and what is kept beside it. Layout 24 keeps the Key Envelope of
+//! In *this* build that line falls at layout 20: layouts 21 to 26 changed only
+//! the catalog and what is kept beside it. Layout 26 keeps the checkpoint's
+//! live Keyring segments in a table of their own and the Keyring replicas this
+//! device verified, so a layout-25 file keeps everything it holds, its one
+//! Keyring tuple becoming its one live segment, and gains the table of
+//! verified replicas, empty. Layout 25 keeps the pieces of the
+//! latest Index Snapshot manifest and the ranges of them the catalog changed
+//! in, so a layout-24 file keeps everything it holds and gains the two tables,
+//! empty, which reads as every range changed. Layout 24 keeps the Key Envelope of
 //! each current Container, so a layout-23 file keeps everything it holds and
 //! gains the table, empty. Layout 23 dated each folder by the files directly in it, so a
 //! layout-22 file keeps everything it holds and has its folders' totals laid
@@ -45,6 +52,7 @@
 //! module, against a synthetic pair of versions.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use coffret_logging::testing::CapturedLogs;
@@ -54,8 +62,8 @@ use coffret_model::{
 };
 use coffret_sqlite_index::SqliteIndex;
 use coffret_usecase::device_state::{
-    BatchId, CommittedEnvelopes, DeviceTime, LocalObservation, Mapping, PendingRow, RootIdentity,
-    RootMarkerId, SpoolState,
+    BatchId, CommittedEnvelopes, DeviceTime, KeptPiece, KeptPieceList, LocalObservation, Mapping,
+    PendingRow, RootIdentity, RootMarkerId, SpoolState,
 };
 use coffret_usecase::index_conformance::assert_folder_figures_recount;
 use coffret_usecase::{EntryRef, Index, IndexError};
@@ -77,7 +85,7 @@ use support::{
 /// [`DEVICE_SCHEMA_VERSION`] or above is read as it is, one from
 /// [`OLDEST_UPGRADED_SCHEMA_VERSION`] up to the layout before that takes an
 /// upgrade, and one older than that is refused.
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 26;
 const DEVICE_SCHEMA_VERSION: i64 = 20;
 const OLDEST_UPGRADED_SCHEMA_VERSION: i64 = 7;
 
@@ -87,7 +95,7 @@ const OLDEST_UPGRADED_SCHEMA_VERSION: i64 = 7;
 /// It sits right below the oldest layout the upgrade takes, so a refusal here
 /// is the edge of what this build reads rather than a version picked from far
 /// below it.
-const REFUSED_SCHEMA_VERSION: i64 = OLDEST_UPGRADED_SCHEMA_VERSION - 2;
+const REFUSED_SCHEMA_VERSION: i64 = OLDEST_UPGRADED_SCHEMA_VERSION - 3;
 
 /// Where one part of the Library lives on this device (spec: EP-9).
 fn mapping() -> Mapping {
@@ -164,7 +172,10 @@ async fn a_file_stamped(scratch: &Scratch, version: i64) {
 
 /// Stamps a layout version into a file, behind the adapter's back.
 ///
-/// An older layout's file loses the kept Key Envelopes layout 24 added, the
+/// An older layout's file has its checkpoint's live segments put back on the
+/// row as one Keyring tuple and loses the verified replicas layout 26 added,
+/// loses the kept pieces layout 25 added, the kept Key
+/// Envelopes layout 24 added, the
 /// folders' deposit times layout 23 added,
 /// the folders' totals and each Entry's folder layout 22 added, the Library's
 /// name layout 21 added to the checkpoint row, the reservations' received mark
@@ -174,6 +185,25 @@ async fn a_file_stamped(scratch: &Scratch, version: i64) {
 /// before it left behind.
 fn restamp(file: &Path, version: i64) {
     let connection = rusqlite::Connection::open(file).expect("the Index file must open");
+    if version < 26 {
+        connection
+            .execute_batch(
+                "ALTER TABLE checkpoint ADD COLUMN keyring_generation INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE checkpoint ADD COLUMN keyring_replica_count INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE checkpoint ADD COLUMN keyring_set_digest TEXT NOT NULL DEFAULT '';
+                 UPDATE checkpoint SET
+                     keyring_generation = (SELECT generation FROM keyring_segments),
+                     keyring_replica_count = (SELECT replica_count FROM keyring_segments),
+                     keyring_set_digest = (SELECT set_digest FROM keyring_segments);
+                 DROP TABLE keyring_segments; DROP TABLE verified_replicas;",
+            )
+            .expect("putting the Keyring tuple back on the checkpoint row must succeed");
+    }
+    if version < 25 {
+        connection
+            .execute_batch("DROP TABLE changed_pieces; DROP TABLE snapshot_pieces;")
+            .expect("dropping the kept pieces must succeed");
+    }
     if version < 24 {
         connection
             .execute_batch("DROP TABLE container_envelopes;")
@@ -300,12 +330,15 @@ async fn keep_its_envelope(index: &SqliteIndex) -> bool {
     index
         .keep_envelopes(CommittedEnvelopes {
             master_key_epoch: checkpoint.master_key_epoch(),
-            keyring: checkpoint.keyring().clone(),
-            key_table: KeyTable::new(vec![KeyringElement::envelope(
-                container_id(1),
-                KeyEnvelope::from_bytes([0x5a; KeyEnvelope::BYTE_LEN]),
-            )])
-            .expect("one element is in canonical order"),
+            live: checkpoint.keyring().clone(),
+            tables: vec![(
+                checkpoint.keyring().segments()[0].generation(),
+                KeyTable::new(vec![KeyringElement::envelope(
+                    container_id(1),
+                    KeyEnvelope::from_bytes([0x5a; KeyEnvelope::BYTE_LEN]),
+                )])
+                .expect("one element is in canonical order"),
+            )],
         })
         .await
         .expect("keeping the envelopes must succeed")
@@ -320,7 +353,153 @@ async fn kept(index: &SqliteIndex) -> usize {
         .len()
 }
 
-/// The layout before this one keeps every row it holds, its catalog and its
+/// Keeps, in `index`, a list of one piece of the checkpoint the seeded
+/// Snapshot stands at (spec: FM-16).
+async fn keep_a_piece(index: &SqliteIndex) -> bool {
+    let checkpoint = index
+        .checkpoint()
+        .await
+        .expect("reading the checkpoint must succeed")
+        .expect("the file stands at a committed state");
+    let piece = KeptPiece::new(
+        entry_path("albums/a.jpg"),
+        checkpoint.head_generation(),
+        &"ab".repeat(32),
+        NonZeroU64::MIN,
+    )
+    .expect("a valid digest");
+    index
+        .keep_pieces(
+            KeptPieceList::new(checkpoint.head_generation(), vec![piece])
+                .expect("one piece is in order"),
+        )
+        .await
+        .expect("keeping the pieces must succeed")
+}
+
+/// The layout before this one keeps every row it holds, its catalog, its kept
+/// Key Envelopes, its kept pieces and its device group included — layout 26
+/// moved the checkpoint's one Keyring tuple into the table of live segments and
+/// added the table of verified replicas — so its checkpoint stands on the one
+/// live segment its tuple was, and it gains the table of verified replicas,
+/// empty: the next commit reads each replica once (spec: KL-11, KL-20). The
+/// tables are the very ones a fresh file lays out. Nothing is discarded, so
+/// nothing is reported.
+#[tokio::test]
+async fn the_layout_before_this_one_reads_its_keyring_tuple_as_one_live_segment() {
+    let scratch = Scratch::new();
+    a_file_stamped(&scratch, SCHEMA_VERSION).await;
+    let standing = {
+        let index = SqliteIndex::open(scratch.file()).expect("the file must open");
+        assert!(keep_its_envelope(&index).await);
+        assert!(keep_a_piece(&index).await, "the checkpoint is the list's");
+        index
+            .checkpoint()
+            .await
+            .expect("reading the checkpoint must succeed")
+            .expect("the file stands at a committed state")
+    };
+    restamp(&scratch.file(), SCHEMA_VERSION - 1);
+
+    let logs = CapturedLogs::capture();
+    let index = SqliteIndex::open(scratch.file()).expect("layout 25 must open");
+    keeps_everything(&index).await;
+    assert_eq!(logs.at(Level::WARN).len(), 0, "{}", logs.text());
+    assert_eq!(stamp_of(&scratch.file()), SCHEMA_VERSION);
+    assert_eq!(
+        index
+            .checkpoint()
+            .await
+            .expect("reading the checkpoint must succeed"),
+        Some(standing),
+        "the one Keyring tuple is the one live segment the checkpoint stands on",
+    );
+    assert_eq!(kept(&index).await, 1, "the kept envelope stays");
+    assert!(
+        index
+            .kept_pieces()
+            .await
+            .expect("reading the kept pieces must succeed")
+            .is_some(),
+        "and so does the kept piece list"
+    );
+    assert!(
+        index
+            .verified_replicas()
+            .await
+            .expect("reading the verified replicas must succeed")
+            .is_empty(),
+        "no replica is recorded as verified yet"
+    );
+    drop(index);
+
+    let fresh = Scratch::new();
+    drop(SqliteIndex::open(fresh.file()).expect("a fresh file must open"));
+    for table in ["keyring_segments", "verified_replicas"] {
+        assert_eq!(
+            declared(&scratch.file(), table),
+            declared(&fresh.file(), table),
+            "the upgraded file declares {table} as a fresh one does"
+        );
+    }
+}
+
+/// The layout two before this one keeps every row it holds, its catalog, its kept
+/// Key Envelopes and its device group included — layout 25 added only the
+/// tables of kept pieces and changed ranges — and gains those tables, empty:
+/// no list is kept, which reads as every range changed, so the first
+/// checkpoint that writes pieces writes every one (spec: FM-16). The tables
+/// are the very ones a fresh file lays out, and the port keeps a list in them
+/// as in a fresh one. Nothing is discarded, so nothing is reported.
+#[tokio::test]
+async fn the_layout_two_before_this_one_keeps_its_rows_and_no_pieces() {
+    let scratch = Scratch::new();
+    a_file_stamped(&scratch, SCHEMA_VERSION).await;
+    a_reservation_in(&scratch).await;
+    {
+        let index = SqliteIndex::open(scratch.file()).expect("the file must open");
+        assert!(keep_its_envelope(&index).await);
+        assert!(keep_a_piece(&index).await, "the checkpoint is the list's");
+    }
+    restamp(&scratch.file(), SCHEMA_VERSION - 2);
+
+    let logs = CapturedLogs::capture();
+    let index = SqliteIndex::open(scratch.file()).expect("layout 24 must open");
+    keeps_everything(&index).await;
+    assert_eq!(logs.at(Level::WARN).len(), 0, "{}", logs.text());
+    assert_eq!(stamp_of(&scratch.file()), SCHEMA_VERSION);
+    assert_eq!(kept(&index).await, 1, "the kept envelope stays");
+    assert_eq!(
+        index
+            .kept_pieces()
+            .await
+            .expect("reading the kept pieces must succeed"),
+        None,
+        "no list is kept: every range is changed"
+    );
+    assert!(keep_a_piece(&index).await);
+    assert!(
+        index
+            .kept_pieces()
+            .await
+            .expect("reading the kept pieces must succeed")
+            .is_some(),
+        "and keeps a list as a fresh one does"
+    );
+    drop(index);
+
+    let fresh = Scratch::new();
+    drop(SqliteIndex::open(fresh.file()).expect("a fresh file must open"));
+    for table in ["snapshot_pieces", "changed_pieces", "container_envelopes"] {
+        assert_eq!(
+            declared(&scratch.file(), table),
+            declared(&fresh.file(), table),
+            "the upgraded file declares {table} as a fresh one does"
+        );
+    }
+}
+
+/// The layout three before this one keeps every row it holds, its catalog and its
 /// device group included — layout 24 added only the table of kept Key
 /// Envelopes — and gains that table, empty: nothing in the file holds an
 /// envelope, and a fetch that finds no row reads the Keyring and fills it
@@ -328,7 +507,7 @@ async fn kept(index: &SqliteIndex) -> usize {
 /// port keeps envelopes in it as in a fresh one. Nothing is discarded, so
 /// nothing is reported.
 #[tokio::test]
-async fn the_layout_before_this_one_keeps_its_rows_and_no_envelope() {
+async fn the_layout_three_before_this_one_keeps_its_rows_and_no_envelope() {
     let scratch = Scratch::new();
     a_file_stamped(&scratch, SCHEMA_VERSION).await;
     a_reservation_in(&scratch).await;
@@ -337,7 +516,7 @@ async fn the_layout_before_this_one_keeps_its_rows_and_no_envelope() {
         assert!(keep_its_envelope(&index).await, "the checkpoint names it");
         assert_eq!(kept(&index).await, 1);
     }
-    restamp(&scratch.file(), SCHEMA_VERSION - 1);
+    restamp(&scratch.file(), SCHEMA_VERSION - 3);
 
     let logs = CapturedLogs::capture();
     let index = SqliteIndex::open(scratch.file()).expect("layout 23 must open");
@@ -371,7 +550,7 @@ async fn the_layout_before_this_one_keeps_its_rows_and_no_envelope() {
     );
 }
 
-/// The layout two before this one keeps every row it holds, its catalog and its
+/// The layout four before this one keeps every row it holds, its catalog and its
 /// device group included — layout 23 changed only the folders' totals — and
 /// has its folders' totals laid out afresh, each folder dated by the newest
 /// deposit time among the files directly in it: the books read off them are
@@ -379,11 +558,11 @@ async fn the_layout_before_this_one_keeps_its_rows_and_no_envelope() {
 /// file lays out (spec: LA-41, LA-45). Nothing is discarded, so nothing is
 /// reported.
 #[tokio::test]
-async fn the_layout_two_before_this_one_keeps_its_rows_and_dates_its_books() {
+async fn the_layout_four_before_this_one_keeps_its_rows_and_dates_its_books() {
     let scratch = Scratch::new();
     a_file_stamped(&scratch, SCHEMA_VERSION).await;
     a_reservation_in(&scratch).await;
-    restamp(&scratch.file(), SCHEMA_VERSION - 2);
+    restamp(&scratch.file(), SCHEMA_VERSION - 4);
 
     let logs = CapturedLogs::capture();
     let index = SqliteIndex::open(scratch.file()).expect("layout 22 must open");
@@ -427,18 +606,18 @@ async fn the_layout_two_before_this_one_keeps_its_rows_and_dates_its_books() {
     }
 }
 
-/// The layout three before this one keeps every row it holds, its catalog and its
+/// The layout five before this one keeps every row it holds, its catalog and its
 /// device group included — layout 22 changed only the catalog — and each of
 /// its Entries gains the folder it stands directly in, from which every
 /// folder's totals are laid out: they add up to a recount of the rows the file
 /// held, and the table of Entries is the very one a fresh file lays out
 /// (spec: LA-45). Nothing is discarded, so nothing is reported.
 #[tokio::test]
-async fn the_layout_three_before_this_one_keeps_its_rows_and_counts_its_folders() {
+async fn the_layout_five_before_this_one_keeps_its_rows_and_counts_its_folders() {
     let scratch = Scratch::new();
     a_file_stamped(&scratch, SCHEMA_VERSION).await;
     a_reservation_in(&scratch).await;
-    restamp(&scratch.file(), SCHEMA_VERSION - 3);
+    restamp(&scratch.file(), SCHEMA_VERSION - 5);
 
     let logs = CapturedLogs::capture();
     let index = SqliteIndex::open(scratch.file()).expect("layout 21 must open");
@@ -497,21 +676,21 @@ fn declared(file: &Path, table: &str) -> Vec<String> {
         .expect("reading the schema must succeed")
 }
 
-/// The layout four before this one keeps every row it holds, its catalog included —
+/// The layout six before this one keeps every row it holds, its catalog included —
 /// layout 21 changed only the catalog's checkpoint row — and that row gains
 /// the Library's name, unset: the next open reads the name from Storage
 /// (spec: FM-15). Nothing is discarded, so nothing is reported.
 #[tokio::test]
-async fn the_layout_four_before_this_one_keeps_its_catalog_and_names_nothing_yet() {
+async fn the_layout_six_before_this_one_keeps_its_catalog_and_names_nothing_yet() {
     assert_eq!(
         DEVICE_SCHEMA_VERSION,
-        SCHEMA_VERSION - 4,
-        "the device-local floor is the layout four before this one"
+        SCHEMA_VERSION - 6,
+        "the device-local floor is the layout six before this one"
     );
     let scratch = Scratch::new();
     a_file_stamped(&scratch, SCHEMA_VERSION).await;
     a_reservation_in(&scratch).await;
-    restamp(&scratch.file(), SCHEMA_VERSION - 4);
+    restamp(&scratch.file(), SCHEMA_VERSION - 6);
 
     let logs = CapturedLogs::capture();
     let index = SqliteIndex::open(scratch.file()).expect("layout 20 must open");
@@ -533,16 +712,17 @@ async fn the_layout_four_before_this_one_keeps_its_catalog_and_names_nothing_yet
     assert_eq!(stamp_of(&scratch.file()), SCHEMA_VERSION);
 }
 
-/// The layout five before this one keeps every row it holds, its catalog
+/// The layout seven before this one keeps every row it holds, its catalog
 /// included, its checkpoint row gains the Library's name as the layout after it
 /// does, and its reservations gain the mark of a finished drop, unset
 /// (spec: PK-17, LA-12, FM-15). Nothing is discarded, so nothing is reported.
 #[tokio::test]
-async fn the_layout_five_before_this_one_keeps_its_catalog_and_reads_its_reservations_as_cut_off() {
+async fn the_layout_seven_before_this_one_keeps_its_catalog_and_reads_its_reservations_as_cut_off()
+{
     let scratch = Scratch::new();
     a_file_stamped(&scratch, SCHEMA_VERSION).await;
     a_reservation_in(&scratch).await;
-    restamp(&scratch.file(), SCHEMA_VERSION - 5);
+    restamp(&scratch.file(), SCHEMA_VERSION - 7);
 
     let logs = CapturedLogs::capture();
     let index = SqliteIndex::open(scratch.file()).expect("layout 19 must open");
@@ -578,22 +758,23 @@ async fn keeps_everything(index: &SqliteIndex) {
     assert_folder_figures_recount(index, "the upgrade").await;
 }
 
-/// The layout six before this one takes the same step for its reservations
+/// The layout eight before this one takes the same step for its reservations
 /// and then loses its catalog, whose Entries carry no deposit time, keeping
 /// every row of its device-local group (spec: RV-5, FM-15, PK-17).
 #[tokio::test]
-async fn the_layout_six_before_this_one_reads_its_reservations_as_cut_off_and_loses_its_catalog() {
-    loses_its_catalog(SCHEMA_VERSION - 6, Kept::Records).await;
+async fn the_layout_eight_before_this_one_reads_its_reservations_as_cut_off_and_loses_its_catalog()
+{
+    loses_its_catalog(SCHEMA_VERSION - 8, Kept::Records).await;
 
     let scratch = Scratch::new();
     a_file_stamped(&scratch, SCHEMA_VERSION).await;
     a_reservation_in(&scratch).await;
-    restamp(&scratch.file(), SCHEMA_VERSION - 6);
+    restamp(&scratch.file(), SCHEMA_VERSION - 8);
     let index = SqliteIndex::open(scratch.file()).expect("layout 18 must open");
     reads_its_reservation_as_cut_off(&index).await;
 }
 
-/// The layout seven before this one keeps every row of its device-local group,
+/// The layout nine before this one keeps every row of its device-local group,
 /// gains the reservations, holding none — no build before it recorded a drop's
 /// choice of a Pack (spec: PK-17) — and loses its catalog as the layout after
 /// it does (spec: RV-5, FM-15).
@@ -601,11 +782,11 @@ async fn the_layout_six_before_this_one_reads_its_reservations_as_cut_off_and_lo
 /// The reservations it gains are ones the port reads and writes like a fresh
 /// file's.
 #[tokio::test]
-async fn the_layout_seven_before_this_one_gains_no_reservation_and_loses_its_catalog() {
-    loses_its_catalog(SCHEMA_VERSION - 7, Kept::Records).await;
+async fn the_layout_nine_before_this_one_gains_no_reservation_and_loses_its_catalog() {
+    loses_its_catalog(SCHEMA_VERSION - 9, Kept::Records).await;
 
     let scratch = Scratch::new();
-    a_file_stamped(&scratch, SCHEMA_VERSION - 7).await;
+    a_file_stamped(&scratch, SCHEMA_VERSION - 9).await;
     let index = SqliteIndex::open(scratch.file()).expect("layout 17 must open");
     assert_eq!(
         index
@@ -632,14 +813,14 @@ async fn the_layout_seven_before_this_one_gains_no_reservation_and_loses_its_cat
     );
 }
 
-/// The layout eight before this one has each materialization record tied to
+/// The layout ten before this one has each materialization record tied to
 /// the Entry its catalog holds where it stands (spec: EP-10), and then loses
 /// that catalog as every older layout does (spec: RV-5, FM-15).
 ///
 /// Nothing is dropped, so the discard is the one thing reported.
 #[tokio::test]
-async fn the_layout_eight_before_this_one_names_each_records_entry_and_loses_its_catalog() {
-    loses_its_catalog(SCHEMA_VERSION - 8, Kept::Records).await;
+async fn the_layout_ten_before_this_one_names_each_records_entry_and_loses_its_catalog() {
+    loses_its_catalog(SCHEMA_VERSION - 10, Kept::Records).await;
 }
 
 /// A layout-16 record the catalog holds no Entry for — the file of an Entry
@@ -678,7 +859,7 @@ async fn a_record_the_catalog_names_no_entry_for_is_dropped_and_reported() {
                 .expect("recording a materialized file must succeed");
         }
     }
-    restamp(&scratch.file(), SCHEMA_VERSION - 8);
+    restamp(&scratch.file(), SCHEMA_VERSION - 10);
 
     let logs = CapturedLogs::capture();
     let index = SqliteIndex::open(scratch.file()).expect("layout 16 must open");
@@ -726,8 +907,8 @@ async fn a_record_the_catalog_names_no_entry_for_is_dropped_and_reported() {
 /// current layout with an empty catalog, which the next catch-up rebuilds from
 /// Storage, and a warning says so.
 #[tokio::test]
-async fn the_layout_nine_before_this_one_loses_its_catalog_and_keeps_its_device_state() {
-    loses_its_catalog(SCHEMA_VERSION - 9, Kept::Records).await;
+async fn the_layout_eleven_before_this_one_loses_its_catalog_and_keeps_its_device_state() {
+    loses_its_catalog(SCHEMA_VERSION - 11, Kept::Records).await;
 }
 
 /// The layout ten below this one takes the same upgrade (spec: RV-5, EP-9,
@@ -735,8 +916,8 @@ async fn the_layout_nine_before_this_one_loses_its_catalog_and_keeps_its_device_
 /// which Entry any record is a copy of: every record is dropped, and that is
 /// reported beside the discard (spec: FM-16).
 #[tokio::test]
-async fn the_layout_ten_before_this_one_loses_its_catalog_and_its_records() {
-    loses_its_catalog(SCHEMA_VERSION - 10, Kept::NoRecords).await;
+async fn the_layout_twelve_before_this_one_loses_its_catalog_and_its_records() {
+    loses_its_catalog(SCHEMA_VERSION - 12, Kept::NoRecords).await;
 }
 
 /// Whether an upgrade keeps the materialization records.
@@ -1005,7 +1186,7 @@ async fn a_fresh_index_rebuilds_only_the_catalog() {
 #[tokio::test]
 async fn a_layout_further_back_is_refused_the_same_way() {
     let scratch = Scratch::new();
-    let found = OLDEST_UPGRADED_SCHEMA_VERSION - 4;
+    let found = OLDEST_UPGRADED_SCHEMA_VERSION - 5;
     a_file_stamped(&scratch, found).await;
 
     let result = SqliteIndex::open(scratch.file());

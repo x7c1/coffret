@@ -118,10 +118,12 @@
 //! what the Library has become without bringing any of it over.
 //!
 //! [`prune`] touches no file either, and is the one flow that only takes away:
-//! once the Snapshot of the head stands and the committed Keyring set is
-//! complete, it moves the Journal records that Snapshot covers to the trash,
-//! all but the head itself, and then every replica of the Keyring generations
-//! older than the one the Snapshot records (spec: CK-4, CK-5, CK-6, KL-18).
+//! once the Snapshot of the head stands, the committed Keyring set is
+//! complete and every piece the Snapshot lists is there and intact, it moves
+//! the Journal records that Snapshot covers to the trash, all but the head
+//! itself, then every replica of the Keyring generations the live segments
+//! the Snapshot records superseded, and then the older Snapshots and the pieces it does
+//! not list (spec: CK-4, CK-5, CK-6, KL-18).
 //!
 //! Behind the `conformance` feature, the `conformance`, `index_conformance`,
 //! `spool_conformance`, `mapped_roots_conformance`, `destinations_conformance`,
@@ -245,13 +247,18 @@ pub mod rename;
 
 // Removing the Journal records an Index Snapshot covers, once the Snapshot of
 // the head stands and the committed Keyring set is complete, and then the
-// superseded Keyring generations older than its own (spec: CK-4, CK-5, CK-6,
+// Keyring generations its live segments superseded (spec: CK-4, CK-5, CK-6,
 // KL-18).
 pub mod prune;
 
 // Rewriting the Packs that hold a folder's Entries into Packs cut in Entry Path
 // order, by read-modify-replace's carrying rules (spec: PK-8, PK-23).
 pub mod repack;
+
+// Cutting the catalog into Index Snapshot pieces by a boundary rule of this
+// writer's own, and recutting only the ranges the catalog changed in since the
+// pieces this device keeps (spec: FM-16).
+pub mod snapshot_pieces;
 
 mod error;
 pub use error::{Error, Result};

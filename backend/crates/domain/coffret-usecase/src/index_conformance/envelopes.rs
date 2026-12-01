@@ -1,14 +1,17 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_model::{
     ContainerKeyStatus, ContainerKind, Generation, IndexCheckpoint, KeyEnvelope, KeyTable,
-    KeyringElement, MasterKeyEpoch, SnapshotContent,
+    KeyringElement, KeyringSegmentChange, KeyringSelection, LiveKeyringSegments, MasterKeyEpoch,
+    SnapshotContent,
 };
 
-use crate::device_state::{CommittedEnvelopes, KeptEnvelope};
+use crate::device_state::{CommittedEnvelopes, KeptEnvelope, VerifiedReplica};
 use crate::index::Index;
 use crate::index_conformance::fixtures::{addition, container_id, keyring, record, snapshot};
 use crate::index_conformance::index_under_test::IndexUnderTest;
+use crate::index_error::IndexError;
+use crate::provider_hash::ProviderHash;
 
 /// An envelope a fixture's Container is mapped to, told apart by its seed.
 fn envelope(seed: u8) -> KeyEnvelope {
@@ -20,13 +23,16 @@ fn table(elements: Vec<KeyringElement>) -> KeyTable {
     KeyTable::canonical(elements).expect("a fixture maps each Container once")
 }
 
-/// The generation the head at `number` selects, of the first epoch, mapping
-/// `elements`.
+/// The one live segment the head at `number` stands on, of the first epoch,
+/// mapping `elements`.
 fn committed(number: u64, elements: Vec<KeyringElement>) -> CommittedEnvelopes {
     CommittedEnvelopes {
         master_key_epoch: MasterKeyEpoch::FIRST,
-        keyring: keyring(number),
-        key_table: table(elements),
+        live: keyring(number).into(),
+        tables: vec![(
+            Generation::new(number).expect("a fixture's generation is one"),
+            table(elements),
+        )],
     }
 }
 
@@ -234,7 +240,7 @@ pub async fn a_new_epoch_replaces_every_kept_envelope(fixture: &IndexUnderTest) 
                     rotated,
                     Generation::new(5).expect("a generation"),
                     None,
-                    keyring(5),
+                    keyring(5).into(),
                 ),
                 None,
                 vec![container],
@@ -270,8 +276,11 @@ pub async fn a_new_epoch_replaces_every_kept_envelope(fixture: &IndexUnderTest) 
     assert!(index
         .keep_envelopes(CommittedEnvelopes {
             master_key_epoch: rotated,
-            keyring: keyring(5),
-            key_table: table(vec![KeyringElement::envelope(container_id(1), envelope(8))]),
+            live: keyring(5).into(),
+            tables: vec![(
+                Generation::new(5).expect("a generation"),
+                table(vec![KeyringElement::envelope(container_id(1), envelope(8))]),
+            )],
         })
         .await
         .expect("keeping the new epoch's envelopes must succeed"));
@@ -285,5 +294,242 @@ pub async fn a_new_epoch_replaces_every_kept_envelope(fixture: &IndexUnderTest) 
                 master_key_epoch: rotated,
             },
         )],
+    );
+}
+
+/// The Journal record at `number` adding `additions` and the Keyring segments
+/// `added` (each the fixture's tuple at that generation) and removing the
+/// segments at `removed`, in the segment form (spec: FM-15).
+fn segment_record(
+    number: u64,
+    additions: Vec<coffret_model::ContainerAddition>,
+    added: &[u64],
+    removed: &[u64],
+) -> coffret_model::JournalRecord {
+    let change = KeyringSegmentChange::new(
+        added.iter().copied().map(keyring).collect(),
+        removed
+            .iter()
+            .map(|number| Generation::new(*number).expect("a fixture's generation is one"))
+            .collect(),
+    )
+    .expect("the fixture lists its segments in order");
+    let whole = record(number, additions, Vec::new());
+    coffret_model::JournalRecord::canonical(
+        whole.generation(),
+        whole.prev(),
+        whole.master_key_epoch(),
+        KeyringSelection::Segments(change),
+        None,
+        None,
+        whole.into_additions(),
+        Vec::new(),
+    )
+    .expect("a fixture holds a record a commit could have written")
+}
+
+/// The envelopes of every live segment are kept side by side: keeping one
+/// segment's leaves another live segment's rows where they are, and the rows
+/// of a segment a record removed are dropped the next time any are kept
+/// (spec: KL-19, KL-20). The rows a catalog keeps are counted by the segment
+/// they were taken from, a removed segment's not among them.
+pub async fn the_envelopes_of_every_live_segment_are_kept_side_by_side(fixture: &IndexUnderTest) {
+    let index = fixture.index();
+    index
+        .apply(segment_record(
+            0,
+            vec![addition(1, ContainerKind::OneFile, &["a.jpg"])],
+            &[0],
+            &[],
+        ))
+        .await
+        .expect("the first record applies");
+    let first = |number: u64, elements| CommittedEnvelopes {
+        master_key_epoch: MasterKeyEpoch::FIRST,
+        live: LiveKeyringSegments::new(
+            [0, 1][..=usize::try_from(number).expect("a small number")]
+                .iter()
+                .copied()
+                .map(keyring)
+                .collect(),
+        )
+        .expect("in order"),
+        tables: vec![(
+            Generation::new(number).expect("a generation"),
+            table(elements),
+        )],
+    };
+    assert!(index
+        .keep_envelopes(first(
+            0,
+            vec![KeyringElement::envelope(container_id(1), envelope(1))],
+        ))
+        .await
+        .expect("keeping the first segment's envelopes must succeed"));
+
+    index
+        .apply(segment_record(
+            1,
+            vec![addition(2, ContainerKind::OneFile, &["b.jpg"])],
+            &[1],
+            &[],
+        ))
+        .await
+        .expect("a record adding a segment applies");
+    let checkpoint = index
+        .checkpoint()
+        .await
+        .expect("reading the checkpoint must succeed")
+        .expect("the catalog stands at a committed state");
+    assert_eq!(
+        checkpoint.keyring(),
+        &LiveKeyringSegments::new(vec![keyring(0), keyring(1)]).expect("in order"),
+        "the record's segment is live beside the one before it",
+    );
+    assert!(index
+        .keep_envelopes(first(
+            1,
+            vec![KeyringElement::envelope(container_id(2), envelope(2))],
+        ))
+        .await
+        .expect("keeping the second segment's envelopes must succeed"));
+    assert_eq!(
+        kept_of(index, &[1, 2]).await,
+        vec![
+            (1, row(0, ContainerKeyStatus::Envelope(envelope(1)))),
+            (2, row(1, ContainerKeyStatus::Envelope(envelope(2)))),
+        ],
+        "the first segment's row stays beside the second's",
+    );
+    assert_eq!(
+        index
+            .kept_envelope_counts()
+            .await
+            .expect("counting the kept envelopes must succeed"),
+        BTreeMap::from([
+            (Generation::new(0).expect("a generation"), 1),
+            (Generation::new(1).expect("a generation"), 1),
+        ]),
+    );
+
+    // A record replacing the first segment: its row no longer opens anything,
+    // and goes the next time envelopes are kept.
+    index
+        .apply(segment_record(2, Vec::new(), &[2], &[0]))
+        .await
+        .expect("a record replacing a segment applies");
+    let checkpoint = index
+        .checkpoint()
+        .await
+        .expect("reading the checkpoint must succeed")
+        .expect("the catalog stands at a committed state");
+    assert!(
+        kept_of(index, &[1])
+            .await
+            .iter()
+            .all(|(_, kept)| !kept.taken_at(&checkpoint)),
+        "a row of a removed segment opens nothing",
+    );
+    assert!(index
+        .keep_envelopes(CommittedEnvelopes {
+            master_key_epoch: MasterKeyEpoch::FIRST,
+            live: checkpoint.keyring().clone(),
+            tables: vec![(
+                Generation::new(2).expect("a generation"),
+                table(vec![KeyringElement::key_lost(container_id(1))]),
+            )],
+        })
+        .await
+        .expect("keeping the replacement's envelopes must succeed"));
+    assert_eq!(
+        kept_of(index, &[1, 2]).await,
+        vec![
+            (1, row(2, ContainerKeyStatus::KeyLost)),
+            (2, row(1, ContainerKeyStatus::Envelope(envelope(2)))),
+        ],
+        "the replacement's row stands where the removed segment's did",
+    );
+}
+
+/// A record whose Keyring lists are not ones a commit on the live segments
+/// could have written is refused whole, and the catalog stays where it was
+/// (spec: FM-15, KL-20).
+pub async fn a_record_removing_a_segment_that_is_not_live_is_refused(fixture: &IndexUnderTest) {
+    let index = fixture.index();
+    index
+        .apply(segment_record(0, Vec::new(), &[0], &[]))
+        .await
+        .expect("the first record applies");
+    let before = index.snapshot().await.expect("the catalog snapshots");
+
+    let refused = index
+        .apply(segment_record(
+            1,
+            vec![addition(1, ContainerKind::OneFile, &["a.jpg"])],
+            &[1],
+            &[5],
+        ))
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(IndexError::KeyringSegmentsRefused { generation, .. })
+                if generation == Generation::new(1).expect("a generation")
+        ),
+        "{refused:?}",
+    );
+    assert_eq!(
+        index.snapshot().await.expect("the catalog snapshots"),
+        before,
+        "nothing of the record was applied",
+    );
+}
+
+/// The Keyring replicas a device verified are kept in place of the ones kept
+/// before, and read back as they were kept (spec: KL-11).
+pub async fn the_verified_replicas_are_kept_in_place_of_the_ones_before(fixture: &IndexUnderTest) {
+    let index = fixture.index();
+    assert!(index
+        .verified_replicas()
+        .await
+        .expect("reading the verified replicas must succeed")
+        .is_empty());
+    let verified = |name: &str, hash: &str, elements: u64| {
+        (
+            name.to_owned(),
+            VerifiedReplica {
+                provider_hash: ProviderHash::new(hash),
+                elements,
+            },
+        )
+    };
+    let first = BTreeMap::from([
+        verified("key-1-ab-r0-of-2.cfrt", "md5-a", 3),
+        verified("key-1-ab-r1-of-2.cfrt", "md5-b", 3),
+    ]);
+    index
+        .keep_verified_replicas(first.clone())
+        .await
+        .expect("keeping the verified replicas must succeed");
+    assert_eq!(
+        index
+            .verified_replicas()
+            .await
+            .expect("reading the verified replicas must succeed"),
+        first
+    );
+
+    let second = BTreeMap::from([verified("key-2-cd-r0-of-1.cfrt", "\"etag\"", 0)]);
+    index
+        .keep_verified_replicas(second.clone())
+        .await
+        .expect("keeping the verified replicas must succeed");
+    assert_eq!(
+        index
+            .verified_replicas()
+            .await
+            .expect("reading the verified replicas must succeed"),
+        second,
+        "every replica kept before is replaced",
     );
 }

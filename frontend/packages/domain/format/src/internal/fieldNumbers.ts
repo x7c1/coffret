@@ -131,7 +131,19 @@ export const JOURNAL_RECORD: MapFields = {
     field('renames', 10, () => RENAME),
     field('required_schema', 11),
     field('library_name', 12),
+    field('keyring_added', 13, () => KEYRING_SEGMENT),
+    field('keyring_removed', 14),
   ],
+};
+
+/**
+ * The adoption tuple of one Keyring segment, as a Journal record's
+ * `keyring_added` and a manifest's `keyring_segments` carry it
+ * (spec: FM-15, FM-16).
+ */
+export const KEYRING_SEGMENT: MapFields = {
+  map: 'keyring_segment',
+  fields: [field('generation', 0), field('replica_count', 1), field('set_digest', 2)],
 };
 
 /** One element of a Journal record's `renames` (spec: FM-15). */
@@ -188,6 +200,31 @@ export const INDEX_SNAPSHOT: MapFields = {
     field('base_head_generation', 10),
     field('activation_slot', 11),
     field('library_name', 12),
+    field('keyring_segments', 13, () => KEYRING_SEGMENT),
+    field('pieces', 14, () => SNAPSHOT_PIECE),
+    field('required_schema', 15),
+  ],
+};
+
+/** One element of an Index Snapshot manifest's `pieces` (spec: FM-16). */
+export const SNAPSHOT_PIECE: MapFields = {
+  map: 'snapshot_piece',
+  fields: [
+    field('first_path', 0),
+    field('generation', 1),
+    field('digest', 2),
+    field('entry_count', 3),
+  ],
+};
+
+/** The payload map of one piece of an Index Snapshot (spec: FM-16). */
+export const INDEX_SNAPSHOT_PIECE: MapFields = {
+  map: 'index_snapshot_piece',
+  fields: [
+    field('master_key_epoch', MASTER_KEY_EPOCH_FIELD),
+    field('schema', 1),
+    field('containers', 2, () => SNAPSHOT_CONTAINER),
+    field('entries', 3, () => SNAPSHOT_ENTRY),
   ],
 };
 
@@ -221,6 +258,9 @@ export const ALL_MAP_FIELDS: readonly MapFields[] = [
   SNAPSHOT_ENTRY,
   KEYRING,
   KEYRING_ELEMENT,
+  KEYRING_SEGMENT,
+  SNAPSHOT_PIECE,
+  INDEX_SNAPSHOT_PIECE,
 ];
 
 function liveByName(kind: MapFields, name: string): RegisteredField | undefined {

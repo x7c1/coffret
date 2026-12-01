@@ -80,7 +80,7 @@ pub(in crate::control) fn keyring(number: u64) -> KeyringCommitment {
 }
 
 /// The checkpoint an Index stands at once the head at `generation` is applied.
-pub(in crate::control) fn checkpoint(number: u64) -> IndexCheckpoint {
+pub(in crate::control) fn checkpoint(number: u64) -> IndexCheckpoint<KeyringCommitment> {
     IndexCheckpoint::at_head(
         epoch(2),
         generation(number),

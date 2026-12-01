@@ -107,3 +107,20 @@ impl ShortKeyring {
         }
     }
 }
+
+/// The one of several findings about the live Keyring that says the most: the
+/// first that establishes a loss, or failing that the first (spec: KL-15).
+///
+/// A run that walked several segments reports each finding as it is said, and
+/// hands its caller one: a position established as lost outranks a replica
+/// Storage merely did not hand over, which the next read may fetch.
+pub(crate) fn gravest(findings: impl IntoIterator<Item = ShortKeyring>) -> Option<ShortKeyring> {
+    let mut first = None;
+    for finding in findings {
+        if finding.established() {
+            return Some(finding);
+        }
+        first.get_or_insert(finding);
+    }
+    first
+}

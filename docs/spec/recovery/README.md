@@ -17,7 +17,8 @@ Concept background: [Library](../../concepts/library/),
   - Both kinds of Index Snapshot are checkpoint candidates: an ordinary one
     under an `idx-` name and an activation one under a `head-` name carry the
     same checkpoint (CK-1, CK-2, CK-3), so a scan for the newest valid
-    checkpoint considers both (FM-12).
+    checkpoint considers both (FM-12), in either form: a whole Snapshot, or a
+    manifest whose pieces make it valid (CK-9, FM-16).
   - A restore recovers each Entry under its current path, renames included.
     A Container records only the path its Entry was captured under (FM-9);
     the current path is the Journal's and its checkpoint's (FM-15, FM-16), so
@@ -30,9 +31,10 @@ Concept background: [Library](../../concepts/library/),
     restore is not a deposit and stamps nothing of its own, so a device
     restored from a Library holds the same deposit time for every Entry as
     the devices that committed it.
-- **RV-2.** A restore additionally requires at least one committed valid
-  Keyring replica matching the tuple the checkpoint records (KL-3, CK-3) and
-  the current Containers themselves; a degraded replica set permits the
+- **RV-2.** A restore additionally requires, of every live Keyring segment
+  the checkpoint and the records after it name, at least one committed valid
+  replica matching its tuple (KL-3, CK-3, KL-20), and the current Containers
+  themselves; a degraded replica set permits the
   restore, with repair gated by KL-11. The restore reconstructs the exact
   current Container set, but it can open only those mapped to Key Envelopes;
   a Container mapped to a key-lost marker remains current and is reported as

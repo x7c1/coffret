@@ -54,8 +54,9 @@ impl KeyringCommitment {
         self.replica_count
     }
 
-    /// The digest binding the canonical complete key table from Container IDs to
-    /// Key Envelopes and key-lost markers (spec: KL-1, CP-10).
+    /// The digest binding the set's canonical key table — a segment's, or the
+    /// whole Keyring's in a Library written before segments — from Container
+    /// IDs to Key Envelopes and key-lost markers (spec: KL-1, CP-10).
     pub fn set_digest(&self) -> &str {
         &self.set_digest
     }

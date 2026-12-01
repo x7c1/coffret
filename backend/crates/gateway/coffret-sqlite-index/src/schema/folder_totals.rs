@@ -32,6 +32,8 @@ pub(super) fn upgrade(connection: &mut Connection) -> IndexResult<()> {
     }
     add_the_totals(&transaction)?;
     super::envelopes::add_the_table(&transaction)?;
+    super::pieces::add_the_tables(&transaction)?;
+    super::segments::move_the_keyring(&transaction)?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(classify("stamping the Index file's schema version"))?;
@@ -108,6 +110,8 @@ pub(super) fn date_the_books(connection: &mut Connection) -> IndexResult<()> {
         .map_err(classify("laying out the folders' totals"))?;
     rebuild(&transaction)?;
     super::envelopes::add_the_table(&transaction)?;
+    super::pieces::add_the_tables(&transaction)?;
+    super::segments::move_the_keyring(&transaction)?;
     transaction
         .pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(classify("stamping the Index file's schema version"))?;

@@ -61,7 +61,15 @@ pub async fn a_checkpoint_is_written_once_the_threshold_is_crossed(fixture: &Com
         "the Snapshot on Storage is this device's Index (spec: CK-7)",
     );
     assert_eq!(stored.checkpoint().head_generation(), generation(1));
-    assert_eq!(stored.checkpoint().keyring(), outcome.record.keyring());
+    assert_eq!(
+        stored.checkpoint().keyring(),
+        &Library::read(store)
+            .await
+            .live(store, generation(1))
+            .await
+            .0,
+        "the manifest names the live segments the records leave (spec: CK-3, KL-20)",
+    );
 }
 
 /// Below the threshold no Snapshot is written (spec: CK-8).

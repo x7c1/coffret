@@ -23,6 +23,13 @@
 //! no Container's name came back. The case pins that answer: a narrowed listing
 //! that lags would make it unfit to read a Library's control objects through.
 //!
+//! Observed again 2026-11-30, with the pieces of an Index Snapshot among the
+//! prefixes — a catch-up and a checkpoint list them under their own prefix,
+//! and a piece the listing leaves out is a checkpoint a device steps over.
+//! Each of twenty control objects, five of each role, was in the listing on
+//! the first read after its create, the trashed one was out of it on the
+//! first read after its trash, and no Container's name came back.
+//!
 //! A name the query returns that no prefix starts is reported and not failed:
 //! the query narrows a listing without deciding it, and a caller reads each
 //! name for what it is. A control object the query leaves out is the failure.
@@ -37,16 +44,26 @@ mod support;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use coffret_model::ControlObjectName;
 use coffret_usecase::{ByteStream, ObjectStore};
 use google_drive_store::http::{HttpRequest, Method};
 use google_drive_store::{authorization, name_prefixes_query, DriveApi};
 
 /// What every control object's name starts with: a head, an Index Snapshot,
-/// a Keyring replica.
-const PREFIXES: [&str; 3] = ["head-", "idx-", "key-"];
+/// a Keyring replica, a piece of an Index Snapshot.
+///
+/// Taken from the names the model spells, so a role added there is a role
+/// this case asks about.
+const PREFIXES: [&str; 4] = [
+    ControlObjectName::NAME_PREFIXES[0],
+    ControlObjectName::NAME_PREFIXES[1],
+    ControlObjectName::NAME_PREFIXES[2],
+    ControlObjectName::INDEX_SNAPSHOT_PIECE_NAME_PREFIX,
+];
 
-/// How many control objects, and as many Containers, the case creates.
-const ROUNDS: u64 = 18;
+/// How many control objects, and as many Containers, the case creates: five of
+/// each role.
+const ROUNDS: u64 = 20;
 
 /// Small, so the narrowed listing runs to several pages.
 const PAGE_SIZE: &str = "4";
@@ -210,13 +227,14 @@ async fn narrowed_listing(api: &DriveApi, query: &str) -> (BTreeSet<String>, BTr
     }
 }
 
-/// A name shaped like the control object round `round` would write: the three
-/// kinds in turn.
+/// A name shaped like the control object round `round` would write: the four
+/// roles in turn.
 fn control_name(round: u64) -> String {
-    match round % 3 {
+    match round % 4 {
         0 => format!("head-{round}.cfrt"),
         1 => format!("idx-{round}.cfrt"),
-        _ => format!("key-{round}-{:064x}-r0-of-3.cfrt", round),
+        2 => format!("key-{round}-{:064x}-r0-of-3.cfrt", round),
+        _ => format!("piece-{round}-{:064x}.cfrt", round),
     }
 }
 

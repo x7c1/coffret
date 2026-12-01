@@ -1,5 +1,13 @@
-//! The payload of an Index Snapshot, ordinary and epoch-activating
+//! The whole form of an Index Snapshot, ordinary and epoch-activating: the
+//! payload of schema 4 and 5, which carries the whole catalog in one object
 //! (spec: FM-16).
+//!
+//! The form devices wrote before checkpoints moved to the manifest and its
+//! pieces ([`super::snapshot_manifest`], [`super::snapshot_piece`]), and the
+//! form a reader of the manifest still takes, its one Keyring tuple read as one
+//! live Keyring segment, so that a Library checkpointed before pieces is read
+//! without a rewrite. Everything that spells the whole form is here, so that
+//! once no Library needs migrating this module goes in one piece.
 //!
 //! A Snapshot is the Index of the whole Library at one committed state: the
 //! checkpoint it stands at (spec: CK-1, CK-2, CK-3), every current Container,
@@ -27,16 +35,14 @@
 //! which is this Index's own provenance rather than Library content. The
 //! encoder ignores it and the decoder yields `None`.
 
-use coffret_model::{ControlObjectKind, SnapshotContent};
+pub(super) use super::IndexSnapshotPayload;
 
 mod encode;
 pub use encode::encode;
 
 mod decode;
 pub use decode::decode;
-
-mod snapshot_activation;
-pub use snapshot_activation::SnapshotActivation;
+pub(super) use decode::decode_fields;
 
 #[cfg(test)]
 mod rejection_tests;
@@ -54,7 +60,7 @@ mod testing;
 /// Not what a reader refuses below: that is [`LOWEST_READ_SCHEMA`], so that a
 /// later build writing a new field under a higher schema goes on reading the
 /// Snapshots written before it.
-const SCHEMA: u64 = 5;
+pub(super) const SCHEMA: u64 = 5;
 
 /// The lowest schema a reader accepts: 4, the first whose Entries carry
 /// `deposited_at` (spec: FM-16).
@@ -66,59 +72,8 @@ const SCHEMA: u64 = 5;
 ///
 /// Below [`SCHEMA`]: a Snapshot of schema 4 was written before a checkpoint
 /// could carry a name, and reads as one that carries none.
-const LOWEST_READ_SCHEMA: u64 = 4;
+pub(super) const LOWEST_READ_SCHEMA: u64 = 4;
 
-const HEAD_GENERATION: &str = "head_generation";
-const JOURNAL_GENERATION: &str = "journal_generation";
-const NEXT_COMMIT_SLOT: &str = "next_commit_slot";
 const KEYRING_GENERATION: &str = "keyring_generation";
 const KEYRING_REPLICA_COUNT: &str = "keyring_replica_count";
 const KEYRING_SET_DIGEST: &str = "keyring_set_digest";
-const CONTAINERS: &str = "containers";
-const ENTRIES: &str = "entries";
-const CONTAINER: &str = "container";
-const ENTRY: &str = "entry";
-const BASE_HEAD_GENERATION: &str = "base_head_generation";
-const ACTIVATION_SLOT: &str = "activation_slot";
-const LIBRARY_NAME: &str = "library_name";
-
-/// One Index Snapshot payload: the Library-wide content, activation or not.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IndexSnapshotPayload {
-    /// The Library-wide content this Snapshot holds (spec: CK-7).
-    pub content: SnapshotContent,
-    /// Set on an activation Snapshot, absent on an ordinary one (spec: MR-2).
-    pub activation: Option<SnapshotActivation>,
-}
-
-impl IndexSnapshotPayload {
-    /// The ordinary checkpoint of one head (spec: CK-10).
-    pub fn ordinary(content: SnapshotContent) -> Self {
-        Self {
-            content,
-            activation: None,
-        }
-    }
-
-    /// The Snapshot that activates an epoch by taking a head position
-    /// (spec: MR-2).
-    pub fn activating(content: SnapshotContent, activation: SnapshotActivation) -> Self {
-        Self {
-            content,
-            activation: Some(activation),
-        }
-    }
-
-    /// Which control-object kind this payload has to be framed as
-    /// (spec: FM-11).
-    ///
-    /// The two kinds share this schema, so the kind follows from whether the
-    /// activation fields are here rather than from a flag a caller could set
-    /// against them.
-    pub fn control_object_kind(&self) -> ControlObjectKind {
-        match self.activation {
-            Some(_) => ControlObjectKind::ActivationSnapshot,
-            None => ControlObjectKind::IndexSnapshot,
-        }
-    }
-}

@@ -30,6 +30,16 @@ pub enum ControlObjectKind {
     /// header and by the purpose key, before any payload is read
     /// (spec: FM-11, FM-12).
     ActivationSnapshot,
+    /// One piece of an Index Snapshot: a contiguous range of the Library's
+    /// Entries in Entry Path order, with the Containers they belong to, which
+    /// a Snapshot's manifest lists and whose content never changes once made
+    /// (spec: FM-11, FM-16).
+    ///
+    /// A kind of its own, with a purpose key of its own (spec: KD-4), so that a
+    /// piece presented as a checkpoint — or a checkpoint as a piece — is refused
+    /// on the plaintext header and by the key before any payload is read, and so
+    /// that old-epoch cleanup classifies one from its header alone (spec: MR-3).
+    IndexSnapshotPiece,
 }
 
 impl ControlObjectKind {
@@ -39,10 +49,11 @@ impl ControlObjectKind {
     /// admits, sizing what one of each may cost, covering the set in a test. One
     /// list, so that a future kind is one edit here rather than a hunt for the
     /// copies that were left behind.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Journal,
         Self::Keyring,
         Self::IndexSnapshot,
         Self::ActivationSnapshot,
+        Self::IndexSnapshotPiece,
     ];
 }

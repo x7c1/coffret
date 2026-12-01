@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use coffret_format::decode_journal_record;
+use coffret_format::decode_segmented_journal_record;
 use coffret_model::{ContainerId, ControlObjectKind, JournalRecord, Redacted};
 use tracing::{debug, warn};
 
@@ -180,14 +180,16 @@ async fn read_back(
         Err(error) => return Err(error),
     };
     Ok(match decoded.kind {
-        ControlObjectKind::Journal => ReadBack::Journal(Box::new(decode_journal_record(
+        ControlObjectKind::Journal => ReadBack::Journal(Box::new(decode_segmented_journal_record(
             &decoded.payload,
             slot.generation(),
         )?)),
         ControlObjectKind::ActivationSnapshot => ReadBack::Activation,
         // The framing admits neither under a head's name (spec: FM-12), so the
         // read above has already refused them; nothing here proves anything.
-        ControlObjectKind::IndexSnapshot | ControlObjectKind::Keyring => ReadBack::Unproven,
+        ControlObjectKind::IndexSnapshot
+        | ControlObjectKind::Keyring
+        | ControlObjectKind::IndexSnapshotPiece => ReadBack::Unproven,
     })
 }
 

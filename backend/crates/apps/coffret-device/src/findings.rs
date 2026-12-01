@@ -1058,7 +1058,8 @@ mod tests {
             None,
             MasterKeyEpoch::FIRST,
             KeyringCommitment::new(Generation::FIRST, 3, "beef")
-                .expect("a lowercase hex digest and a non-zero count are a valid commitment"),
+                .expect("a lowercase hex digest and a non-zero count are a valid commitment")
+                .into(),
             None,
             None,
             Vec::new(),

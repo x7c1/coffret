@@ -194,6 +194,7 @@ pub async fn fetch_entry(request: FetchEntryRequest<'_>) -> FetchResult<EntryFet
         container_keys(index, &checkpoint, &BTreeSet::from([container_id]), || {
             key_table(
                 store,
+                index,
                 keys,
                 &policy.retry,
                 &listing,

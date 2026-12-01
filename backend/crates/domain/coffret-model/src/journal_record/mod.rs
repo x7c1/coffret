@@ -1,10 +1,13 @@
 use crate::container_addition::ContainerAddition;
 use crate::container_id::ContainerId;
 use crate::entry_rename::EntryRename;
+use crate::error::Result;
 use crate::generation::Generation;
 use crate::index_checkpoint::IndexCheckpoint;
 use crate::keyring_commitment::KeyringCommitment;
+use crate::keyring_selection::KeyringSelection;
 use crate::library_name::LibraryName;
+use crate::live_keyring_segments::LiveKeyringSegments;
 use crate::master_key_epoch::MasterKeyEpoch;
 
 mod new;
@@ -32,12 +35,19 @@ mod tests;
 /// This is the record's content as a domain value. How it is encoded, encrypted
 /// under a purpose key, and framed as a control object is the format layer's
 /// business (spec: CP-12, FM-11).
+///
+/// `K` is what the record says about the Keyring. A record that may be of
+/// either form, which is what a reader holds, has a [`KeyringSelection`]: the
+/// Keyring segments the commit added and removed, or the one Keyring tuple of
+/// the whole-Keyring form (spec: FM-15). The whole-Keyring form alone names
+/// the one [`KeyringCommitment`] that holds the whole key table, and
+/// [`map_keyring`](Self::map_keyring) reads it as the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JournalRecord {
+pub struct JournalRecord<K = KeyringSelection> {
     generation: Generation,
     prev: Option<Generation>,
     master_key_epoch: MasterKeyEpoch,
-    keyring: KeyringCommitment,
+    keyring: K,
     next_commit_slot: Option<String>,
     snapshot_slot: Option<String>,
     additions: Vec<ContainerAddition>,
@@ -47,13 +57,36 @@ pub struct JournalRecord {
 }
 
 impl JournalRecord {
-    /// The checkpoint an Index stands at once this record is applied.
+    /// The checkpoint an Index standing on the live Keyring segments `before`
+    /// stands at once this record is applied (spec: CK-1, FM-15, KL-20).
     ///
     /// A Journal record is both a head and the last Journal generation applied
     /// to reach it, so the two generations coincide here; they diverge only at
     /// an epoch activation, whose Snapshot takes a head position without being
-    /// a Journal record (spec: CK-1, CP-6).
-    pub fn checkpoint(&self) -> IndexCheckpoint {
+    /// a Journal record (spec: CK-1, CP-6). The live segments are the ones
+    /// before it with the record's lists applied
+    /// ([`LiveKeyringSegments::after`]); the record at generation 0 is applied
+    /// to none.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveKeyringSegments::after`]'s, where the record's lists are not ones
+    /// a commit on `before` could have written.
+    pub fn checkpoint_after(&self, before: &LiveKeyringSegments) -> Result<IndexCheckpoint> {
+        Ok(IndexCheckpoint::at_head(
+            self.master_key_epoch,
+            self.generation,
+            self.next_commit_slot.clone(),
+            before.after(&self.keyring)?,
+        ))
+    }
+}
+
+impl JournalRecord<KeyringCommitment> {
+    /// The checkpoint an Index stands at once this record of the whole-Keyring
+    /// form is applied: its one Keyring tuple is the whole key table
+    /// (spec: CK-1, CP-6, FM-15).
+    pub fn checkpoint(&self) -> IndexCheckpoint<KeyringCommitment> {
         IndexCheckpoint::at_head(
             self.master_key_epoch,
             self.generation,
@@ -61,7 +94,9 @@ impl JournalRecord {
             self.keyring.clone(),
         )
     }
+}
 
+impl<K> JournalRecord<K> {
     /// The head-chain generation this record becomes on committing
     /// (spec: CP-2, FM-13).
     pub const fn generation(&self) -> Generation {
@@ -84,9 +119,29 @@ impl JournalRecord {
         self.master_key_epoch
     }
 
-    /// The exact Keyring replica set this commit selects (spec: CP-10, KL-3).
-    pub const fn keyring(&self) -> &KeyringCommitment {
+    /// The exact Keyring replica set this commit selects (spec: CP-10, KL-3),
+    /// or what it did to the live Keyring segments (spec: FM-15).
+    pub const fn keyring(&self) -> &K {
         &self.keyring
+    }
+
+    /// The same record, saying what `map` makes of its Keyring.
+    ///
+    /// For reading the whole-Keyring form as a record that may be of either:
+    /// `record.map_keyring(KeyringSelection::from)` (spec: FM-15).
+    pub fn map_keyring<L>(self, map: impl FnOnce(K) -> L) -> JournalRecord<L> {
+        JournalRecord {
+            generation: self.generation,
+            prev: self.prev,
+            master_key_epoch: self.master_key_epoch,
+            keyring: map(self.keyring),
+            next_commit_slot: self.next_commit_slot,
+            snapshot_slot: self.snapshot_slot,
+            additions: self.additions,
+            removals: self.removals,
+            renames: self.renames,
+            library_name: self.library_name,
+        }
     }
 
     /// The slot this record's own successor is committed into, as Storage's

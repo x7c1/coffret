@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffret_model::{ContainerId, EntryLocation, EntryNumber, JournalRecord};
+use coffret_model::{ContainerId, EntryLocation, EntryNumber, EntryPath, JournalRecord};
 
 use super::{insert_container, insert_entry, State};
 use crate::catalog_renames::{self, Named, RenamedEntry};
@@ -27,7 +27,17 @@ impl State {
         }
         // Removals leave first: a path may pass from a replaced Container to
         // its replacement within one record (spec: EP-6).
-        let checkpoint = record.checkpoint();
+        let before = self
+            .checkpoint
+            .as_ref()
+            .map(|at| at.keyring().clone())
+            .unwrap_or_default();
+        let checkpoint = record.checkpoint_after(&before).map_err(|cause| {
+            IndexError::KeyringSegmentsRefused {
+                generation: record.generation(),
+                cause,
+            }
+        })?;
         let added: BTreeSet<ContainerId> = record
             .additions()
             .iter()
@@ -42,6 +52,14 @@ impl State {
         }
         let removed = record.removals();
         let stood = self.standing_of(|entry| removed.contains(&entry.container_id));
+        // Every path whose Entry the record changes: the ones it removes,
+        // renames from and to, and adds (spec: FM-16).
+        let mut changed: BTreeSet<EntryPath> = self
+            .entries
+            .values()
+            .filter(|entry| removed.contains(&entry.container_id))
+            .map(|entry| entry.path().clone())
+            .collect();
         for removed in record.removals() {
             self.containers.remove(removed);
             self.entries
@@ -52,6 +70,8 @@ impl State {
         let renamed = self.check_renames(&record)?;
         for one in &renamed {
             self.entries.remove(one.from());
+            changed.insert(one.from().clone());
+            changed.insert(one.path.clone());
         }
         for one in &renamed {
             insert_entry(&mut self.entries, &self.containers, one.after())?;
@@ -62,9 +82,11 @@ impl State {
             let (container, located) = addition.into_locations();
             insert_container(&mut self.containers, container)?;
             for entry in located {
+                changed.insert(entry.path().clone());
                 insert_entry(&mut self.entries, &self.containers, entry)?;
             }
         }
+        self.mark_changed(&changed);
         self.carry_over(&stood, |entry| added.contains(&entry.container_id));
         // A record touches few rows, but a catalog in memory is a case's own,
         // so every row is brought in line rather than only the ones it
