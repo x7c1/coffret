@@ -66,7 +66,7 @@ pub struct FreezeOutcome {
     /// (spec: PK-17); [`FileAndFolder`] says why. Read the way
     /// [`surfaced`](Self::surfaced) is: a person is owed the news that nothing
     /// was frozen, which file stands in the way, and what to rename.
-    pub refused: Vec<FileAndFolder>,
+    pub file_and_folder: Vec<FileAndFolder>,
     /// The mappings whose local roots the device could not vouch for
     /// (spec: EP-12).
     ///

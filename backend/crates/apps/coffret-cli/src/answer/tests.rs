@@ -344,7 +344,7 @@ fn a_refused_freeze_answers_with_the_files_in_the_way() {
         packed_already: 0,
         mappings: 2,
         surfaced: Vec::new(),
-        refused: vec![FileAndFolder {
+        file_and_folder: vec![FileAndFolder {
             path: path("notes/x.pdf"),
             both: path("notes"),
             mapped: true,
@@ -377,7 +377,7 @@ fn a_refused_freeze_answers_with_the_files_in_the_way() {
                 "packed_already": 0,
                 "committed_head": null,
                 "mappings": 2,
-                "refused": 1,
+                "file_and_folder": 1,
             },
             "error": null,
             "findings": [{

@@ -18,7 +18,8 @@ use coffret_model::{ContainerId, EntryPath};
 /// Nor is a file whose addition would leave a path both a file and a folder:
 /// that is not one file the run passes over but the reason it packs nothing,
 /// and it travels in
-/// [`FreezeOutcome::refused`](super::FreezeOutcome::refused) (spec: EP-6).
+/// [`FreezeOutcome::file_and_folder`](super::FreezeOutcome::file_and_folder)
+/// (spec: EP-6).
 ///
 /// The Entry Path travels in the value because the caller is what decides what
 /// to do about it. It never travels into a diagnostic event.
