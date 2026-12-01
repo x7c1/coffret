@@ -235,7 +235,7 @@ fn a_set_missing_a_fixture_fails_before_anything_is_opened() {
     let mut manifest = read_manifest(&path);
     manifest
         .control_objects
-        .retain(|fixture| fixture.fixture != "index-snapshot");
+        .retain(|fixture| fixture.fixture != "index-snapshot-manifest");
     fs::write(
         &path,
         serde_json::to_string(&manifest).expect("it serializes"),
@@ -248,7 +248,7 @@ fn a_set_missing_a_fixture_fails_before_anything_is_opened() {
             error,
             Error::FixtureUnlisted {
                 kind: FixtureKind::ControlObject,
-                name: "index-snapshot",
+                name: "index-snapshot-manifest",
             }
         ),
         "{error:?}"

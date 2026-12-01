@@ -1,10 +1,9 @@
 use coffret_format::{
-    assemble_snapshot, decode_checkpoint, decode_control_object, decode_index_snapshot,
-    decode_journal_record, decode_keyring, decode_segmented_journal_record, decode_snapshot_piece,
-    keyring_set_digest, snapshot_piece_digest, DecodedCheckpoint, DecodedControlObject,
-    IndexSnapshotManifest, Purpose, PurposeKey,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_journal_record,
+    decode_keyring, decode_snapshot_piece, keyring_set_digest, snapshot_piece_digest,
+    DecodedControlObject, IndexSnapshotManifest, Purpose, PurposeKey,
 };
-use coffret_model::{ControlObjectKind, ControlObjectName, KeyTable, KeyringSelection, MasterKey};
+use coffret_model::{ControlObjectKind, ControlObjectName, KeyTable, MasterKey};
 
 use crate::fixture_set::FixtureReader;
 use crate::manifest::{check_cbor_map, ControlObjectFixture};
@@ -73,9 +72,7 @@ pub(super) fn check_control_object(
 /// manifest states outside the body — and it has to be, since a payload
 /// carrying its own digest would have the digest cover itself.
 ///
-/// A record and a Snapshot are read through the reader of both their forms,
-/// and one of the whole form through that form's own reader as well, so the exchange
-/// holds both readers to the forms each takes (spec: FM-15, FM-16). A piece's
+/// A piece's
 /// digest is not in its payload either: it is recomputed under the piece-name
 /// key and held against the name, as a replica's `set_digest` is
 /// (spec: FM-12, FM-16). What a piece holds against the range its manifest
@@ -87,23 +84,13 @@ fn check_payload_schema(
 ) -> Result<Option<IndexSnapshotManifest>> {
     match opened.kind {
         ControlObjectKind::Journal => {
-            let record = decode_segmented_journal_record(&opened.payload, opened.generation)
+            decode_journal_record(&opened.payload, opened.generation)
                 .map_err(Error::format(Step::ReadingJournalRecord))?;
-            if let KeyringSelection::Whole(_) = record.keyring() {
-                decode_journal_record(&opened.payload, opened.generation)
-                    .map_err(Error::format(Step::ReadingJournalRecord))?;
-            }
         }
         ControlObjectKind::IndexSnapshot | ControlObjectKind::ActivationSnapshot => {
-            match decode_checkpoint(&opened.payload, opened.kind, opened.generation)
-                .map_err(Error::format(Step::ReadingIndexSnapshot))?
-            {
-                DecodedCheckpoint::Whole(_) => {
-                    decode_index_snapshot(&opened.payload, opened.kind, opened.generation)
-                        .map_err(Error::format(Step::ReadingIndexSnapshot))?;
-                }
-                DecodedCheckpoint::Manifest(manifest) => return Ok(Some(manifest)),
-            }
+            let manifest = decode_checkpoint(&opened.payload, opened.kind, opened.generation)
+                .map_err(Error::format(Step::ReadingIndexSnapshot))?;
+            return Ok(Some(manifest));
         }
         ControlObjectKind::Keyring => {
             let key_table =

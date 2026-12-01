@@ -145,7 +145,7 @@ pub static SNAPSHOT_PIECE: MapFields = MapFields {
 
 /// The payload map of one piece of an Index Snapshot (spec: FM-16).
 ///
-/// Its `containers` and `entries` are the elements a whole Snapshot's are, an
+/// Its `containers` and `entries` are spelled as `index_snapshot`'s are, an
 /// Entry's `container` indexing this piece's own `containers`.
 pub static INDEX_SNAPSHOT_PIECE: MapFields = MapFields {
     map: "index_snapshot_piece",

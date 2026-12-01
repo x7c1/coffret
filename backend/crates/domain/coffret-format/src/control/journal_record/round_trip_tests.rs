@@ -16,8 +16,8 @@ use crate::control::testing::{
 use crate::control::ControlPayload;
 use crate::generations::generation;
 
-// FM-15: a record's fields come back as they went in — the Keyring tuple it
-// commits to, both slots it reserves, the Containers it added with their entry
+// FM-15: a record's fields come back as they went in — the Keyring segments it
+// adds, both slots it reserves, the Containers it added with their entry
 // tables, and the ones it removed.
 #[test]
 fn a_record_with_everything_round_trips() {
@@ -56,12 +56,12 @@ fn a_record_without_renames_writes_no_renames_field() {
     );
 }
 
-// FM-9, FM-15: `deposited_at` is must-understand, so every record names the
-// schema that carries it, 4, in `required_schema` — one renaming nothing, one
-// adding nothing and one naming the Library included — and reads back as it
-// went in.
+// FM-9, FM-15: the segments and `deposited_at` are must-understand, so every
+// record names the schema that carries them, 6, in `required_schema` — one
+// renaming nothing, one adding nothing and one naming the Library included —
+// and reads back as it went in.
 #[test]
-fn every_record_names_the_schema_deposit_times_need() {
+fn every_record_names_the_schema_its_segments_need() {
     for (record, generation_of) in [
         (record(), GENERATION),
         (renamed_record(), GENERATION),
@@ -75,7 +75,7 @@ fn every_record_names_the_schema_deposit_times_need() {
             .find(|(key, _)| key.as_text() == Some("required_schema"))
             .and_then(|(_, value)| value.as_integer())
             .map(|value| u64::try_from(value).expect("a schema is a u64"));
-        assert_eq!(required, Some(4));
+        assert_eq!(required, Some(6));
         let decoded = decode(&payload, generation(generation_of)).expect("the record reads");
         assert_eq!(decoded, record);
     }
@@ -198,7 +198,7 @@ fn unknown_fields_are_ignored() {
         map.push((Value::from(24u64), Value::from(1u64)));
     }
     // A newer writer would also have bumped `schema`.
-    *field(&mut fields, "schema") = Value::from(super::whole_keyring::SCHEMA + 1);
+    *field(&mut fields, "schema") = Value::from(super::SCHEMA + 1);
 
     let extended = with_body_map(
         payload.master_key_epoch,
@@ -362,9 +362,7 @@ fn every_key_on_the_wire_is_an_integer() {
 }
 
 /// `record`, naming the Library `books`.
-fn named(
-    record: coffret_model::JournalRecord<coffret_model::KeyringCommitment>,
-) -> coffret_model::JournalRecord<coffret_model::KeyringCommitment> {
+fn named(record: coffret_model::JournalRecord) -> coffret_model::JournalRecord {
     record.with_library_name(Some(
         coffret_model::LibraryName::parse("books").expect("a fixture's name is one"),
     ))
@@ -392,23 +390,6 @@ fn a_record_carries_the_library_name_where_it_gives_one() {
     assert_eq!(decoded.library_name(), None);
 }
 
-// FM-15: the name raises `schema` and not `required_schema`, so a record of
-// schema 4 — written before a record could carry one — still reads, as a
-// record that names nothing.
-#[test]
-fn a_record_of_the_schema_before_names_reads_as_one_naming_nothing() {
-    let payload = encode(&first_record()).expect("encoding succeeds");
-    let mut fields = body_map(&payload, &field_numbers::JOURNAL_RECORD);
-    *field(&mut fields, "schema") = Value::from(4u64);
-    let older = with_body_map(
-        payload.master_key_epoch,
-        fields,
-        &field_numbers::JOURNAL_RECORD,
-    );
-    let decoded = decode(&older, Generation::FIRST).expect("a schema-4 record reads");
-    assert_eq!(decoded, first_record());
-}
-
 // FM-15: a name a record carries is held to a name's own rules, so a record
 // naming the Library with nothing is refused rather than read.
 #[test]
@@ -427,38 +408,4 @@ fn a_record_naming_the_library_with_nothing_is_refused() {
             coffret_model::Error::InvalidLibraryName { .. }
         ))
     ));
-}
-
-// FM-15: a record of the whole-Keyring form still reads, through the reader of both
-// forms, as the one Keyring tuple it names — which the live segments read as
-// "the live segments are this one", the same live segments a record of the
-// segment form adding that one segment leaves.
-#[test]
-fn a_record_of_the_whole_keyring_form_reads_as_one_live_segment() {
-    use coffret_model::{KeyringSegmentChange, KeyringSelection, LiveKeyringSegments};
-
-    let record = first_record();
-    let payload = encode(&record).expect("encoding succeeds");
-    let read = super::decode_segmented(&payload, Generation::FIRST)
-        .expect("a record of the whole-Keyring form reads");
-    assert_eq!(
-        read,
-        record.clone().map_keyring(KeyringSelection::from),
-        "the record reads as the one tuple it names"
-    );
-
-    let tuple = record.keyring().clone();
-    let added = KeyringSelection::Segments(
-        KeyringSegmentChange::new(vec![tuple.clone()], Vec::new())
-            .expect("one segment is in order"),
-    );
-    let none = LiveKeyringSegments::default();
-    assert_eq!(
-        none.after(read.keyring()).expect("a whole tuple replaces"),
-        none.after(&added).expect("a first segment is added"),
-    );
-    assert_eq!(
-        none.after(read.keyring()).expect("a whole tuple replaces"),
-        LiveKeyringSegments::single(tuple)
-    );
 }

@@ -4,7 +4,7 @@ use super::*;
 use crate::entry_number::EntryNumber;
 use crate::error::{Error, Result};
 use crate::testing::{
-    container_id, container_summary, deposit_times, entry_path, generation, keyring_commitment,
+    container_id, container_summary, deposit_times, entry_path, generation, keyring_change,
     master_key_epoch, table,
 };
 
@@ -26,7 +26,7 @@ fn record(
         generation(number),
         prev.map(generation),
         master_key_epoch(),
-        keyring_commitment().into(),
+        keyring_change(),
         None,
         None,
         additions,
@@ -149,7 +149,7 @@ fn canonical_sorts_a_record_and_then_holds_to_the_same_rule() {
         generation(1),
         Some(generation(0)),
         master_key_epoch(),
-        keyring_commitment().into(),
+        keyring_change(),
         None,
         None,
         vec![addition(2), addition(1)],
@@ -166,11 +166,11 @@ fn canonical_sorts_a_record_and_then_holds_to_the_same_rule() {
     .expect("the same record, handed over sorted");
     assert_eq!(sorted, expected);
 
-    let duplicated = JournalRecord::<KeyringSelection>::canonical(
+    let duplicated = JournalRecord::<KeyringSegmentChange>::canonical(
         generation(1),
         Some(generation(0)),
         master_key_epoch(),
-        keyring_commitment().into(),
+        keyring_change(),
         None,
         None,
         Vec::new(),

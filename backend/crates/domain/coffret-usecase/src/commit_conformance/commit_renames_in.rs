@@ -1,5 +1,5 @@
 use coffret_format::{
-    encode_control_object, encode_segmented_journal_record, ControlEncodeRequest, PurposeKey,
+    encode_control_object, encode_journal_record, ControlEncodeRequest, PurposeKey,
 };
 use coffret_model::{
     ControlObjectKind, ControlObjectName, EntryRename, JournalRecord, KeyringSegmentChange,
@@ -68,7 +68,7 @@ pub(crate) async fn commit_renames_in(
         &name,
         ControlObjectKind::Journal,
         journal_key,
-        &encode_segmented_journal_record(&record).expect("a renaming record encodes"),
+        &encode_journal_record(&record).expect("a renaming record encodes"),
     ))
     .expect("sealing a Journal record must succeed");
     store

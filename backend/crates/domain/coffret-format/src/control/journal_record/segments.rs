@@ -1,6 +1,5 @@
-//! The segment form of a Journal record (schema 6): the Keyring segments the
-//! commit added and the ones it removed, in place of one Keyring tuple
-//! (spec: FM-15).
+//! What a Journal record says about the Keyring (spec: FM-15): the Keyring
+//! segments the commit added and the ones it removed.
 //!
 //! A segment is a Keyring generation holding the elements of the Containers one
 //! commit added (spec: FM-17), so a commit writes and reads back what it added
@@ -14,44 +13,32 @@
 //! — the one holding a Container whose envelope becomes a key-lost marker, or
 //! one that lost every replica — by a segment with the current elements.
 //!
-//! The reader here takes both forms. A record of the whole-Keyring form reads as the one
-//! Keyring tuple it names, which [`LiveKeyringSegments::after`] reads as "the
-//! live segments are this one", so the caller holds one value whichever form a
-//! record was written in.
-//!
-//! [`LiveKeyringSegments::after`]: coffret_model::LiveKeyringSegments::after
+//! The record's encoder and decoder are here, and spell everything but the
+//! Keyring through [`super::body`].
 
 use ciborium::Value;
-use coffret_model::{Generation, JournalRecord, KeyringSegmentChange, KeyringSelection};
+use coffret_model::{Generation, JournalRecord, KeyringSegmentChange};
 
-use super::body::{self, malformed, Schemas};
-use super::whole_keyring;
-use super::{KEYRING_ADDED, KEYRING_REMOVED};
+use super::body::{self, malformed};
+use super::{KEYRING_ADDED, KEYRING_REMOVED, REQUIRED_SCHEMA_WRITTEN, SCHEMA};
 use crate::control::cbor::{write_body, MapBuilder, SCHEMA_FIELD};
 use crate::control::{wire_keyring_segment, ControlPayload};
 use crate::error::{Error, Result};
 use crate::field_numbers;
 
-/// The schema this crate writes for a Journal record of the segment form, and
-/// the one this reader implements (spec: FM-15): 6, the first whose records
-/// carry `keyring_added` and `keyring_removed` in place of one Keyring tuple.
-pub(super) const SCHEMA: u64 = 6;
-
-/// What every record of the segment form names in `required_schema`: 6
-/// (spec: FM-9, FM-15).
+/// Serializes a Journal record to the payload a control object carries
+/// (spec: FM-15).
 ///
-/// The segments are must-understand: a reader that ignored them would hold no
-/// Keyring for the commit at all, and one of an earlier schema reads a single
-/// tuple the record does not carry. Naming 6 makes such a reader stop at the
-/// record as needing a newer build rather than refuse it as malformed.
-const REQUIRED_SCHEMA_WRITTEN: u64 = 6;
-
-/// Serializes a Journal record of the segment form to the payload a control
-/// object carries (spec: FM-15).
+/// The epoch comes off the record itself, so the payload the framing seals and
+/// the record it was made from cannot name two different Master Keys
+/// (spec: FM-13). The record's generation is the header's and appears nowhere
+/// in here.
 ///
-/// Everything but the Keyring is spelled as the whole-Keyring form spells it, and
 /// `keyring_added` and `keyring_removed` are both written, empty where the
-/// commit added or removed no segment, so one record has one encoding.
+/// commit added or removed no segment, so one record has one encoding. Every
+/// record names schema 6 in `required_schema`: the segments and `deposited_at`
+/// are must-understand (spec: FM-9, FM-15). `library_name` is written where the
+/// record carries a name and left out otherwise.
 pub fn encode(record: &JournalRecord<KeyringSegmentChange>) -> Result<ControlPayload> {
     let change = record.keyring();
     let mut map = MapBuilder::new();
@@ -84,38 +71,26 @@ pub fn encode(record: &JournalRecord<KeyringSegmentChange>) -> Result<ControlPay
     ))
 }
 
-/// Parses a Journal record of either form out of the payload a control object
-/// carried (spec: FM-15).
+/// Parses a Journal record out of the payload a control object carried
+/// (spec: FM-15).
 ///
-/// A record of schema 6 or above is the segment form: it carries
-/// `keyring_added` and `keyring_removed`, each in generation order, and names 6
-/// or above in `required_schema` — a lower one is malformed, since the segments
-/// are must-understand. A record of schema 4 or 5 is the whole-Keyring form, read as the
-/// one tuple it names, as
-/// [`decode_journal_record`](crate::decode_journal_record) reads it. Which form
-/// a record is follows from its `schema` alone, so a record carrying both
-/// spellings is read as its schema says and the other is ignored as any
-/// unknown field is (spec: FM-9).
+/// The record carries `keyring_added` and `keyring_removed`, each in generation
+/// order, and names 6 or above in `required_schema`. A record of a schema
+/// below 6 — one naming a single Keyring tuple in place of the segments — is a
+/// form this build no longer reads, and is refused as
+/// [`Error::UnsupportedJournalRecordSchema`] before anything else it holds is
+/// read.
 ///
-/// The rest is read as both forms spell it; what the record's segments do to the
-/// live ones before it is [`LiveKeyringSegments::after`]'s to say, since that
-/// depends on the state the record is applied to.
+/// What the record's segments do to the live ones before it is
+/// [`LiveKeyringSegments::after`]'s to say, since that depends on the state the
+/// record is applied to.
 ///
 /// [`LiveKeyringSegments::after`]: coffret_model::LiveKeyringSegments::after
 pub fn decode(
     payload: &ControlPayload,
     generation: Generation,
-) -> Result<JournalRecord<KeyringSelection>> {
-    body::read(payload, generation, SCHEMA, |fields, schemas| {
-        let Schemas { schema, required } = schemas;
-        if schema < SCHEMA {
-            return Ok(KeyringSelection::Whole(whole_keyring::read_tuple(fields)?));
-        }
-        if required < REQUIRED_SCHEMA_WRITTEN {
-            return Err(malformed(format!(
-                "a record of schema {schema} names {REQUIRED_SCHEMA_WRITTEN} or above as its required_schema, found {required}"
-            )));
-        }
+) -> Result<JournalRecord<KeyringSegmentChange>> {
+    body::read(payload, generation, |fields| {
         let added = fields
             .array(KEYRING_ADDED)?
             .iter()
@@ -126,9 +101,7 @@ pub fn decode(
             .iter()
             .map(removed_generation)
             .collect::<Result<Vec<_>>>()?;
-        Ok(KeyringSelection::Segments(
-            KeyringSegmentChange::new(added, removed).map_err(refused_order)?,
-        ))
+        KeyringSegmentChange::new(added, removed).map_err(refused_order)
     })
 }
 

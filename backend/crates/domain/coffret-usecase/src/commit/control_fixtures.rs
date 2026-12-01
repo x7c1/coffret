@@ -6,11 +6,13 @@
 //! plain one.
 
 use coffret_format::{
-    encode_control_object, keyring_set_digest, ControlEncodeRequest, ControlPayload,
+    encode_control_object, encode_index_snapshot_manifest, keyring_set_digest,
+    ControlEncodeRequest, ControlPayload, IndexSnapshotManifest,
 };
 use coffret_model::{
-    ControlObjectKind, ControlObjectName, Generation, JournalRecord, KeyTable, KeyringCommitment,
-    MasterKey, MasterKeyEpoch, ObjectRef,
+    ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint, JournalRecord, KeyTable,
+    KeyringCommitment, KeyringSegmentChange, LiveKeyringSegments, MasterKey, MasterKeyEpoch,
+    ObjectRef,
 };
 
 use crate::byte_stream::ByteStream;
@@ -33,18 +35,19 @@ pub(super) fn once() -> RetryPolicy {
 }
 
 /// The Master Key these Libraries work under.
-pub(super) fn control_keys() -> ControlKeys {
-    ControlKeys::derive(
-        &MasterKey::from_bytes([0x5a; MasterKey::BYTE_LEN]),
-        MasterKeyEpoch::FIRST,
-    )
+pub(super) fn master_key() -> MasterKey {
+    MasterKey::from_bytes([0x5a; MasterKey::BYTE_LEN])
 }
 
-/// The Keyring tuple every head in them names (spec: CP-10).
+/// The control keys of [`master_key`]'s first epoch.
+pub(super) fn control_keys() -> ControlKeys {
+    ControlKeys::derive(&master_key(), MasterKeyEpoch::FIRST)
+}
+
+/// The one Keyring segment every head in them stands on (spec: CP-10, KL-20).
 ///
-/// The same empty key table at every generation: no case here reads a Keyring,
-/// and a commitment that names one is all a record and a Snapshot have to
-/// carry.
+/// An empty key table: no case here reads a Keyring, and a segment that names
+/// one is all a record and a Snapshot have to carry.
 pub(super) fn commitment() -> KeyringCommitment {
     let digest = keyring_set_digest(&KeyTable::default()).expect("a key table always digests");
     KeyringCommitment::new(Generation::FIRST, 1, &digest)
@@ -55,19 +58,45 @@ pub(super) fn commitment() -> KeyringCommitment {
 ///
 /// Empty on purpose: what these cases are about is which objects a flow reads
 /// and in what order, and a record carrying Containers would only make the
-/// fixture longer.
-pub(super) fn record_at(head: Generation) -> JournalRecord<KeyringCommitment> {
+/// fixture longer. The first record adds the one segment [`commitment`] names,
+/// and every later one leaves the live segments as they are (spec: FM-15).
+pub(super) fn record_at(head: Generation) -> JournalRecord {
+    let keyring = if head == Generation::FIRST {
+        KeyringSegmentChange::new(vec![commitment()], Vec::new())
+            .expect("one segment is in generation order")
+    } else {
+        KeyringSegmentChange::default()
+    };
     JournalRecord::new(
         head,
         head.get().checked_sub(1).map(generation),
         MasterKeyEpoch::FIRST,
-        commitment(),
+        keyring,
         None,
         None,
         Vec::new(),
         Vec::new(),
     )
     .expect("a fixture holds a record succeeding the head one generation back")
+}
+
+/// The checkpoint an Index stands at once [`record_at`] `head` is applied.
+pub(super) fn checkpoint_at(head: Generation) -> IndexCheckpoint {
+    IndexCheckpoint::at_head(MasterKeyEpoch::FIRST, head, None, live())
+}
+
+/// The live Keyring segments every head stands on: the one [`commitment`]
+/// names.
+pub(super) fn live() -> LiveKeyringSegments {
+    LiveKeyringSegments::new(vec![commitment()]).expect("one segment is in generation order")
+}
+
+/// The manifest of a Snapshot of a Library of nothing, standing at
+/// `checkpoint`: no piece, since there is no Entry (spec: FM-16).
+pub(super) fn empty_snapshot(checkpoint: IndexCheckpoint) -> ControlPayload {
+    let manifest = IndexSnapshotManifest::new(checkpoint, Vec::new(), None)
+        .expect("a manifest of no pieces lists them in order");
+    encode_index_snapshot_manifest(&manifest).expect("an empty manifest encodes")
 }
 
 /// Seals one payload as the control object at `name` and stores it.

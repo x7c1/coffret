@@ -98,9 +98,7 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
     // Listed after the checkpoint stands, so the pieces this run wrote for it
     // are among them; and once, for the gate and the disposal alike.
     let pieces = PieceListing::read(store, &policy.retry).await?;
-    if let Some(manifest) = &manifest {
-        check_pieces(store, &policy.retry, keys, &pieces, &snapshot, manifest).await?;
-    }
+    check_pieces(store, &policy.retry, keys, &pieces, &snapshot, &manifest).await?;
 
     let covered_through = checkpoint.journal_generation();
     let mut outcome = PruneOutcome {
@@ -171,15 +169,7 @@ pub async fn prune_journal(request: PruneRequest<'_>) -> PruneResult<PruneOutcom
     // checkpoints: the Snapshot of the head has passed the gate, and a
     // catch-up starts from it whatever older objects are left (spec: CK-9).
     dispose_of_older_snapshots(store, &policy, &listing, head, &mut outcome).await;
-    dispose_of_unused_pieces(
-        store,
-        &policy,
-        &pieces,
-        head,
-        manifest.as_ref(),
-        &mut outcome,
-    )
-    .await;
+    dispose_of_unused_pieces(store, &policy, &pieces, head, &manifest, &mut outcome).await;
 
     finished(&outcome);
     Ok(outcome)

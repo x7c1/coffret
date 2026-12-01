@@ -10,7 +10,7 @@ use std::sync::Arc;
 use coffret_model::{
     CiphertextLenClaim, ContainerAddition, ContainerId, ContainerKind, ContainerSummary,
     ContentHash, DepositedAt, EntryExtent, EntryMetadata, Generation, JournalRecord,
-    KeyringCommitment, LibraryId, MasterKey, MasterKeyEpoch, Mtime,
+    KeyringCommitment, KeyringSegmentChange, LibraryId, MasterKey, MasterKeyEpoch, Mtime,
 };
 use coffret_usecase::{InMemoryIndex, InMemoryStore, Index, LibraryKeys};
 
@@ -106,9 +106,12 @@ fn record(seed: u8, kind: ContainerKind, paths: &[&str]) -> JournalRecord {
         seed.checked_sub(1)
             .map(|prev| generation_of(u64::from(prev))),
         MasterKeyEpoch::FIRST,
-        KeyringCommitment::new(generation, 3, "beef")
-            .expect("a lowercase hex digest and a non-zero count are a valid commitment")
-            .into(),
+        KeyringSegmentChange::new(
+            vec![KeyringCommitment::new(generation, 3, "beef")
+                .expect("a lowercase hex digest and a non-zero count are a valid commitment")],
+            Vec::new(),
+        )
+        .expect("one segment is in generation order"),
         None,
         None,
         vec![addition],

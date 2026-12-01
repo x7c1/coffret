@@ -23,9 +23,10 @@ use crate::master_key_epoch::MasterKeyEpoch;
 ///
 /// `K` is what the checkpoint says about the Keyring: the
 /// [`LiveKeyringSegments`] whose union is the key table, as a manifest and an
-/// Index name them (spec: FM-16, KL-20). A whole-form Snapshot names one
-/// [`KeyringCommitment`](crate::KeyringCommitment), the whole Keyring, which
-/// [`map_keyring`](Self::map_keyring) reads as the one live segment.
+/// Index name them (spec: FM-16, KL-20). A reader that holds the rest of a
+/// checkpoint apart from its segments — a catalog row, read before the rows
+/// that list them — holds `()` until [`map_keyring`](Self::map_keyring) puts
+/// them in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexCheckpoint<K = LiveKeyringSegments> {
     master_key_epoch: MasterKeyEpoch,
@@ -114,18 +115,13 @@ impl<K> IndexCheckpoint<K> {
         self.next_commit_slot.as_deref()
     }
 
-    /// The exact Keyring replica set the commit behind this head selected
-    /// (spec: CK-3, CP-10, KL-3), or the live segments whose union is the key
-    /// table (spec: FM-16).
+    /// The live Keyring segments whose union is the key table at this head
+    /// (spec: CK-3, FM-16, KL-20).
     pub const fn keyring(&self) -> &K {
         &self.keyring
     }
 
     /// The same checkpoint, saying what `map` makes of its Keyring.
-    ///
-    /// For reading the whole form as the segment form: one Keyring tuple is the
-    /// live segments [`LiveKeyringSegments::single`](crate::LiveKeyringSegments::single)
-    /// gives (spec: FM-16).
     pub fn map_keyring<L>(self, map: impl FnOnce(K) -> L) -> IndexCheckpoint<L> {
         IndexCheckpoint {
             master_key_epoch: self.master_key_epoch,
@@ -140,7 +136,7 @@ impl<K> IndexCheckpoint<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{generation, keyring_commitment, master_key_epoch};
+    use crate::testing::{generation, live_segments, master_key_epoch};
 
     /// The checkpoint standing at head `head` having applied Journal `journal`.
     fn checkpoint(head: u64, journal: u64) -> Result<IndexCheckpoint> {
@@ -149,7 +145,7 @@ mod tests {
             generation(head),
             generation(journal),
             None,
-            keyring_commitment().into(),
+            live_segments(),
         )
     }
 

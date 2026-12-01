@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
-use coffret_format::{
-    decode_checkpoint, decode_segmented_journal_record, DecodedCheckpoint, DecodedControlObject,
-};
+use coffret_format::{decode_checkpoint, decode_journal_record, DecodedControlObject};
 use coffret_model::{
     ControlObjectKind, ControlObjectName, Generation, JournalRecord, LiveKeyringSegments, Redacted,
     SnapshotContent,
@@ -118,8 +116,8 @@ struct Adoptable {
     object: ControlObjectName,
     /// The Library-wide content.
     content: SnapshotContent,
-    /// The pieces its manifest lists, or none for a whole Snapshot.
-    pieces: Option<Vec<KeptPiece>>,
+    /// The pieces its manifest lists.
+    pieces: Vec<KeptPiece>,
 }
 
 impl Reading<'_> {
@@ -219,8 +217,7 @@ pub(crate) async fn catch_up(
     let mut fetched = Held::default();
     let mut start = held;
     // Walked only once a manifest is met, so that a catch-up whose walk meets
-    // none — one that keeps its own Index, or adopts a whole Snapshot with no
-    // manifest above it — never lists the pieces.
+    // none — one that keeps its own Index — never lists the pieces.
     let mut pieces = None;
 
     for generation in listing.checkpoint_candidates() {
@@ -237,7 +234,6 @@ pub(crate) async fn catch_up(
         debug!(
             object = %adoptable.object,
             generation = generation.get(),
-            manifest = adoptable.pieces.is_some(),
             "adopting the newest checkpoint as the starting point",
         );
         adopt(index, generation, adoptable).await?;
@@ -272,10 +268,9 @@ pub(crate) async fn catch_up(
 /// Makes one checkpoint this catalog's starting point (spec: CK-9).
 ///
 /// The content replaces the catalog, and the pieces this device keeps are the
-/// ones the checkpoint is made of: a manifest's, with no range marked changed,
-/// so that the next checkpoint lists them again rather than writing them; and
-/// none for a whole Snapshot, which leaves every range changed, as an Index
-/// that never kept a list stands (spec: FM-16).
+/// ones the checkpoint is made of: its manifest's, with no range marked
+/// changed, so that the next checkpoint lists them again rather than writing
+/// them (spec: FM-16).
 ///
 /// The two are two Index operations, and a stop between them is safe: it
 /// leaves the list kept before with the restore's ranges marked changed,
@@ -293,9 +288,7 @@ async fn adopt(
     index
         .restore(adoptable.content.adopted_from_object(adoptable.object))
         .await?;
-    // A list of no pieces keeps none (spec: FM-16).
-    let pieces = adoptable.pieces.unwrap_or_default();
-    let list = KeptPieceList::new(generation, pieces)
+    let list = KeptPieceList::new(generation, adoptable.pieces)
         .expect("a manifest lists its pieces in path order, none later than itself");
     if !index.keep_pieces(list).await? {
         debug!(
@@ -314,12 +307,11 @@ async fn adopt(
 /// name is not a checkpoint — it is kept for the replay and the walk carries on
 /// downwards.
 ///
-/// Either form of Snapshot is a candidate: a whole one, and a manifest
-/// (spec: FM-16). A manifest is valid only with its pieces: each is read and
-/// held to the digest and the range the manifest gives it, and together they
-/// have to make one Snapshot ([`read_pieces`]). One whose pieces do not is
-/// stepped over like any candidate that does not open. A manifest may name
-/// several live Keyring segments, and is adopted with all of them
+/// A candidate is a manifest (spec: FM-16), and is valid only with its pieces:
+/// each is read and held to the digest and the range the manifest gives it, and
+/// together they have to make one Snapshot ([`read_pieces`]). One whose pieces
+/// do not is stepped over like any candidate that does not open. A manifest may
+/// name several live Keyring segments, and is adopted with all of them
 /// (spec: FM-16, KL-20).
 ///
 /// A candidate that does not open is skipped rather than reported: CK-9 takes
@@ -327,11 +319,10 @@ async fn adopt(
 /// still usable. A Storage failure is not a verdict about validity and is
 /// reported. Which of the two a refusal is, is [`skippable`]'s to say.
 ///
-/// A Snapshot of a schema before this build's opens and is not passed over: its
-/// Entries carry no deposit time, and neither do the older records an older
-/// checkpoint would leave to replay, so the catch-up stops there and the
-/// Library is refused rather than read with times made up (spec: FM-15,
-/// FM-16).
+/// A Snapshot of a schema below the manifest's — a whole-Library Snapshot, or
+/// one older still — opens and is not passed over: it is a form this build no
+/// longer reads, so the catch-up stops there, adopting nothing
+/// (spec: CK-9, FM-16).
 ///
 /// That skipping covers a candidate this device could not open at all. One that
 /// opens and then carries a payload no writer could have written — a Snapshot
@@ -378,45 +369,38 @@ async fn adoptable(
                 // the rule that a Snapshot checkpoints the head it is named for
                 // is held (spec: CK-10): a candidate that checkpoints another
                 // head is not one this device may start from.
-                let decoded = decode_checkpoint(&decoded.payload, decoded.kind, generation)
+                let manifest = decode_checkpoint(&decoded.payload, decoded.kind, generation)
                     .map_err(|error| CommitError::CorruptControlObject {
                         object: name.clone(),
                         fault: ControlObjectFault::Unopenable(error),
                     })?;
-                let (payload, listed) = match decoded {
-                    // A whole Snapshot's one Keyring tuple is the one live
-                    // segment it is read as (spec: FM-16).
-                    DecodedCheckpoint::Whole(payload) => (payload, None),
-                    DecodedCheckpoint::Manifest(manifest) => {
-                        if pieces.is_none() {
-                            *pieces = Some(PieceListing::read(reading.store, reading.retry).await?);
-                        }
-                        let pieces = pieces.as_ref().expect("the pieces were just listed");
-                        match read_pieces(
-                            reading.store,
-                            reading.retry,
-                            reading.keys,
-                            pieces,
-                            &manifest,
-                        )
-                        .await?
-                        {
-                            Ok(payload) => (payload, Some(kept_pieces(&manifest))),
-                            Err(defect) => {
-                                warn!(
-                                    object = %spelling,
-                                    reason = %defect.redacted(),
-                                    "skipping a checkpoint whose pieces do not make its Snapshot",
-                                );
-                                continue;
-                            }
-                        }
+                if pieces.is_none() {
+                    *pieces = Some(PieceListing::read(reading.store, reading.retry).await?);
+                }
+                let pieces = pieces.as_ref().expect("the pieces were just listed");
+                let payload = match read_pieces(
+                    reading.store,
+                    reading.retry,
+                    reading.keys,
+                    pieces,
+                    &manifest,
+                )
+                .await?
+                {
+                    Ok(payload) => payload,
+                    Err(defect) => {
+                        warn!(
+                            object = %spelling,
+                            reason = %defect.redacted(),
+                            "skipping a checkpoint whose pieces do not make its Snapshot",
+                        );
+                        continue;
                     }
                 };
                 return Ok(Some(Adoptable {
                     object: name,
                     content: payload.content,
-                    pieces: listed,
+                    pieces: kept_pieces(&manifest),
                 }));
             }
             // A head that is an ordinary commit: not a checkpoint, but exactly
@@ -534,7 +518,7 @@ async fn replay(
                     stepped_over += 1;
                     continue;
                 }
-                let record = decode_segmented_journal_record(&decoded.payload, generation)?;
+                let record = decode_journal_record(&decoded.payload, generation)?;
                 match replay_record(index, record).await? {
                     Replayed::Applied => replayed += 1,
                     Replayed::AlreadyApplied => stepped_over += 1,
@@ -609,10 +593,7 @@ pub(crate) async fn read_records(
             .ok_or(CommitError::MissingHead { generation })?;
         match decoded.kind {
             ControlObjectKind::Journal => {
-                records.push(decode_segmented_journal_record(
-                    &decoded.payload,
-                    generation,
-                )?);
+                records.push(decode_journal_record(&decoded.payload, generation)?);
             }
             ControlObjectKind::ActivationSnapshot => {
                 return Err(CommitError::EpochActivated { generation })
@@ -686,7 +667,7 @@ mod tests {
     use coffret_model::{
         CiphertextLenClaim, ContainerAddition, ContainerId, ContainerKind, ContainerSummary,
         ContentHash, DepositedAt, EntryExtent, EntryMetadata, EntryNumber, EntryPath, EntryRename,
-        MasterKeyEpoch, Mtime, ReplicaPosition,
+        KeyringSegmentChange, MasterKeyEpoch, Mtime, ReplicaPosition,
     };
 
     use super::*;
@@ -816,7 +797,8 @@ mod tests {
             Generation::FIRST,
             None,
             MasterKeyEpoch::FIRST,
-            commitment().into(),
+            KeyringSegmentChange::new(vec![commitment()], Vec::new())
+                .expect("one segment is in generation order"),
             None,
             None,
             vec![one_file(0x21, "inbox/a.jpg"), one_file(0x31, "inbox/b.jpg")],
@@ -832,7 +814,7 @@ mod tests {
             generation(number),
             Some(generation(number - 1)),
             MasterKeyEpoch::FIRST,
-            commitment().into(),
+            KeyringSegmentChange::default(),
             None,
             None,
             Vec::new(),

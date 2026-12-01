@@ -40,8 +40,9 @@ which it **removed**, and an [Index Snapshot](../index-snapshot/) lists the
 live ones. A commit replaces a segment by adding one and removing the other in
 the same record: that is how a Container's envelope becomes a key-lost marker,
 and how a segment that lost every replica is written again (spec: FM-15). A
-Keyring written before segments is one whole generation, and reads as one live
-segment; nothing has to split it.
+generation written before segments existed holds every Container of the
+Library at the time, and is a live segment like any other; nothing has to
+split it.
 
 ### Generations and replicas
 

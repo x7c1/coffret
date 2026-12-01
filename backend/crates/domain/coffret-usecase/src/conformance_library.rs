@@ -18,8 +18,8 @@
 use std::collections::BTreeMap;
 
 use coffret_format::{
-    decode, decode_control_object, decode_keyring, decode_segmented_journal_record,
-    unwrap_container_key, DecodedContainer, Purpose, PurposeKey,
+    decode, decode_control_object, decode_journal_record, decode_keyring, unwrap_container_key,
+    DecodedContainer, Purpose, PurposeKey,
 };
 use coffret_model::{
     ContainerId, ContainerKeyStatus, ControlObjectKind, ControlObjectName, Generation,
@@ -209,9 +209,9 @@ impl Library {
             )
         });
         assert_eq!(decoded.kind, ControlObjectKind::Journal);
-        decode_segmented_journal_record(&decoded.payload, decoded.generation).unwrap_or_else(
-            |error| panic!("{spelling:?} must decode as FM-15: {}", every_link(&error)),
-        )
+        decode_journal_record(&decoded.payload, decoded.generation).unwrap_or_else(|error| {
+            panic!("{spelling:?} must decode as FM-15: {}", every_link(&error))
+        })
     }
 }
 

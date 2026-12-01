@@ -140,7 +140,8 @@ mod tests {
 
     use coffret_model::{
         ContainerAddition, ContainerKind, ContainerSummary, ContentHash, DepositedAt,
-        EntryMetadata, JournalRecord, KeyringCommitment, MasterKeyEpoch, Mtime,
+        EntryMetadata, JournalRecord, KeyringCommitment, KeyringSegmentChange, MasterKeyEpoch,
+        Mtime,
     };
 
     use super::*;
@@ -207,9 +208,12 @@ mod tests {
             // A first commit succeeds the head the Library was created with.
             Some(generation(0)),
             MasterKeyEpoch::FIRST,
-            KeyringCommitment::new(generation(1), 3, "beef")
-                .expect("a lowercase hex digest and a non-zero count are a commitment")
-                .into(),
+            KeyringSegmentChange::new(
+                vec![KeyringCommitment::new(generation(1), 3, "beef")
+                    .expect("a lowercase hex digest and a non-zero count are a commitment")],
+                Vec::new(),
+            )
+            .expect("one segment is in generation order"),
             None,
             None,
             vec![

@@ -2,13 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_model::{
     ContainerKeyStatus, ContainerKind, Generation, IndexCheckpoint, KeyEnvelope, KeyTable,
-    KeyringElement, KeyringSegmentChange, KeyringSelection, LiveKeyringSegments, MasterKeyEpoch,
-    SnapshotContent,
+    KeyringElement, KeyringSegmentChange, LiveKeyringSegments, MasterKeyEpoch, SnapshotContent,
 };
 
 use crate::device_state::{CommittedEnvelopes, KeptEnvelope, VerifiedReplica};
 use crate::index::Index;
-use crate::index_conformance::fixtures::{addition, container_id, keyring, record, snapshot};
+use crate::index_conformance::fixtures::{addition, container_id, keyring, live, record, snapshot};
 use crate::index_conformance::index_under_test::IndexUnderTest;
 use crate::index_error::IndexError;
 use crate::provider_hash::ProviderHash;
@@ -28,7 +27,7 @@ fn table(elements: Vec<KeyringElement>) -> KeyTable {
 fn committed(number: u64, elements: Vec<KeyringElement>) -> CommittedEnvelopes {
     CommittedEnvelopes {
         master_key_epoch: MasterKeyEpoch::FIRST,
-        live: keyring(number).into(),
+        live: live(number),
         tables: vec![(
             Generation::new(number).expect("a fixture's generation is one"),
             table(elements),
@@ -240,7 +239,7 @@ pub async fn a_new_epoch_replaces_every_kept_envelope(fixture: &IndexUnderTest) 
                     rotated,
                     Generation::new(5).expect("a generation"),
                     None,
-                    keyring(5).into(),
+                    live(5),
                 ),
                 None,
                 vec![container],
@@ -276,7 +275,7 @@ pub async fn a_new_epoch_replaces_every_kept_envelope(fixture: &IndexUnderTest) 
     assert!(index
         .keep_envelopes(CommittedEnvelopes {
             master_key_epoch: rotated,
-            live: keyring(5).into(),
+            live: live(5),
             tables: vec![(
                 Generation::new(5).expect("a generation"),
                 table(vec![KeyringElement::envelope(container_id(1), envelope(8))]),
@@ -299,7 +298,7 @@ pub async fn a_new_epoch_replaces_every_kept_envelope(fixture: &IndexUnderTest) 
 
 /// The Journal record at `number` adding `additions` and the Keyring segments
 /// `added` (each the fixture's tuple at that generation) and removing the
-/// segments at `removed`, in the segment form (spec: FM-15).
+/// segments at `removed` (spec: FM-15).
 fn segment_record(
     number: u64,
     additions: Vec<coffret_model::ContainerAddition>,
@@ -319,7 +318,7 @@ fn segment_record(
         whole.generation(),
         whole.prev(),
         whole.master_key_epoch(),
-        KeyringSelection::Segments(change),
+        change,
         None,
         None,
         whole.into_additions(),

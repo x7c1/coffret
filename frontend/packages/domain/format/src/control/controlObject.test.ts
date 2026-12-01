@@ -762,8 +762,8 @@ describe('control-object ceilings', () => {
   });
 
   // FM-11, FM-16: a manifest is held to its own 16 MiB, below the ceiling its
-  // kinds take while the whole form is read, so every manifest this package
-  // writes is one a reader of manifests alone still takes. The pieces are named
+  // kinds take, so every manifest this package writes is one a reader holding
+  // the kinds to the manifest's ceiling still takes. The pieces are named
   // by long paths so that some eighty thousand of them pass the ceiling.
   it('refuses to write a manifest past the ceiling of a manifest', () => {
     const directory = 'd'.repeat(200);

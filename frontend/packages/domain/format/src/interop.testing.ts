@@ -72,17 +72,15 @@ export const REQUIRED_CONTAINERS = ['one-file', 'multi-entry', 'singleton-pack',
  *
  * The Journal record and the activation Snapshot are both stored under a `head-`
  * name (spec: FM-12), so a set that carries both is a set no implementation can
- * pass by reading a kind off a name. The first four are the whole forms, which a
- * reader still takes; the rest are the forms that replace them — a record of
- * the segment form, and a manifest with the two pieces it lists
- * (spec: FM-15, FM-16).
+ * pass by reading a kind off a name. The record adds and removes Keyring
+ * segments in one commit (spec: FM-15), the activation Snapshot is a manifest
+ * of no pieces, and the ordinary one a manifest with the two pieces it lists
+ * (spec: FM-16).
  */
 export const REQUIRED_CONTROL_OBJECTS = [
   'journal',
   'activation-snapshot',
   'keyring-replica',
-  'index-snapshot',
-  'journal-segmented',
   'index-snapshot-manifest',
   'index-snapshot-piece-first',
   'index-snapshot-piece-second',

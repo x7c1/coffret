@@ -11,7 +11,8 @@ pub struct Snapshot {
 }
 
 /// The manifest the kept pieces' list belongs to, and every piece it lists;
-/// where no list is kept (a whole Snapshot), the newest checkpoint alone.
+/// where no piece is kept (the manifest of a Library of no Entries), the newest
+/// checkpoint alone.
 pub fn current_snapshot(listing: &Listing, kept: &[Piece]) -> Result<Snapshot> {
     let generation = match kept.first() {
         Some(piece) => {
@@ -97,7 +98,7 @@ mod tests {
             }
         );
 
-        // No list kept: the newest checkpoint, whole.
+        // No piece kept: the newest checkpoint, a manifest of no pieces.
         assert_eq!(
             current_snapshot(&after, &[])
                 .expect("the Snapshot")

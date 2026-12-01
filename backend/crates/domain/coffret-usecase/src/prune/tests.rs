@@ -16,8 +16,8 @@ use std::ops::Range;
 
 use async_trait::async_trait;
 use coffret_format::{
-    encode_control_object, encode_index_snapshot, ControlEncodeRequest, IndexSnapshotPayload,
-    Purpose, PurposeKey,
+    encode_control_object, encode_index_snapshot_manifest, ControlEncodeRequest,
+    IndexSnapshotManifest, Purpose, PurposeKey, SnapshotActivation,
 };
 use coffret_model::{
     ContainerKind, ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint,
@@ -258,34 +258,14 @@ pub(super) async fn refused(
     }
 }
 
-/// `content` as a whole Snapshot carries it: its one live Keyring segment as
-/// the one Keyring tuple (spec: FM-16).
-pub(super) fn whole(content: SnapshotContent) -> SnapshotContent<KeyringCommitment> {
-    content.map_keyring(|live| {
-        let [segment] = live.segments() else {
-            panic!("a whole Snapshot names one live segment");
-        };
-        segment.clone()
-    })
-}
-
-/// Seals `content` as an ordinary Snapshot and stores it at `name`, as a
-/// writer other than the flow under test would.
+/// Seals `content` as an ordinary Snapshot — a manifest and its piece — and
+/// stores it at `name`, as a writer other than the flow under test would.
 pub(super) async fn store_snapshot(
     store: &dyn ObjectStore,
     name: &ControlObjectName,
     content: SnapshotContent,
 ) {
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(whole(content)))
-        .expect("a Snapshot of a real catalog encodes");
-    let object = encode_control_object(&ControlEncodeRequest::new(
-        name,
-        ControlObjectKind::IndexSnapshot,
-        &PurposeKey::derive(&master_key(), Purpose::ControlIndexSnapshot),
-        &payload,
-    ))
-    .expect("sealing a Snapshot under a real key must succeed");
-    put(store, &name.to_string(), object.bytes()).await;
+    crate::snapshot_fixtures::store_snapshot(store, &master_key(), name, content).await;
 }
 
 // CK-4, CK-6, CK-8, KL-18: every record at or before what the Snapshot applies
@@ -450,9 +430,22 @@ async fn an_activation_snapshot_in_a_head_position_stays() {
     // Over the record at head 1, which this catalog has already applied, so no
     // catch-up of it reads the object again.
     let name = ControlObjectName::head(generation(1));
-    let content = index.snapshot().await.expect("the catalog snapshots");
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(whole(content)))
-        .expect("a Snapshot of a real catalog encodes");
+    let standing = checkpoint(&index).await;
+    let activation = IndexSnapshotManifest::new(
+        IndexCheckpoint::at_head(
+            standing.master_key_epoch(),
+            generation(1),
+            None,
+            standing.keyring().clone(),
+        ),
+        Vec::new(),
+        Some(SnapshotActivation {
+            base_head_generation: generation(0),
+            activation_slot: None,
+        }),
+    )
+    .expect("a manifest of no pieces is in order");
+    let payload = encode_index_snapshot_manifest(&activation).expect("a manifest encodes");
     let object = encode_control_object(&ControlEncodeRequest::new(
         &name,
         ControlObjectKind::ActivationSnapshot,
@@ -488,14 +481,13 @@ async fn a_snapshot_recording_another_keyring_tuple_is_refused() {
     let [segment] = committed.segments() else {
         panic!("the catalog stands on one live segment");
     };
-    let other = LiveKeyringSegments::single(
-        KeyringCommitment::new(
-            segment.generation(),
-            segment.replica_count() + 1,
-            segment.set_digest(),
-        )
-        .expect("a real digest under another count is a commitment"),
-    );
+    let other = LiveKeyringSegments::new(vec![KeyringCommitment::new(
+        segment.generation(),
+        segment.replica_count() + 1,
+        segment.set_digest(),
+    )
+    .expect("a real digest under another count is a commitment")])
+    .expect("one segment is in generation order");
     let wrong = IndexCheckpoint::at_head(
         held.master_key_epoch(),
         held.head_generation(),

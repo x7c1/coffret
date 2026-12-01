@@ -27,6 +27,8 @@ use crate::generation::Generation;
 use crate::key_envelope::KeyEnvelope;
 use crate::keyring_commitment::KeyringCommitment;
 use crate::keyring_element::KeyringElement;
+use crate::keyring_segment_change::KeyringSegmentChange;
+use crate::live_keyring_segments::LiveKeyringSegments;
 use crate::master_key_epoch::MasterKeyEpoch;
 use crate::mtime::Mtime;
 
@@ -138,6 +140,20 @@ pub(crate) fn deposit_times(count: usize) -> Vec<DepositedAt> {
 pub(crate) fn keyring_commitment() -> KeyringCommitment {
     KeyringCommitment::new(generation(3), 2, &"ab".repeat(32))
         .unwrap_or_else(|error| panic!("a fixture holds a literal commitment: {error}"))
+}
+
+/// What a fixture's commit records about the Keyring: it added the one
+/// segment [`keyring_commitment`] names and removed none.
+pub(crate) fn keyring_change() -> KeyringSegmentChange {
+    KeyringSegmentChange::new(vec![keyring_commitment()], Vec::new())
+        .unwrap_or_else(|error| panic!("one segment is in generation order: {error}"))
+}
+
+/// The live Keyring segments a fixture's checkpoint stands on: the one
+/// [`keyring_commitment`] names.
+pub(crate) fn live_segments() -> LiveKeyringSegments {
+    LiveKeyringSegments::new(vec![keyring_commitment()])
+        .unwrap_or_else(|error| panic!("one segment is in generation order: {error}"))
 }
 
 /// The epoch a fixture's control state stands in.

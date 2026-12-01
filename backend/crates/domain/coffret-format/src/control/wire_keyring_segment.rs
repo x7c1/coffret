@@ -2,12 +2,10 @@
 //! Journal record's `keyring_added` and an Index Snapshot manifest's
 //! `keyring_segments` spell identically (spec: FM-15, FM-16).
 //!
-//! The tuple is a whole Keyring generation's, field for field — generation,
-//! replica count, and set digest, the digest as the lowercase hex text a
-//! replica's name carries it in (spec: FM-12) — because a segment is a Keyring
-//! generation like any other (spec: FM-17). Only the field names lose the
-//! `keyring_` prefix a record's single tuple carries, since inside an element of
-//! a list of segments there is nothing else they could be about.
+//! The tuple is a Keyring generation's adoption tuple — generation, replica
+//! count, and set digest, the digest as the lowercase hex text a replica's name
+//! carries it in (spec: FM-12) — because a segment is a Keyring generation like
+//! any other (spec: FM-17).
 
 use ciborium::Value;
 use coffret_model::KeyringCommitment;
@@ -32,7 +30,7 @@ pub(super) fn to_value(segment: &KeyringCommitment) -> Value {
 ///
 /// A field of the wrong shape is the malformed payload of whichever schema
 /// `fields` reads; a count of zero or a digest that is not lowercase hex is the
-/// model's refusal, as it is for a record's single tuple.
+/// model's refusal.
 pub(super) fn from_fields(fields: &Fields<'_>) -> Result<KeyringCommitment> {
     Ok(KeyringCommitment::new(
         fields.generation(GENERATION)?,

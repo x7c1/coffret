@@ -25,19 +25,15 @@ import {
   decodeContainer,
   decodeCheckpoint,
   decodeControlObject,
-  decodeIndexSnapshot,
   decodeJournalRecord,
   decodeKeyring,
   decodeRecoveryCode,
-  decodeSegmentedJournalRecord,
   decodeSnapshotPiece,
   encodeContainer,
   encodeControlObject,
-  encodeIndexSnapshot,
   encodeIndexSnapshotManifest,
   encodeJournalRecord,
   encodeKeyring,
-  encodeSegmentedJournalRecord,
   encodeSnapshotPiece,
   formatControlObjectName,
   indexSnapshotPieceName,
@@ -227,10 +223,7 @@ describe.skipIf(INPUT === undefined || OUTPUT === undefined)('format interoperab
       const where = `${manifest.producer}/${fixture.fixture}`;
       const opened = openControlObject(reader, manifest.masterKey, fixture);
       const decoded = decodeCheckpoint(opened.payload, fixture.kind);
-      if (decoded.form !== 'manifest') {
-        continue;
-      }
-      expect(() => readPieces(reader, manifest, decoded.manifest), where).not.toThrow();
+      expect(() => readPieces(reader, manifest, decoded), where).not.toThrow();
     }
   });
 
@@ -504,20 +497,12 @@ function readPayloadSchema(
   payload: ControlPayload,
 ): void {
   switch (fixture.kind) {
-    case 'journal': {
-      // Through the reader of both forms, and one of the whole-Keyring form
-      // through that form's own reader too (spec: FM-15).
-      const record = decodeSegmentedJournalRecord(payload, fixture.generation);
-      if (record.keyring.form === 'whole') {
-        decodeJournalRecord(payload, fixture.generation);
-      }
+    case 'journal':
+      decodeJournalRecord(payload, fixture.generation);
       break;
-    }
     case 'index-snapshot':
     case 'activation-snapshot':
-      if (decodeCheckpoint(payload, fixture.kind).form === 'whole') {
-        decodeIndexSnapshot(payload, fixture.kind);
-      }
+      decodeCheckpoint(payload, fixture.kind);
       break;
     case 'keyring': {
       const stated = parseControlObjectName(fixture.objectName).setDigest;
@@ -645,24 +630,16 @@ function rewritePayload(
     PurposeKey.derive(masterKey, purposeOfControlObject(fixture.kind)),
   );
   switch (fixture.kind) {
-    case 'journal': {
-      // Each form travels back in the form it came in (spec: FM-15).
-      const record = decodeSegmentedJournalRecord(opened.payload, fixture.generation);
-      return record.keyring.form === 'whole'
-        ? encodeJournalRecord({ ...record, keyring: record.keyring.commitment })
-        : encodeSegmentedJournalRecord({ ...record, keyring: record.keyring.change });
-    }
+    case 'journal':
+      return encodeJournalRecord(decodeJournalRecord(opened.payload, fixture.generation));
     case 'index-snapshot':
     case 'activation-snapshot': {
       const decoded = decodeCheckpoint(opened.payload, fixture.kind);
-      if (decoded.form === 'whole') {
-        return encodeIndexSnapshot(decoded.snapshot);
-      }
       // The pieces it lists were named afresh under this side's key, so it
       // lists them by their new names (spec: FM-12, FM-16).
       return encodeIndexSnapshotManifest({
-        ...decoded.manifest,
-        pieces: decoded.manifest.pieces.map((piece) => ({
+        ...decoded,
+        pieces: decoded.pieces.map((piece) => ({
           ...piece,
           digest: pieceDigests.get(piece.digest) ?? piece.digest,
         })),

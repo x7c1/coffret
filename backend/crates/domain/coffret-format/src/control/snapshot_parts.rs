@@ -1,13 +1,11 @@
-//! What every form of Index Snapshot spells alike (spec: FM-16): the fields of
+//! What the parts of an Index Snapshot spell alike (spec: FM-16): the fields of
 //! the checkpoint beside the Keyring, the activation fields, and the
-//! `containers` and `entries` arrays — which a whole Snapshot carries for the
-//! whole Library and a piece carries for its range, an Entry's `container`
-//! indexing the `containers` of the object it is in.
+//! `containers` and `entries` arrays a piece carries for its range, an Entry's
+//! `container` indexing the `containers` of the piece it is in.
 //!
-//! The whole form ([`super::index_snapshot`]), the manifest
-//! ([`super::snapshot_manifest`]), and the piece ([`super::snapshot_piece`])
-//! each read and write their own map through these, so the rules they share
-//! are stated once and the whole form can go without taking any of them along.
+//! The manifest ([`super::snapshot_manifest`]) and the piece
+//! ([`super::snapshot_piece`]) each read and write their own map through these,
+//! so the rules they share are stated once.
 
 use std::collections::BTreeMap;
 

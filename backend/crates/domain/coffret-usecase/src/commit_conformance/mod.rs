@@ -134,7 +134,6 @@ mod library;
 pub(crate) mod pieces;
 pub use pieces::{
     a_checkpoint_writes_only_the_pieces_whose_ranges_changed,
-    a_library_checkpointed_whole_moves_to_manifests,
     a_missing_piece_is_written_again_under_its_name,
 };
 
@@ -343,7 +342,6 @@ macro_rules! commit_conformance {
             no_checkpoint_is_written_below_the_threshold,
             a_snapshot_slot_taken_by_a_sibling_converges,
             a_checkpoint_writes_only_the_pieces_whose_ranges_changed,
-            a_library_checkpointed_whole_moves_to_manifests,
             a_missing_piece_is_written_again_under_its_name,
             a_commit_is_seen_part_way_in_the_objects_it_stores,
             a_commit_that_rebases_counts_again_from_nothing,

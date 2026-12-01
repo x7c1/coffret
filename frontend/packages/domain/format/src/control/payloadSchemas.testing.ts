@@ -20,13 +20,17 @@ import { MasterKeyEpoch } from '../model/masterKeyEpoch.js';
 import type { ContainerSummary } from '../model/containerSummary.js';
 import type { EntryLocation } from '../model/entryLocation.js';
 import type { EntryMetadata } from '../model/entry.js';
-import type { IndexCheckpoint, KeyringCommitment } from '../model/indexCheckpoint.js';
-import type { ContainerAddition, JournalRecord } from '../model/journalRecord.js';
+import type { KeyringCommitment } from '../model/indexCheckpoint.js';
+import type {
+  ContainerAddition,
+  JournalRecord,
+  KeyringSegmentChange,
+} from '../model/journalRecord.js';
 import type { KeyTable } from '../model/keyTable.js';
 import type { ContainerKind } from '../model/kinds.js';
-import type { SnapshotContent } from '../model/snapshotContent.js';
 import type { ControlPayload } from './payload.js';
-import type { IndexSnapshotPayload } from './indexSnapshot.js';
+import type { IndexSnapshotManifest } from './indexSnapshotManifest.js';
+import type { SnapshotPiece } from './snapshotPiece.js';
 
 /** The epoch every payload these helpers build was written under. */
 export const EPOCH = MasterKeyEpoch.of(2n);
@@ -91,14 +95,14 @@ export function keyring(generation: bigint): KeyringCommitment {
   return { generation: Generation.of(generation), replicaCount: 3, setDigest: 'beef' };
 }
 
-/** The checkpoint an Index stands at once the head at `generation` is applied. */
-export function checkpoint(generation: bigint): IndexCheckpoint {
+/**
+ * What a commit that added the segments at `added` and removed those at
+ * `removed` records about the Keyring (spec: FM-15).
+ */
+export function keyringChange(added: bigint[], removed: bigint[]): KeyringSegmentChange {
   return {
-    masterKeyEpoch: EPOCH,
-    headGeneration: Generation.of(generation),
-    journalGeneration: Generation.of(generation),
-    nextCommitSlot: `minted-${generation}`,
-    keyring: keyring(generation),
+    added: added.map(keyring),
+    removed: removed.map((generation) => Generation.of(generation)),
   };
 }
 
@@ -156,7 +160,8 @@ export function record(): JournalRecord {
     generation: GENERATION,
     prev: Generation.of(GENERATION.value - 1n),
     masterKeyEpoch: EPOCH,
-    keyring: keyring(4n),
+    // A segment replaced and the batch's own added, in one commit.
+    keyring: keyringChange([5n, 6n], [2n, 3n]),
     nextCommitSlot: 'minted-head-8',
     snapshotSlot: 'minted-idx-7',
     additions: [addition(0x40, 'pack'), addition(0x21, 'one-file')],
@@ -195,7 +200,7 @@ export function firstRecord(): JournalRecord {
   return {
     generation: Generation.FIRST,
     masterKeyEpoch: EPOCH,
-    keyring: keyring(0n),
+    keyring: keyringChange([0n], []),
     additions: [addition(0x40, 'pack')],
     removals: [],
     renames: [],
@@ -244,17 +249,17 @@ export function pinnedKeyTable(): KeyTable {
 }
 
 /**
- * The Entry Path the sample Snapshot's first Entry was written at, before
+ * The Entry Path the sample piece's first Entry was written at, before
  * whatever moved it to the path it holds now.
  */
 export const CAPTURED_PATH = 'imports/a.jpg';
 
 /**
- * A Library of three Containers whose Entries interleave across them.
+ * A piece of three Containers whose Entries interleave across them.
  *
  * Interleaving is the point: `entries` is in Entry Path order across the whole
- * Library (spec: EP-3), not grouped by Container, so a case comparing the
- * encoded order to the order the content was handed over in has something to
+ * range (spec: EP-3), not grouped by Container, so a case comparing the
+ * encoded order to the order the piece was handed over in has something to
  * catch.
  *
  * One Entry's file had a birth time when its Container was written and the rest
@@ -262,12 +267,11 @@ export const CAPTURED_PATH = 'imports/a.jpg';
  * same Entry carries a captured path apart from its current one, as a renamed
  * Entry would, and the rest carry their current one.
  */
-export function content(): SnapshotContent {
+export function piece(): SnapshotPiece {
   const born = located(0x40, 0, 'albums/spring/a.jpg', 0n, 100n);
   born.entry.btimeSeconds = BORN;
   born.entry.capturedPath = CAPTURED_PATH;
   return {
-    checkpoint: checkpoint(GENERATION.value),
     containers: [summary(0x40, 'pack'), summary(0x21, 'one-file'), summary(0x33, 'pack')],
     entries: [
       located(0x33, 0, 'photos/2019/b.jpg', 0n, 90n),
@@ -275,22 +279,6 @@ export function content(): SnapshotContent {
       located(0x21, 0, 'books/atlas/page-001.png', 0n, 200n),
       located(0x40, 1, 'photos/2019/a.jpg', 100n, 80n),
     ],
-  };
-}
-
-/** The ordinary checkpoint of that head (spec: CK-10). */
-export function ordinary(): IndexSnapshotPayload {
-  return { content: content() };
-}
-
-/** The Snapshot that activated this epoch, at the head it took (spec: MR-2). */
-export function activating(): IndexSnapshotPayload {
-  return {
-    content: content(),
-    activation: {
-      baseHeadGeneration: Generation.of(GENERATION.value - 1n),
-      activationSlot: 'minted-head-7',
-    },
   };
 }
 
@@ -311,21 +299,82 @@ export function located(
 }
 
 /**
- * The content as the encoder puts it on the wire (spec: FM-16).
+ * The piece as the encoder puts it on the wire (spec: FM-16).
  *
  * The sample's paths are ASCII, where `<` and the UTF-8 byte order EP-3 calls
  * for agree; the case that covers a path they disagree on computes its own
  * expectation from the bytes rather than from this.
  */
-export function canonical(source: SnapshotContent): SnapshotContent {
+export function canonical(source: SnapshotPiece): SnapshotPiece {
   return {
-    checkpoint: source.checkpoint,
     containers: [...source.containers].sort((left, right) =>
       left.id.toHex() < right.id.toHex() ? -1 : 1,
     ),
     entries: [...source.entries].sort((left, right) =>
       left.entry.path < right.entry.path ? -1 : 1,
     ),
+  };
+}
+
+/**
+ * The ordinary manifest of the head at {@link GENERATION} (spec: CK-10,
+ * FM-16): two live Keyring segments, handed over out of generation order, and
+ * two pieces, out of path order, the first written by an earlier checkpoint.
+ */
+export function manifest(): IndexSnapshotManifest {
+  return {
+    checkpoint: {
+      masterKeyEpoch: EPOCH,
+      headGeneration: GENERATION,
+      journalGeneration: GENERATION,
+      nextCommitSlot: `minted-${GENERATION.value}`,
+      keyringSegments: [keyring(5n), keyring(3n)],
+    },
+    pieces: [
+      {
+        firstPath: 'photos/2019/a.jpg',
+        generation: GENERATION,
+        digest: 'b'.repeat(64),
+        entryCount: 2n,
+      },
+      {
+        firstPath: 'albums/spring/a.jpg',
+        generation: Generation.of(GENERATION.value - 2n),
+        digest: 'a'.repeat(64),
+        entryCount: 3n,
+      },
+    ],
+  };
+}
+
+/**
+ * The manifest of the Snapshot that activated this epoch, at the head it took
+ * (spec: MR-2): its pieces are all written at that head, as a rotation writes
+ * them (spec: FM-13).
+ */
+export function activating(): IndexSnapshotManifest {
+  const source = manifest();
+  return {
+    ...source,
+    pieces: source.pieces.map((reference) => ({ ...reference, generation: GENERATION })),
+    activation: {
+      baseHeadGeneration: Generation.of(GENERATION.value - 1n),
+      activationSlot: 'minted-head-7',
+    },
+  };
+}
+
+/** The manifest as the encoder puts it on the wire: segments and pieces in order. */
+export function canonicalManifest(source: IndexSnapshotManifest): IndexSnapshotManifest {
+  return {
+    ...source,
+    checkpoint: {
+      ...source.checkpoint,
+      keyringSegments: [...source.checkpoint.keyringSegments].sort((left, right) =>
+        left.generation.value < right.generation.value ? -1 : 1,
+      ),
+    },
+    pieces: [...source.pieces].sort((left, right) => (left.firstPath < right.firstPath ? -1 : 1)),
   };
 }
 

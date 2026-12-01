@@ -167,7 +167,11 @@ impl fmt::Display for Error {
                 malformed(f, "malformed Journal record payload", detail)
             }
             Self::UnsupportedJournalRecordSchema { schema } => {
-                write!(f, "unsupported Journal record payload schema {schema}")
+                write!(
+                    f,
+                    "unsupported Journal record payload schema {schema}: a form this build no \
+                     longer reads"
+                )
             }
             Self::JournalRecordNeedsNewerBuild {
                 generation,
@@ -193,7 +197,11 @@ impl fmt::Display for Error {
                 malformed(f, "malformed Index Snapshot payload", detail)
             }
             Self::UnsupportedIndexSnapshotSchema { schema } => {
-                write!(f, "unsupported Index Snapshot payload schema {schema}")
+                write!(
+                    f,
+                    "unsupported Index Snapshot payload schema {schema}: a form this build no \
+                     longer reads"
+                )
             }
             Self::MalformedKeyringReplica { detail } => {
                 malformed(f, "malformed Keyring replica payload", detail)

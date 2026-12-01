@@ -11,12 +11,11 @@
 //! two Recovery Codes a Master Key leaves a device in.
 //!
 //! Every control object carries the payload its own schema defines: a Journal
-//! record with additions, their entry tables, and a removal (spec: FM-15), both
-//! Index Snapshot kinds (spec: FM-16), and a Keyring replica whose key table
-//! holds envelopes and a key-lost marker (spec: FM-17). Beside the whole forms of
-//! the record and the Snapshot travel the forms that replace them: a record
-//! adding and removing Keyring segments, and a manifest with its two pieces
-//! (spec: FM-15, FM-16). Their arrays are built
+//! record with additions, their entry tables, a removal, and Keyring segments
+//! added and removed (spec: FM-15), both Index Snapshot kinds as manifests, the
+//! ordinary one with its two pieces (spec: FM-16), and a Keyring replica whose
+//! key table holds envelopes and a key-lost marker (spec: FM-17). Their arrays
+//! are built
 //! out of the canonical order on purpose, so a set whose writer left the order
 //! alone fails the exchange.
 //!
@@ -28,9 +27,8 @@
 use std::path::Path;
 
 use coffret_format::{
-    encode_index_snapshot, encode_index_snapshot_manifest, encode_journal_record, encode_keyring,
-    encode_segmented_journal_record, encode_snapshot_piece, generate_master_key,
-    snapshot_piece_digest, ChunkSize, PieceReference, Purpose, PurposeKey,
+    encode_index_snapshot_manifest, encode_journal_record, encode_keyring, encode_snapshot_piece,
+    generate_master_key, snapshot_piece_digest, ChunkSize, PieceReference, Purpose, PurposeKey,
 };
 use coffret_model::{
     ContainerKind, ControlObjectKind, ControlObjectName, MasterKeyEpoch, ReplicaPosition,
@@ -38,8 +36,8 @@ use coffret_model::{
 
 use crate::fixture_set::FixtureWriter;
 use crate::manifest::{
-    index_snapshot_fields, journal_record_fields, keyring_fields, segmented_journal_record_fields,
-    snapshot_manifest_fields, snapshot_piece_fields, Manifest, SCHEMA,
+    journal_record_fields, keyring_fields, snapshot_manifest_fields, snapshot_piece_fields,
+    Manifest, SCHEMA,
 };
 use crate::{hex, Error, FixtureKind, Result, Step};
 
@@ -51,9 +49,8 @@ use generations::generation;
 
 mod control_payloads;
 use control_payloads::{
-    activation_snapshot, journal_record, key_table, ordinary_snapshot, segmented_journal_record,
-    set_digest, snapshot_manifest, snapshot_pieces, ACTIVATION_GENERATION, FIRST_PIECE_GENERATION,
-    JOURNAL_GENERATION, MANIFEST_GENERATION, SEGMENTED_JOURNAL_GENERATION, SNAPSHOT_GENERATION,
+    activation_snapshot, journal_record, key_table, set_digest, snapshot_manifest, snapshot_pieces,
+    ACTIVATION_GENERATION, FIRST_PIECE_GENERATION, JOURNAL_GENERATION, MANIFEST_GENERATION,
 };
 
 mod entry_plan;
@@ -178,7 +175,8 @@ pub fn generate(out: &Path) -> Result<()> {
 
     // A link in the control-head chain, under the kind-neutral name the whole
     // chain shares (spec: FM-12), carrying what a commit records: additions
-    // with their entry tables, and a removal (spec: FM-15).
+    // with their entry tables, a removal, renames, and the Keyring segments it
+    // added and removed (spec: FM-15).
     let record = journal_record();
     let journal = write_control_object(
         &writer,
@@ -193,8 +191,8 @@ pub fn generate(out: &Path) -> Result<()> {
     // activated this set's epoch, at the head generation it took. An
     // implementation that read the kind off the name rather than off the
     // authenticated header would open this one as a Journal record, or refuse
-    // it, so both chain kinds travel. It carries the two fields an ordinary
-    // Snapshot may not (spec: FM-16, MR-2).
+    // it, so both chain kinds travel. It is a manifest carrying the two fields
+    // an ordinary Snapshot may not (spec: FM-16, MR-2).
     let activating = activation_snapshot();
     let activation_snapshot = write_control_object(
         &writer,
@@ -202,8 +200,11 @@ pub fn generate(out: &Path) -> Result<()> {
         &master_key,
         &ControlObjectName::head(generation(ACTIVATION_GENERATION)),
         ControlObjectKind::ActivationSnapshot,
-        &payload("activation-snapshot", encode_index_snapshot(&activating))?,
-        index_snapshot_fields(&activating),
+        &payload(
+            "activation-snapshot",
+            encode_index_snapshot_manifest(&activating),
+        )?,
+        snapshot_manifest_fields(&activating),
     )?;
     // A replica that is not the only one of its set: the replica position rides
     // in the authenticated header as well as in the name. Its payload is the
@@ -230,38 +231,6 @@ pub fn generate(out: &Path) -> Result<()> {
             ),
         )?,
         keyring_fields(&key_table),
-    )?;
-    // The ordinary checkpoint of one head, carrying the whole Library's Index
-    // (spec: FM-16): several Containers, and Entries in Entry Path order across
-    // all of them rather than grouped by Container. It carries that head's
-    // generation under the `idx-` name only checkpoints take
-    // (spec: CK-10, FM-12) — a name form the chain above never uses.
-    let ordinary = ordinary_snapshot();
-    let index_snapshot = write_control_object(
-        &writer,
-        "index-snapshot",
-        &master_key,
-        &ControlObjectName::index_snapshot(generation(SNAPSHOT_GENERATION)),
-        ControlObjectKind::IndexSnapshot,
-        &payload("index-snapshot", encode_index_snapshot(&ordinary))?,
-        index_snapshot_fields(&ordinary),
-    )?;
-
-    // The forms that replace the two above (spec: FM-15, FM-16). A record of
-    // the segment form, adding two Keyring segments and removing two in one
-    // commit, under the head chain's name like any record.
-    let segmented = segmented_journal_record();
-    let journal_segmented = write_control_object(
-        &writer,
-        "journal-segmented",
-        &master_key,
-        &ControlObjectName::head(generation(SEGMENTED_JOURNAL_GENERATION)),
-        ControlObjectKind::Journal,
-        &payload(
-            "journal-segmented",
-            encode_segmented_journal_record(&segmented),
-        )?,
-        segmented_journal_record_fields(&segmented),
     )?;
     // The two pieces of a Snapshot, written before the manifest that lists
     // them, each under the name its first checkpoint's generation and the
@@ -308,8 +277,9 @@ pub fn generate(out: &Path) -> Result<()> {
         )?);
         references.push(reference);
     }
-    // The manifest that lists them, under the `idx-` name of the head it
-    // checkpoints, with two live Keyring segments in place of one tuple.
+    // The manifest that lists them, under the `idx-` name only checkpoints
+    // take (spec: CK-10, FM-12) — a name form the chain above never uses —
+    // with two live Keyring segments.
     let manifest = snapshot_manifest(references);
     let index_snapshot_manifest = write_control_object(
         &writer,
@@ -338,8 +308,6 @@ pub fn generate(out: &Path) -> Result<()> {
             journal,
             activation_snapshot,
             keyring_replica,
-            index_snapshot,
-            journal_segmented,
             index_snapshot_manifest,
         ]
         .into_iter()

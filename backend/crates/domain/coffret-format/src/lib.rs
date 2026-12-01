@@ -17,7 +17,8 @@
 //!
 //! What rides inside that message is the kind's own schema:
 //! [`encode_journal_record`] writes what a commit records (spec: FM-15),
-//! [`encode_index_snapshot`] writes the Index of a whole Library (spec: FM-16),
+//! [`encode_index_snapshot_manifest`] and [`encode_snapshot_piece`] write the
+//! Index of a whole Library as a manifest and its pieces (spec: FM-16),
 //! and [`encode_keyring`] writes the key table every replica of a Keyring
 //! generation carries (spec: FM-17), each producing the [`ControlPayload`] the
 //! framing seals. [`keyring_set_digest`] is the one value a payload does not
@@ -143,14 +144,12 @@ pub use container_writer::ContainerWriter;
 
 mod control;
 pub use control::{
-    assemble_snapshot, decode_checkpoint, decode_control_object, decode_index_snapshot,
-    decode_journal_record, decode_keyring, decode_segmented_journal_record, decode_snapshot_piece,
-    encode_control_object, encode_index_snapshot, encode_index_snapshot_manifest,
-    encode_journal_record, encode_keyring, encode_segmented_journal_record, encode_snapshot_piece,
-    keyring_set_digest, max_control_object_len, max_control_object_len_at, snapshot_piece_digest,
-    ControlEncodeRequest, ControlHeader, ControlPayload, DecodedCheckpoint, DecodedControlObject,
-    EncodedControlObject, IndexSnapshotManifest, IndexSnapshotPayload, PieceReference,
-    SnapshotActivation, SnapshotPiece,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_journal_record,
+    decode_keyring, decode_snapshot_piece, encode_control_object, encode_index_snapshot_manifest,
+    encode_journal_record, encode_keyring, encode_snapshot_piece, keyring_set_digest,
+    max_control_object_len, max_control_object_len_at, snapshot_piece_digest, ControlEncodeRequest,
+    ControlHeader, ControlPayload, DecodedControlObject, EncodedControlObject,
+    IndexSnapshotManifest, IndexSnapshotPayload, PieceReference, SnapshotActivation, SnapshotPiece,
 };
 
 mod decode;

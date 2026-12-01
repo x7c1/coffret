@@ -3,7 +3,7 @@
 use super::*;
 use crate::error::Error;
 use crate::testing::{
-    container_summary, entry_location, generation, keyring_commitment, master_key_epoch,
+    container_summary, entry_location, generation, live_segments, master_key_epoch,
 };
 
 fn checkpoint() -> IndexCheckpoint {
@@ -12,7 +12,7 @@ fn checkpoint() -> IndexCheckpoint {
         generation(4),
         generation(4),
         None,
-        keyring_commitment().into(),
+        live_segments(),
     )
     .expect("a fixture holds a checkpoint of one head")
 }

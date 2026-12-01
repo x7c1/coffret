@@ -17,7 +17,8 @@
  *
  * What rides inside that message is the kind's own schema:
  * [`encodeJournalRecord`] writes what a commit records (spec: FM-15),
- * [`encodeIndexSnapshot`] writes the Index of a whole Library (spec: FM-16),
+ * [`encodeIndexSnapshotManifest`] and [`encodeSnapshotPiece`] write the Index
+ * of a whole Library as a manifest and its pieces (spec: FM-16),
  * and [`encodeKeyring`] writes the key table every replica of a Keyring
  * generation carries (spec: FM-17), each producing the [`ControlPayload`] the
  * framing seals. [`keyringSetDigest`] is the one value a payload does not
@@ -114,35 +115,17 @@ export {
 } from './control/journalRecord.js';
 export {
   INDEX_SNAPSHOT_LOWEST_READ_SCHEMA,
-  INDEX_SNAPSHOT_SCHEMA,
-  decodeIndexSnapshot,
-  encodeIndexSnapshot,
-  indexSnapshotKind,
-  type IndexSnapshotPayload,
-  type SnapshotActivation,
-} from './control/indexSnapshot.js';
-export {
-  SEGMENTED_JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN,
-  SEGMENTED_JOURNAL_RECORD_SCHEMA,
-  decodeSegmentedJournalRecord,
-  encodeSegmentedJournalRecord,
-  type AnyJournalRecord,
-  type KeyringSegmentChange,
-  type KeyringSelection,
-  type SegmentedJournalRecord,
-} from './control/journalRecordSegments.js';
-export {
   INDEX_SNAPSHOT_MANIFEST_SCHEMA,
   decodeCheckpoint,
   encodeIndexSnapshotManifest,
   manifestKind,
   pieceObjectName,
   requirePieceRange,
-  type DecodedCheckpoint,
   type IndexSnapshotManifest,
   type ManifestCheckpoint,
   type PieceReference,
 } from './control/indexSnapshotManifest.js';
+export type { SnapshotActivation } from './control/snapshotParts.js';
 export {
   SNAPSHOT_PIECE_SCHEMA,
   decodeSnapshotPiece,
@@ -233,15 +216,14 @@ export {
   isDerivedPath,
   type EntryRename,
 } from './model/entryRename.js';
-export {
-  requireKeyringCommitment,
-  type IndexCheckpoint,
-  type KeyringCommitment,
-} from './model/indexCheckpoint.js';
-export type { ContainerAddition, JournalRecord } from './model/journalRecord.js';
+export { requireKeyringCommitment, type KeyringCommitment } from './model/indexCheckpoint.js';
+export type {
+  ContainerAddition,
+  JournalRecord,
+  KeyringSegmentChange,
+} from './model/journalRecord.js';
 export type {
   ContainerKeyStatus,
   KeyringElement,
   KeyTable,
 } from './model/keyTable.js';
-export type { SnapshotContent } from './model/snapshotContent.js';

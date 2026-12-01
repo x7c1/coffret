@@ -2,7 +2,7 @@
 
 use coffret_model::{
     Btime, ContainerAddition, ContainerId, ContainerKind, EntryMetadata, EntryNumber, EntryRename,
-    Generation, JournalRecord, KeyringCommitment, MasterKeyEpoch,
+    Generation, JournalRecord, KeyringSegmentChange, MasterKeyEpoch,
 };
 
 use crate::control::testing::{container_id, deposited_at, entry, epoch, keyring, summary};
@@ -34,7 +34,7 @@ pub(super) fn record_epoch() -> MasterKeyEpoch {
 /// which is the whole of what `canonical` is for. One addition caches the
 /// provider's handle and one does not, and one carries two Entries so that an
 /// entry table of more than one element travels.
-pub(super) fn record() -> JournalRecord<KeyringCommitment> {
+pub(super) fn record() -> JournalRecord {
     record_of(
         vec![
             addition(0x40, ContainerKind::Pack),
@@ -49,7 +49,7 @@ pub(super) fn record() -> JournalRecord<KeyringCommitment> {
 ///
 /// Two of them are in one Container, so the order within a Container — by
 /// entry number — travels as well as the order across Containers.
-pub(super) fn renamed_record() -> JournalRecord<KeyringCommitment> {
+pub(super) fn renamed_record() -> JournalRecord {
     record()
         .with_renames(vec![
             rename(0x05, 0, "albums/renamed/first.jpg"),
@@ -57,6 +57,13 @@ pub(super) fn renamed_record() -> JournalRecord<KeyringCommitment> {
             rename(0x30, 1, "notes/kept.txt"),
         ])
         .expect("a fixture renames in canonical order")
+}
+
+/// What a commit that added one segment, at `number`, and removed none
+/// records about the Keyring (spec: FM-15).
+pub(super) fn adding_segment(number: u64) -> KeyringSegmentChange {
+    KeyringSegmentChange::new(vec![keyring(number)], Vec::new())
+        .expect("one segment is in generation order")
 }
 
 /// The rename of entry `number` of the Container `seed` names to `path`.
@@ -74,12 +81,12 @@ pub(super) fn rename(seed: u8, number: u32, path: &str) -> EntryRename {
 pub(super) fn record_of(
     additions: Vec<ContainerAddition>,
     removals: Vec<ContainerId>,
-) -> JournalRecord<KeyringCommitment> {
+) -> JournalRecord {
     JournalRecord::canonical(
         generation(GENERATION),
         Some(generation(GENERATION - 1)),
         record_epoch(),
-        keyring(4),
+        adding_segment(4),
         Some("minted-head-8".to_owned()),
         Some("minted-idx-7".to_owned()),
         additions,
@@ -93,19 +100,17 @@ pub(super) fn record_of(
 /// A name-keyed Storage mints no identifier, so both slots are absent here
 /// (spec: CP-2, CP-15) — and generation 0 has no predecessor to state
 /// (spec: FM-13).
-pub(super) fn first_record() -> JournalRecord<KeyringCommitment> {
+pub(super) fn first_record() -> JournalRecord {
     first_record_of(vec![addition(0x40, ContainerKind::Pack)])
 }
 
 /// The Library's first record, adding what the list names.
-pub(super) fn first_record_of(
-    additions: Vec<ContainerAddition>,
-) -> JournalRecord<KeyringCommitment> {
+pub(super) fn first_record_of(additions: Vec<ContainerAddition>) -> JournalRecord {
     JournalRecord::canonical(
         Generation::FIRST,
         None,
         record_epoch(),
-        keyring(0),
+        adding_segment(0),
         None,
         None,
         additions,

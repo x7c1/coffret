@@ -11,7 +11,7 @@
 //!
 //! It is self-contained. Its payload carries `containers`, the Containers its
 //! Entries belong to and no others, in Container ID order, and `entries`, its
-//! Entries in Entry Path order, each element a whole Snapshot's entry map with
+//! Entries in Entry Path order, each element an entry map with
 //! `container` indexing this piece's own `containers` — so a piece is read
 //! without any table but its own, and a Container whose Entries span two pieces
 //! is listed in each, identically ([`assemble_snapshot`](crate::assemble_snapshot)

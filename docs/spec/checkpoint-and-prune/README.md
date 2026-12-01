@@ -28,16 +28,15 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
 - **CK-3.** An Index Snapshot belongs to one Master Key epoch and records the
   exact committed Keyring tuples it depends on: `master_key_epoch`, and the
   generation, replica count, and `set_digest` of every live Keyring segment
-  its head stands on (KL-3, KL-20) — in a manifest, as `keyring_segments`
-  (FM-16); in a whole Snapshot, the one tuple that is its one live segment.
-  *(Form: test)*
+  its head stands on (KL-3, KL-20), as the manifest's `keyring_segments`
+  (FM-16). *(Form: test)*
 - **CK-4.** Journal records at or before the Snapshot's last applied Journal
   generation and older than the current head become eligible for `prune`;
   the record that is the current head never does (CK-6). *(Form: test)*
 - **CK-5.** `prune` may run only when the Snapshot preserves the exact
   live Keyring segments its head stands on and every live segment's replica
   set is complete (KL-2),
-  and, where the Snapshot is a manifest, every piece it lists is on Storage
+  and every piece the Snapshot's manifest lists is on Storage
   and is the piece the manifest names, and the pieces together make one
   Snapshot (FM-16) — otherwise deleting the records could destroy the only
   evidence or envelopes a recovery still needs, or leave the Library with no
@@ -46,7 +45,7 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     prefix, which lists no Container (FM-12); each piece is then held to what
     a reader adopting the manifest holds it to (CK-9). A refusal names every
     piece missing and every piece that is not the one named, and removes
-    nothing. A Snapshot in the whole form has no pieces to check.
+    nothing.
   - A Snapshot `prune` writes itself (CK-8) has had every missing piece it
     lists written again before its manifest, so a refusal is of a Snapshot of
     the head another device wrote, or of pieces Storage lost or damaged after
@@ -62,8 +61,8 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
   generations and checkpoints kept beside it, and recovery replay.
   *(Form: test)*
   - `prune` is the formal operation name in documentation and code.
-  - An older ordinary Snapshot — under an `idx-` name, a manifest or a whole
-    one (FM-16) — goes because the Snapshot `prune` rests on has passed CK-5
+  - An older ordinary Snapshot under an `idx-` name goes, whatever its form,
+    because the Snapshot `prune` rests on has passed CK-5
     and is newer, so a catch-up takes that one (CK-9) and no reader starts
     from the older one again. An activation Snapshot stands in the head chain
     under a `head-` name and is no Journal record, so it stays (CK-4). The
@@ -135,17 +134,13 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     create the manifest, by the conditional create of CK-10, which is the
     checkpoint. Once the checkpoint stands, the device keeps as its own the
     pieces of the manifest at the slot — its own, or the same head's found
-    there (CK-11) — or, where the slot holds the same head's whole Snapshot
-    instead, the pieces it has just written, which are on Storage and hold
-    that head's Catalog; and it clears its marks, in one Index operation.
+    there (CK-11) — and it clears its marks, in one Index operation.
     That operation keeps nothing and clears nothing where the Catalog no
     longer stands at that head — another process carried it past — since
     clearing the marks would lose the changes past it. Pieces not kept cost
     only uploads: the checkpoint stands, the marks still say what changed
     since the pieces kept before, and the next checkpoint writes those
-    ranges. A device keeping no pieces writes every piece, which is how a
-    Library checkpointed in the whole form moves to manifests at its next
-    checkpoint. A failed piece or manifest upload leaves the marks in place,
+    ranges. A device keeping no pieces writes every piece. A failed piece or manifest upload leaves the marks in place,
     so the next qualifying moment writes those ranges. *(Form: test)*
   - Before creating the manifest, the device lists the pieces on Storage by
     their name prefix, and writes again, under the same name, any kept piece
@@ -179,8 +174,7 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     A length this build cannot address is not stepped over: that is this
     device's own limit rather than anything wrong with the object, and it is
     reported. *(Form: test)*
-  - Either form of Snapshot is a candidate: a whole one, or a manifest
-    (FM-16). A manifest is valid only with its pieces: every piece it lists is
+  - A candidate is a manifest (FM-16), and is valid only with its pieces: every piece it lists is
     found, opens under the piece purpose key, has the digest the manifest names
     it by, and holds the range the manifest gives it, and the pieces together
     make one Snapshot (FM-16). A manifest whose pieces fail any of these is
@@ -188,10 +182,15 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     length is past its kind's ceiling (FM-11) included. The pieces are read one
     at a time and are not held under CK-12's budgets, which bound the records
     the walk keeps. *(Form: test)*
+  - A candidate in a form no reader takes — a whole-Library Snapshot (FM-16)
+    — is not stepped over: it opens, and is refused as a schema this build
+    does not read (FM-16), not taken for a candidate that does not open. The
+    catch-up stops there, adopting nothing, and so does one whose replay
+    meets a record in a form no reader takes (FM-15), with every record before
+    it applied and none of it. *(Form: test)*
   - A device that adopts a manifest keeps its pieces as the ones its next
-    checkpoint lists again (CK-8), with no range marked changed; one that
-    adopts a whole Snapshot keeps none, every range changed, so its next
-    checkpoint writes every piece. *(Form: test)*
+    checkpoint lists again (CK-8), with no range marked changed.
+    *(Form: test)*
     - Adopting is two Index operations: replacing the Catalog's content with
       the Snapshot's, then keeping its pieces. A stop between them leaves the
       pieces kept before, with the ranges the replacement changed marked,
@@ -231,7 +230,7 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     meet (FM-12).
 - **CK-11.** Losing that conditional create is not a failure. The loser
   reads the slot back: a valid Index Snapshot there that represents the same
-  head (CK-1, CK-3), a manifest or a whole one (FM-16), means the checkpoint
+  head (CK-1, CK-3), a manifest (FM-16), means the checkpoint
   exists and the loser's own upload is done — two Snapshots of one head would
   be the same checkpoint. A manifest is read back alone: whether its pieces
   are all there is what a device adopting it checks (CK-9). Anything

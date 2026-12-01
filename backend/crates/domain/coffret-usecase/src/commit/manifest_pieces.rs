@@ -4,7 +4,6 @@ use coffret_format::{
     assemble_snapshot, decode_snapshot_piece, IndexSnapshotManifest, IndexSnapshotPayload,
     SnapshotPiece,
 };
-use coffret_model::LiveKeyringSegments;
 
 use crate::commit::catch_up::skippable;
 use crate::commit::commit_error::{CommitError, CommitResult};
@@ -37,7 +36,7 @@ pub(crate) async fn read_pieces(
     keys: &ControlKeys,
     pieces: &PieceListing,
     manifest: &IndexSnapshotManifest,
-) -> CommitResult<Result<IndexSnapshotPayload<LiveKeyringSegments>, PieceDefect>> {
+) -> CommitResult<Result<IndexSnapshotPayload, PieceDefect>> {
     let mut read = Vec::with_capacity(manifest.pieces().len());
     for position in 0..manifest.pieces().len() {
         match read_piece(store, retry, keys, pieces, manifest, position).await? {

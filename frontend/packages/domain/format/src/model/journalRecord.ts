@@ -36,6 +36,14 @@ export interface ContainerAddition {
   depositTimes: bigint[];
 }
 
+/** What one commit did to the live Keyring segments (spec: FM-15). */
+export interface KeyringSegmentChange {
+  /** The segments the commit added, in generation order. */
+  added: KeyringCommitment[];
+  /** The generations of the segments the commit removed, in order. */
+  removed: Generation[];
+}
+
 /**
  * One committed Journal record, as the Index replays it (spec: FM-15).
  *
@@ -56,8 +64,8 @@ export interface JournalRecord {
   prev?: Generation;
   /** The Master Key epoch this record belongs to (spec: CP-13, FM-13). */
   masterKeyEpoch: MasterKeyEpoch;
-  /** The exact Keyring replica set this commit selects (spec: CP-10, KL-3). */
-  keyring: KeyringCommitment;
+  /** The Keyring segments this commit added and removed (spec: FM-15). */
+  keyring: KeyringSegmentChange;
   /**
    * The slot this record's own successor is committed into, as Storage's opaque
    * token, and absent where the provider mints none (spec: CP-2, CP-15).

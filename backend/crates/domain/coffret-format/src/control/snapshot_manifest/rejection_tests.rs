@@ -335,28 +335,6 @@ fn a_manifest_names_the_schema_its_reader_needs() {
             ..
         })
     ));
-    // The whole form's reader stops at a manifest the same way rather than
-    // reading it as a whole Snapshot with its catalog missing.
-    assert!(matches!(
-        crate::control::decode_index_snapshot(
-            &newer,
-            ControlObjectKind::IndexSnapshot,
-            generation(HEAD)
-        ),
-        Err(Error::IndexSnapshotNeedsNewerBuild { .. })
-    ));
-    assert!(matches!(
-        crate::control::decode_index_snapshot(
-            &payload,
-            ControlObjectKind::IndexSnapshot,
-            generation(HEAD)
-        ),
-        Err(Error::IndexSnapshotNeedsNewerBuild {
-            required: 6,
-            implemented: 5,
-            ..
-        })
-    ));
 
     fields.retain(|(key, _)| key.as_text() != Some("required_schema"));
     let unnamed = with_body_map(epoch(2), fields, &field_numbers::INDEX_SNAPSHOT);
@@ -440,4 +418,58 @@ fn a_piece_and_a_checkpoint_are_not_taken_for_each_other() {
         ),
         "{result:?}"
     );
+}
+
+// FM-16: a Snapshot of schema 4 or 5 is a whole-Library Snapshot — one object
+// carrying every Entry and one Keyring tuple — which is a form this build no
+// longer reads. It is refused as a schema below the lowest one read, under
+// either Snapshot kind, never read as a manifest with its pieces missing.
+#[test]
+fn a_whole_library_snapshot_is_refused() {
+    for schema in [4u64, 5] {
+        let whole = with_body_map(
+            epoch(2),
+            vec![
+                (Value::Text("schema".to_owned()), Value::from(schema)),
+                (Value::Text("head_generation".to_owned()), Value::from(HEAD)),
+                (
+                    Value::Text("journal_generation".to_owned()),
+                    Value::from(HEAD),
+                ),
+                (
+                    Value::Text("keyring_generation".to_owned()),
+                    Value::from(3u64),
+                ),
+                (
+                    Value::Text("keyring_replica_count".to_owned()),
+                    Value::from(3u64),
+                ),
+                (
+                    Value::Text("keyring_set_digest".to_owned()),
+                    Value::Text("beef".to_owned()),
+                ),
+                (
+                    Value::Text("containers".to_owned()),
+                    Value::Array(Vec::new()),
+                ),
+                (Value::Text("entries".to_owned()), Value::Array(Vec::new())),
+            ],
+            &field_numbers::INDEX_SNAPSHOT,
+        );
+        for kind in [
+            ControlObjectKind::IndexSnapshot,
+            ControlObjectKind::ActivationSnapshot,
+        ] {
+            let result = decode_checkpoint(&whole, kind, generation(HEAD));
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::UnsupportedIndexSnapshotSchema { schema: found }) if found == schema
+                ),
+                "schema {schema}, {kind:?}: {result:?}"
+            );
+            let said = result.expect_err("refused").to_string();
+            assert!(said.contains("no longer reads"), "{said}");
+        }
+    }
 }

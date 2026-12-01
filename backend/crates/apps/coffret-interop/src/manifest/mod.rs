@@ -46,8 +46,7 @@ pub use key_envelope_fixture::KeyEnvelopeFixture;
 
 mod payload_fields;
 pub use payload_fields::{
-    index_snapshot_fields, journal_record_fields, keyring_fields, segmented_journal_record_fields,
-    snapshot_manifest_fields, snapshot_piece_fields,
+    journal_record_fields, keyring_fields, snapshot_manifest_fields, snapshot_piece_fields,
 };
 
 mod recovery_code_fixture;
@@ -83,24 +82,20 @@ pub const REQUIRED_CONTAINERS: [&str; 4] =
     ["one-file", "multi-entry", "singleton-pack", "empty-entries"];
 
 /// The control-object fixtures every set carries — one of each kind
-/// (spec: FM-11), in the whole forms and in the forms that replace them.
+/// (spec: FM-11).
 ///
 /// The Journal record and the activation Snapshot are both stored under a
 /// `head-` name (spec: FM-12), so a set that carries both is a set no
 /// implementation can pass by reading a kind off a name.
 ///
-/// The first four are the whole forms: a record naming one Keyring tuple and
-/// whole Snapshots, which a reader still takes (spec: FM-15, FM-16). The rest
-/// are the forms that replace them: a record of the segment form, adding and
-/// removing Keyring segments in one commit; and a manifest with the two pieces
-/// it lists, a Container whose Entries span both listed in each
-/// (spec: FM-15, FM-16).
-pub const REQUIRED_CONTROL_OBJECTS: [&str; 8] = [
+/// The record adds and removes Keyring segments in one commit (spec: FM-15),
+/// and the activation Snapshot is a manifest of no pieces. The ordinary
+/// Snapshot is a manifest with the two pieces it lists, a Container whose
+/// Entries span both listed in each (spec: FM-16).
+pub const REQUIRED_CONTROL_OBJECTS: [&str; 6] = [
     "journal",
     "activation-snapshot",
     "keyring-replica",
-    "index-snapshot",
-    "journal-segmented",
     "index-snapshot-manifest",
     "index-snapshot-piece-first",
     "index-snapshot-piece-second",

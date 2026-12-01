@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_format::{
-    assemble_snapshot, decode_checkpoint, decode_control_object, decode_keyring,
-    decode_segmented_journal_record, decode_snapshot_piece, encode_control_object, encode_keyring,
-    keyring_set_digest, ControlEncodeRequest, DecodedCheckpoint, IndexSnapshotManifest, Purpose,
+    assemble_snapshot, decode_checkpoint, decode_control_object, decode_journal_record,
+    decode_keyring, decode_snapshot_piece, encode_control_object, encode_keyring,
+    keyring_set_digest, ControlEncodeRequest, IndexSnapshotManifest, Purpose,
 };
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, Generation, JournalRecord, KeyTable,
-    KeyringCommitment, KeyringElement, KeyringSelection, LiveKeyringSegments, MasterKeyEpoch,
-    ObjectRef, ReplicaPosition, SnapshotContent,
+    KeyringCommitment, KeyringElement, LiveKeyringSegments, MasterKeyEpoch, ObjectRef,
+    ReplicaPosition, SnapshotContent,
 };
 
 use crate::byte_stream::ByteStream;
@@ -157,7 +157,7 @@ impl Library {
         assert_eq!(decoded.kind, ControlObjectKind::Journal);
         assert_eq!(decoded.generation, generation);
         assert_eq!(decoded.replica, ReplicaPosition::SINGLE);
-        decode_segmented_journal_record(&decoded.payload, generation).unwrap_or_else(|error| {
+        decode_journal_record(&decoded.payload, generation).unwrap_or_else(|error| {
             panic!("{spelling:?} must decode as FM-15: {}", every_link(&error))
         })
     }
@@ -234,7 +234,7 @@ impl Library {
     }
 
     /// The ordinary Index Snapshot checkpointing one head, and the manifest it
-    /// is, or `None` where it is whole (spec: CK-10, FM-16).
+    /// is (spec: CK-10, FM-16).
     ///
     /// Each piece a manifest lists is read by its name, opened under the piece
     /// purpose key, and held to its digest and range by the format layer, and
@@ -243,7 +243,7 @@ impl Library {
         &self,
         store: &dyn ObjectStore,
         generation: Generation,
-    ) -> (SnapshotContent, Option<IndexSnapshotManifest>) {
+    ) -> (SnapshotContent, IndexSnapshotManifest) {
         let name = ControlObjectName::index_snapshot(generation);
         let spelling = name.to_string();
         let decoded = decode_control_object(
@@ -260,45 +260,39 @@ impl Library {
 
         assert_eq!(decoded.kind, ControlObjectKind::IndexSnapshot);
         assert_eq!(decoded.generation, generation);
-        let read =
-            decode_checkpoint(&decoded.payload, decoded.kind, generation).unwrap_or_else(|error| {
+        let manifest = decode_checkpoint(&decoded.payload, decoded.kind, generation)
+            .unwrap_or_else(|error| {
                 panic!("{spelling:?} must decode as FM-16: {}", every_link(&error))
             });
-        let (payload, manifest) = match read {
-            DecodedCheckpoint::Whole(payload) => (payload, None),
-            DecodedCheckpoint::Manifest(manifest) => {
-                let mut pieces = Vec::with_capacity(manifest.pieces().len());
-                for (position, reference) in manifest.pieces().iter().enumerate() {
-                    let piece = reference.object_name().to_string();
-                    let opened = decode_control_object(
-                        &self.bytes(store, &piece).await,
-                        &piece,
-                        &purpose_key(Purpose::ControlIndexSnapshotPiece),
-                    )
-                    .unwrap_or_else(|error| {
-                        panic!("{piece:?} must open as a piece: {}", every_link(&error))
-                    });
-                    pieces.push(
-                        decode_snapshot_piece(
-                            &opened.payload,
-                            &purpose_key(Purpose::IndexSnapshotPieceName),
-                            reference,
-                            manifest.range_end(position),
-                        )
-                        .unwrap_or_else(|error| {
-                            panic!("{piece:?} must decode as FM-16: {}", every_link(&error))
-                        }),
-                    );
-                }
-                let payload = assemble_snapshot(&manifest, pieces).unwrap_or_else(|error| {
-                    panic!(
-                        "the pieces of {spelling:?} must assemble: {}",
-                        every_link(&error)
-                    )
-                });
-                (payload, Some(manifest))
-            }
-        };
+        let mut pieces = Vec::with_capacity(manifest.pieces().len());
+        for (position, reference) in manifest.pieces().iter().enumerate() {
+            let piece = reference.object_name().to_string();
+            let opened = decode_control_object(
+                &self.bytes(store, &piece).await,
+                &piece,
+                &purpose_key(Purpose::ControlIndexSnapshotPiece),
+            )
+            .unwrap_or_else(|error| {
+                panic!("{piece:?} must open as a piece: {}", every_link(&error))
+            });
+            pieces.push(
+                decode_snapshot_piece(
+                    &opened.payload,
+                    &purpose_key(Purpose::IndexSnapshotPieceName),
+                    reference,
+                    manifest.range_end(position),
+                )
+                .unwrap_or_else(|error| {
+                    panic!("{piece:?} must decode as FM-16: {}", every_link(&error))
+                }),
+            );
+        }
+        let payload = assemble_snapshot(&manifest, pieces).unwrap_or_else(|error| {
+            panic!(
+                "the pieces of {spelling:?} must assemble: {}",
+                every_link(&error)
+            )
+        });
         (payload.content, manifest)
     }
 
@@ -407,12 +401,9 @@ fn valid_replica(
 ///
 /// # Panics
 ///
-/// Where the record is not of the segment form or adds another number of
-/// segments than one.
+/// Where the record adds another number of segments than one.
 pub(super) fn added(record: &JournalRecord) -> &KeyringCommitment {
-    let KeyringSelection::Segments(change) = record.keyring() else {
-        panic!("a record this build commits is of the segment form");
-    };
+    let change = record.keyring();
     let [segment] = change.added() else {
         panic!("the record adds {} segments, not one", change.added().len());
     };
@@ -420,14 +411,8 @@ pub(super) fn added(record: &JournalRecord) -> &KeyringCommitment {
 }
 
 /// The segments a record adds and the generations it removes (spec: FM-15).
-///
-/// # Panics
-///
-/// Where the record is not of the segment form.
 pub(super) fn change(record: &JournalRecord) -> (&[KeyringCommitment], &[Generation]) {
-    let KeyringSelection::Segments(change) = record.keyring() else {
-        panic!("a record this build commits is of the segment form");
-    };
+    let change = record.keyring();
     (change.added(), change.removed())
 }
 

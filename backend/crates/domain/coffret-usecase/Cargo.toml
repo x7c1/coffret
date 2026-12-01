@@ -64,9 +64,9 @@ unicode-normalization = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-# Rewriting a Snapshot body into the schema-2 form an older build wrote, which
-# no encoder in the workspace writes any more, for the catch-up cases that meet
-# one (spec: FM-16).
+# Spelling a whole-Library Snapshot and a whole-Keyring record, the forms an
+# older build wrote and no encoder in the workspace writes any more, for the
+# catch-up cases that meet one (spec: FM-15, FM-16).
 ciborium = { workspace = true }
 
 # The crate itself, with the contract suites turned on: an integration test

@@ -18,46 +18,20 @@
 //! them, and a manifest that sorted them again would be stating its own answer
 //! rather than the fixture's.
 
-use coffret_format::{IndexSnapshotManifest, IndexSnapshotPayload, SnapshotPiece};
+use coffret_format::{IndexSnapshotManifest, SnapshotPiece};
 use coffret_model::{
     ContainerKeyStatus, ContainerKind, ContainerSummary, DepositedAt, EntryLocation, EntryMetadata,
-    JournalRecord, KeyTable, KeyringCommitment, KeyringSegmentChange,
+    JournalRecord, KeyTable, KeyringCommitment,
 };
 
 use super::{BodyField, BodyValue};
 
-/// The fields FM-15 gives the payload of `record`, a record of the
-/// whole-Keyring form, naming one Keyring tuple.
-pub fn journal_record_fields(record: &JournalRecord<KeyringCommitment>) -> Vec<BodyField> {
-    let mut fields = vec![BodyField::uint("schema", 5)];
-    fields.push(BodyField::uint(
-        "keyring_generation",
-        record.keyring().generation().get(),
-    ));
-    fields.push(BodyField::uint(
-        "keyring_replica_count",
-        u64::from(record.keyring().replica_count()),
-    ));
-    fields.push(BodyField::text(
-        "keyring_set_digest",
-        record.keyring().set_digest(),
-    ));
-    record_body_fields(&mut fields, record);
-    // And the schema a reader needs to apply the record, which every record
-    // names: its deposit times are must-understand (spec: FM-9, FM-15). The
-    // Library's name is not, so it leaves the value at 4.
-    fields.push(BodyField::uint("required_schema", 4));
-    fields
-}
-
-/// The fields FM-15 gives the payload of `record`, a record of the segment
-/// form naming the Keyring segments its commit added and removed.
+/// The fields FM-15 gives the payload of `record`, naming the Keyring segments
+/// its commit added and removed.
 ///
 /// The removed segments travel by generation alone, and both lists are written
 /// whether or not they are empty.
-pub fn segmented_journal_record_fields(
-    record: &JournalRecord<KeyringSegmentChange>,
-) -> Vec<BodyField> {
+pub fn journal_record_fields(record: &JournalRecord) -> Vec<BodyField> {
     let change = record.keyring();
     let mut fields = vec![
         BodyField::uint("schema", 6),
@@ -77,7 +51,8 @@ pub fn segmented_journal_record_fields(
         ),
     ];
     record_body_fields(&mut fields, record);
-    // The segments are must-understand, so the record names their schema.
+    // The segments and the deposit times are must-understand, so the record
+    // names their schema (spec: FM-9, FM-15).
     fields.push(BodyField::uint("required_schema", 6));
     fields
 }
@@ -93,8 +68,9 @@ fn segment_value(segment: &KeyringCommitment) -> BodyValue {
     }
 }
 
-/// The fields both forms of a record spell alike (spec: FM-15).
-fn record_body_fields<K>(fields: &mut Vec<BodyField>, record: &JournalRecord<K>) {
+/// The fields a record carries beside its schemas and its Keyring segments
+/// (spec: FM-15).
+fn record_body_fields(fields: &mut Vec<BodyField>, record: &JournalRecord) {
     if let Some(prev) = record.prev() {
         fields.push(BodyField::uint("prev", prev.get()));
     }
@@ -159,52 +135,6 @@ fn record_body_fields<K>(fields: &mut Vec<BodyField>, record: &JournalRecord<K>)
     }
 }
 
-/// The fields FM-16 gives the payload of `snapshot`.
-pub fn index_snapshot_fields(snapshot: &IndexSnapshotPayload) -> Vec<BodyField> {
-    let checkpoint = snapshot.content.checkpoint();
-    let containers = snapshot.content.containers();
-
-    let mut fields = vec![
-        BodyField::uint("schema", 5),
-        BodyField::uint("head_generation", checkpoint.head_generation().get()),
-        BodyField::uint("journal_generation", checkpoint.journal_generation().get()),
-    ];
-    if let Some(slot) = checkpoint.next_commit_slot() {
-        fields.push(BodyField::text("next_commit_slot", slot));
-    }
-    fields.push(BodyField::uint(
-        "keyring_generation",
-        checkpoint.keyring().generation().get(),
-    ));
-    fields.push(BodyField::uint(
-        "keyring_replica_count",
-        u64::from(checkpoint.keyring().replica_count()),
-    ));
-    fields.push(BodyField::text(
-        "keyring_set_digest",
-        checkpoint.keyring().set_digest(),
-    ));
-    catalog_fields(&mut fields, containers, snapshot.content.entries());
-    // Left out where the records it checkpoints never named the Library.
-    if let Some(name) = snapshot.content.library_name() {
-        fields.push(BodyField::text("library_name", name.as_str()));
-    }
-
-    // The two fields an activation Snapshot carries and an ordinary one may not
-    // (spec: MR-2). `adopted_from` has no field here at all, whichever kind
-    // this is: a Snapshot carries no device state (spec: CK-7).
-    if let Some(activation) = &snapshot.activation {
-        fields.push(BodyField::uint(
-            "base_head_generation",
-            activation.base_head_generation.get(),
-        ));
-        if let Some(slot) = &activation.activation_slot {
-            fields.push(BodyField::text("activation_slot", slot));
-        }
-    }
-    fields
-}
-
 /// The fields FM-16 gives the payload of a piece of an Index Snapshot: its
 /// Containers and its Entries, each Entry's `container` indexing the piece's
 /// own `containers`.
@@ -267,8 +197,7 @@ pub fn snapshot_manifest_fields(manifest: &IndexSnapshotManifest) -> Vec<BodyFie
     fields
 }
 
-/// `containers` and `entries` as a whole Snapshot and a piece both carry them
-/// (spec: FM-16).
+/// `containers` and `entries` as a piece carries them (spec: FM-16).
 fn catalog_fields(
     fields: &mut Vec<BodyField>,
     containers: &[ContainerSummary],

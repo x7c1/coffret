@@ -483,7 +483,8 @@ mod tests {
     use std::path::PathBuf;
 
     use coffret_model::{
-        ContainerId, Generation, JournalRecord, KeyringCommitment, MasterKeyEpoch,
+        ContainerId, Generation, JournalRecord, KeyringCommitment, KeyringSegmentChange,
+        MasterKeyEpoch,
     };
     use coffret_usecase::commit::{
         CheckpointFailure, CommitError, KeyringRepair, RewrittenReplicas, UntrashedRemoval,
@@ -1057,9 +1058,12 @@ mod tests {
             Generation::FIRST,
             None,
             MasterKeyEpoch::FIRST,
-            KeyringCommitment::new(Generation::FIRST, 3, "beef")
-                .expect("a lowercase hex digest and a non-zero count are a valid commitment")
-                .into(),
+            KeyringSegmentChange::new(
+                vec![KeyringCommitment::new(Generation::FIRST, 3, "beef")
+                    .expect("a lowercase hex digest and a non-zero count are a valid commitment")],
+                Vec::new(),
+            )
+            .expect("one segment is in generation order"),
             None,
             None,
             Vec::new(),

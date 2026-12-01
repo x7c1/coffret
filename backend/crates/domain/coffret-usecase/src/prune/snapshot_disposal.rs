@@ -58,8 +58,8 @@ pub(super) async fn dispose_of_older_snapshots(
 }
 
 /// Trashes every piece `listed` holds of a generation at or below `head` that
-/// `resting` — the manifest the run rested on, or none where it rested on a
-/// whole Snapshot — does not list (spec: CK-6, FM-12).
+/// `resting`, the manifest the run rested on, does not list (spec: CK-6,
+/// FM-12).
 ///
 /// A piece's generation is that of the checkpoint that first wrote it
 /// (spec: FM-12), and the only manifests at or below `head` left beside
@@ -78,18 +78,14 @@ pub(super) async fn dispose_of_unused_pieces(
     policy: &CommitPolicy,
     listed: &PieceListing,
     head: Generation,
-    resting: Option<&IndexSnapshotManifest>,
+    resting: &IndexSnapshotManifest,
     outcome: &mut PruneOutcome,
 ) {
     let kept: BTreeSet<String> = resting
-        .map(|manifest| {
-            manifest
-                .pieces()
-                .iter()
-                .map(|reference| reference.object_name().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+        .pieces()
+        .iter()
+        .map(|reference| reference.object_name().to_string())
+        .collect();
     for (piece, copies) in listed.pieces() {
         if piece.generation() > head || kept.contains(&piece.to_string()) {
             continue;

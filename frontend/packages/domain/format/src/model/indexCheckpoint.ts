@@ -1,6 +1,5 @@
 import { fail } from '../errors.js';
 import type { Generation } from './generation.js';
-import type { MasterKeyEpoch } from './masterKeyEpoch.js';
 
 /**
  * The exact Keyring replica set a commit selected (spec: CP-10, KL-3).
@@ -9,8 +8,8 @@ import type { MasterKeyEpoch } from './masterKeyEpoch.js';
  * activation names its whole tuple, and a candidate carrying any other
  * commitment is not selected even at the same generation. The tuple therefore
  * travels as one value; the Master Key epoch belongs to it too and is held once
- * by the checkpoint this is part of, because a checkpoint belongs to exactly one
- * epoch (spec: CK-3).
+ * by the record or the manifest this is part of (spec: CK-3). It is the adoption
+ * tuple of one Keyring segment (spec: FM-15, FM-16).
  */
 export interface KeyringCommitment {
   /** Which generation of the Keyring the committed set belongs to. */
@@ -46,37 +45,4 @@ export function requireKeyringCommitment(commitment: KeyringCommitment): Keyring
     );
   }
   return commitment;
-}
-
-/**
- * The committed Library state an Index stands at (spec: CK-1, CK-2, CK-3).
- *
- * The two generations are not the same number and are both needed: recovery
- * starts from the head generation and replays the Journal successors after it,
- * while the last applied Journal generation is what says which records have
- * become eligible for `prune`. They coincide after an ordinary commit and
- * diverge after an epoch activation, whose Snapshot occupies a head position
- * without being a Journal record (spec: CP-6, FM-12).
- */
-export interface IndexCheckpoint {
-  /**
-   * Which Master Key encrypted the control state this stands on
-   * (spec: CK-3, FM-13).
-   */
-  masterKeyEpoch: MasterKeyEpoch;
-  /** The control-head generation this checkpoint represents (spec: CK-1). */
-  headGeneration: Generation;
-  /** The last Journal generation applied to reach it (spec: CK-1, CK-4). */
-  journalGeneration: Generation;
-  /**
-   * The slot this head's successor is committed into, as Storage's own opaque
-   * token (spec: CK-2, CP-2).
-   *
-   * Absent where the provider keys objects by name and so mints nothing: there
-   * the slot is the successor's name, re-derived when it is consumed rather
-   * than persisted, so the two spellings cannot drift apart (spec: CP-15).
-   */
-  nextCommitSlot?: string;
-  /** The exact Keyring replica set the commit behind this head selected. */
-  keyring: KeyringCommitment;
 }

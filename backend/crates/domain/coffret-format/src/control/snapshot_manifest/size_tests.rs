@@ -11,8 +11,8 @@ use crate::error::Error;
 use crate::generations::generation;
 
 // FM-11, FM-16: a writer holds a manifest to the manifest's own 16 MiB, below
-// the 512 MiB its kinds take while the whole form is read, so every manifest it
-// writes is one a reader of manifests alone still takes. The pieces below are
+// the 512 MiB its kinds take, so every manifest it writes is one a reader
+// holding the kinds to the manifest's ceiling still takes. The pieces below are
 // named by long paths so that some eighty thousand of them pass the ceiling.
 #[test]
 fn a_manifest_past_its_ceiling_is_not_written() {

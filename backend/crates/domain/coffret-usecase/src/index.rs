@@ -846,12 +846,11 @@ pub trait Index: Send + Sync {
     ///
     /// What a checkpoint does once it has written the manifest of `list`, and
     /// a catch-up once it has adopted one. A list of no pieces keeps none,
-    /// which is what a catch-up that adopted a whole Snapshot keeps: every
-    /// range changed, since no piece of it is on Storage. Answers whether it
-    /// kept it. Where the catalog stands at another head — another process
-    /// carried it past the manifest's — or at none, nothing is written and the
-    /// answer is `false`: the marks then still say what changed since the list
-    /// kept before, and clearing them would lose the changes past the
+    /// which is what a checkpoint of a Library of no Entries keeps. Answers
+    /// whether it kept it. Where the catalog stands at another head — another
+    /// process carried it past the manifest's — or at none, nothing is written
+    /// and the answer is `false`: the marks then still say what changed since
+    /// the list kept before, and clearing them would lose the changes past the
     /// manifest. The check and the write are one atomic operation.
     ///
     /// Device state: never in an Index Snapshot (spec: CK-7).

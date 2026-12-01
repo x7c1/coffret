@@ -10,10 +10,9 @@
 use ciborium::Value;
 use coffret_model::{
     ContainerId, ContainerKind, ContainerSummary, ContentHash, DepositedAt, EntryMetadata,
-    IndexCheckpoint, KeyringCommitment, MasterKeyEpoch, Mtime, ObjectRef,
+    KeyringCommitment, MasterKeyEpoch, Mtime, ObjectRef,
 };
 
-use super::epoch;
 use crate::ciphertext_len_claims::ciphertext_len;
 use crate::control::ControlPayload;
 use crate::entry_extents::entry_extent;
@@ -77,16 +76,6 @@ pub(in crate::control) fn deposited_at(seed: u8, number: u32) -> DepositedAt {
 pub(in crate::control) fn keyring(number: u64) -> KeyringCommitment {
     KeyringCommitment::new(generation(number), 3, "beef")
         .expect("a lowercase hex digest and a non-zero count are a valid commitment")
-}
-
-/// The checkpoint an Index stands at once the head at `generation` is applied.
-pub(in crate::control) fn checkpoint(number: u64) -> IndexCheckpoint<KeyringCommitment> {
-    IndexCheckpoint::at_head(
-        epoch(2),
-        generation(number),
-        Some(format!("minted-{number}")),
-        keyring(number),
-    )
 }
 
 /// The fields of a payload body, keyed by name, for a case that has to change

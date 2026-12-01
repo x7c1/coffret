@@ -15,11 +15,13 @@ use std::ops::Range;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use coffret_format::{encode_index_snapshot, encode_journal_record, IndexSnapshotPayload};
-use coffret_model::{ControlObjectKind, ControlObjectName, Generation, ObjectRef, SnapshotContent};
+use coffret_format::encode_journal_record;
+use coffret_model::{ControlObjectKind, ControlObjectName, Generation, ObjectRef};
 
 use super::catch_up::MAX_HELD_RECORDS;
-use super::control_fixtures::{control_keys, once, record_at, store_control, PAGE_SIZE};
+use super::control_fixtures::{
+    checkpoint_at, control_keys, empty_snapshot, once, record_at, store_control, PAGE_SIZE,
+};
 use super::{catch_up, ControlKeys};
 use crate::byte_stream::ByteStream;
 use crate::commit_slot::CommitSlot;
@@ -129,15 +131,12 @@ async fn checkpointed_at_the_first_head(store: &InMemoryStore, keys: &ControlKey
         if at != Generation::FIRST {
             continue;
         }
-        let content = SnapshotContent::new(record.checkpoint(), None, Vec::new(), Vec::new())
-            .expect("a Library of nothing is one an Index could stand at");
         store_control(
             store,
             keys,
             &ControlObjectName::index_snapshot(at),
             ControlObjectKind::IndexSnapshot,
-            &encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
-                .expect("an empty Snapshot encodes"),
+            &empty_snapshot(checkpoint_at(at)),
         )
         .await;
     }
