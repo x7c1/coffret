@@ -61,6 +61,10 @@ impl OpenLibrary {
         .watched_by(progress);
         let outcome = repack_folder(request).await;
         self.fetch_memory.forget_key_table();
+        // A write run examines the committed Keyring and repairs it, so what
+        // the open found of the set may be repaired by now; the reads after
+        // this one read it afresh and say what they find (spec: KL-15).
+        let _superseded = self.found_opening.take();
         let outcome = outcome?;
         // The Packs the repack replaced are out of the current set, and so are
         // any parcels this device kept of them (spec: PK-21).

@@ -1,5 +1,6 @@
 use std::error;
 
+use coffret_usecase::catch_up::CatchUpOutcome;
 use coffret_usecase::commit::{CheckpointOutcome, CommitFailure, CommitOutcome, ShortKeyring};
 use coffret_usecase::delete::DeleteOutcome;
 use coffret_usecase::fetch::{EntryFetch, EntryFetchOutcome, FetchOutcome, Surfaced as Declined};
@@ -259,6 +260,20 @@ impl From<&EntryFetchOutcome> for Findings {
                 .chain(short(outcome.short.as_ref()))
                 .collect(),
         )
+    }
+}
+
+/// What a catch-up still has to say beside where it brought the catalog: the
+/// committed Keyring set its one read found short (spec: KL-15, KL-19).
+///
+/// The read keeps the envelopes of the live segments on this device, so the
+/// fetches after it open their Containers without reading the set again, and
+/// would never say what this read found. So a flow that runs a catch-up as
+/// one of its steps — a join reading the Library's name, an open of a Library
+/// its catalog does not name yet — says it in its own answer.
+impl From<&CatchUpOutcome> for Findings {
+    fn from(outcome: &CatchUpOutcome) -> Self {
+        Self(short(outcome.short.as_ref()).into_iter().collect())
     }
 }
 

@@ -6,7 +6,7 @@ use coffret_sqlite_index::SqliteIndex;
 use coffret_usecase::LibraryKeys;
 use tracing::info;
 
-use super::{named, store, OpenLibrary};
+use super::{named, store, FoundOpening, OpenLibrary};
 use crate::device_settings::DeviceSettings;
 use crate::error::Result;
 use crate::library_dir::LibraryDir;
@@ -36,7 +36,9 @@ use crate::stored_master_key_file::StoredMasterKeyFile;
 /// it ([`move_to_its_id`](crate::move_to_its_id)) is given the name the
 /// settings kept from the directory. Reading or giving the name reaches
 /// Storage, and a device that cannot reach it opens the Library all the same
-/// and tries again at the next open.
+/// and tries again at the next open. Where reading it caught the catalog up,
+/// what that catch-up found of the committed Keyring waits in
+/// [`OpenLibrary::found_opening`] for the first run that says it (spec: KL-15).
 pub async fn open_library<P>(library: &LibraryRef, enter_passphrase: P) -> Result<OpenLibrary>
 where
     P: FnOnce() -> Result<Passphrase> + Send,
@@ -61,7 +63,8 @@ where
     let (store, grant) = store::build(reach, &dir, &settings, &unlocked.master_key).await?;
     let keys = LibraryKeys::derive(&unlocked.master_key, unlocked.epoch);
     let index = SqliteIndex::open(dir.index_file())?;
-    let name = named::read_or_give(&store, &index, &keys, &dir, &settings).await;
+    let named::Named { name, short } =
+        named::read_or_give(&store, &index, &keys, &dir, &settings).await;
     // The copy beside the Library, for listing and finding it before the next
     // unlock. Kept as it was where the name could not be read or given.
     // The earlier name a move kept goes once the catalog names the Library,
@@ -121,5 +124,6 @@ where
         fetch_memory: Default::default(),
         filter_memory: Default::default(),
         live: Default::default(),
+        found_opening: FoundOpening::new(short),
     })
 }

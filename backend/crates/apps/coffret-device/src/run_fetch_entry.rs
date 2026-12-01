@@ -125,7 +125,11 @@ impl OpenLibrary {
             Some(memory) => request.remembering(memory),
             None => request,
         };
-        Ok(fetch_entry(request).await?)
+        let mut outcome = fetch_entry(request).await?;
+        // Read-only, as a folder fetch is: what the open found is said here
+        // (spec: KL-15).
+        outcome.short = self.found_opening.said_with(outcome.short);
+        Ok(outcome)
     }
 }
 

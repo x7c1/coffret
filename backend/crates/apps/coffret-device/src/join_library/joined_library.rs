@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use super::FoundOnStorage;
 use crate::device_settings::DeviceSettings;
+use crate::findings::Findings;
 
 /// What a Library this device has just joined hands back.
 ///
@@ -23,4 +24,11 @@ pub struct JoinedLibrary {
     /// on a mistyped Library ID and a device that then reports an empty Library
     /// for the rest of its life.
     pub found: FoundOnStorage,
+    /// What the catch-up the join ends with found that a person is to be
+    /// told: the committed Keyring set its read found short (spec: KL-15).
+    ///
+    /// Here rather than only in the log because that catch-up keeps the
+    /// envelopes it read, so the fetches after the join open their Containers
+    /// without reading the set again, and would never say it (spec: KL-19).
+    pub findings: Findings,
 }

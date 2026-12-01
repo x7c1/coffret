@@ -633,7 +633,12 @@ fields until a coordinated implementation changes the format.
     device can fetch the Container without looking its name (FM-3) up on
     Storage first. It is never evidence of membership: a lookup of the name
     re-derives it, and a reader that cannot open the object it names falls back
-    to the lookup rather than failing the replay. FM-16 carries the same field in the same sense.
+    to the lookup rather than failing the replay. A fetch reads the Container
+    through the handle, and where Storage answers that it holds no object
+    under it, looks the name up and reads the object found instead — the object
+    a lookup by name takes, where the name carries several — and fails with
+    Storage's answer only where the name finds no object other than the one the
+    handle named. FM-16 carries the same field in the same sense.
   - No Key Envelope ever appears in a record: the committed Keyring is the
     only Storage home of the keys that open Containers (CP-11, CP-12).
   - `additions` is ordered by Container ID, compared as the 16 raw bytes, and

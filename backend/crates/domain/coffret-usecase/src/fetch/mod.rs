@@ -185,6 +185,10 @@ pub use cancellation::Cancellation;
 
 mod container;
 
+// The handle a Container is read through, and the lookup by name where the
+// catalog's no longer opens (spec: FM-3, FM-15).
+mod container_object;
+
 // What a run opens its Containers with: the envelopes this device keeps, or the
 // committed key table it reads where it keeps none (spec: KL-19).
 mod container_keys;

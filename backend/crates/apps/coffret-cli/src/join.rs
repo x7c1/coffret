@@ -9,6 +9,7 @@ use crate::answer::{Answer, Joined, Ran};
 use crate::consent::Asked;
 use crate::drive_client;
 use crate::refusal::Refusal;
+use crate::report::Report;
 use crate::storage_location::{account, storage};
 use coffret_shell::{passphrase, recovery_code};
 
@@ -117,10 +118,11 @@ pub async fn run(args: JoinArgs) -> anyhow::Result<Ran> {
 
     // Everything it says is on standard error, so it is said in either form.
     report(&joined);
-    Ok(Ran::clean(Answer::Joined(Joined::new(
-        &joined,
-        asked.get(),
-    ))))
+    Ok(Ran::found(
+        Report::of(&joined.findings),
+        Answer::Joined(Joined::new(&joined, asked.get())),
+        &joined.findings,
+    ))
 }
 
 /// What the flags say about where the Library already is.
@@ -189,6 +191,10 @@ fn report(joined: &JoinedLibrary) {
     }
     if let Some(said) = nothing_there_yet(joined.found) {
         eprintln!("\n{said}");
+    }
+    // A committed Keyring set the join's catch-up found short (spec: KL-15).
+    for finding in &joined.findings {
+        eprintln!("\n{finding}");
     }
     eprintln!(
         "\nNothing of the Library is on this device yet. Map a folder, then run \

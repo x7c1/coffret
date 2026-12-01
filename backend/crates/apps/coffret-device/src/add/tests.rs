@@ -103,6 +103,7 @@ async fn device_mapped_at(prefix: Option<&str>) -> Device {
         fetch_memory: Default::default(),
         filter_memory: Default::default(),
         live: Default::default(),
+        found_opening: Default::default(),
     };
     Device {
         library,

@@ -9,7 +9,7 @@ use google_drive_store::{
 use tracing::info;
 use zeroize::Zeroizing;
 
-use super::name_from_catalog::name_from_catalog;
+use super::name_from_catalog::{name_from_catalog, ReadFromCatalog};
 use super::{FoundOnStorage, JoinLibraryRequest, JoinedLibrary, JoinedProvider};
 use crate::account_envelope::AccountEnvelope;
 use crate::account_grant::{self, Bound};
@@ -17,6 +17,7 @@ use crate::account_name::AccountName;
 use crate::accounts::{Accounts, Choice, NewAccount};
 use crate::device_settings::{DeviceSettings, ProviderSettings};
 use crate::error::{CreationStep, Error, JoinedPlace, MismatchedLibrary, Result};
+use crate::findings::Findings;
 use crate::library_dir::LibraryDir;
 use crate::reach::Reach;
 use crate::staging::{Flow, Staging};
@@ -49,7 +50,11 @@ pub(super) const OPERATION: &str = "join_library";
 /// own, kept in its catalog (spec: FM-15), so a join is told none and reads it
 /// there, and the settings keep a copy of it for listing the Library before it
 /// is unlocked. A catch-up that does not complete leaves the copy out and the
-/// join standing — the first open catches up again and writes it.
+/// join standing — the first open catches up again and writes it — unless what
+/// stopped it is a Library written before this build's format, which no open
+/// reads either and which the join is refused with (spec: FM-15, FM-16). What
+/// the catch-up found of the committed Keyring is in
+/// [`JoinedLibrary::findings`] (spec: KL-15).
 ///
 /// The directory the Library is kept in is named after its ID. A Library that
 /// is already on this device is refused rather than joined a second time: on
@@ -152,7 +157,12 @@ where
     )
     .await
     {
-        Ok((settings, found, new_account)) => publish(staging, settings, found, new_account),
+        Ok(Built {
+            settings,
+            found,
+            new_account,
+            findings,
+        }) => publish(staging, settings, found, new_account, findings),
         Err(failure) => {
             staging.discard();
             Err(failure)
@@ -285,6 +295,15 @@ async fn resolved_provider(
     )))
 }
 
+/// What the steps of a join leave to be published.
+struct Built {
+    settings: DeviceSettings,
+    found: FoundOnStorage,
+    new_account: Option<NewAccount>,
+    /// What the catch-up the join ends with found (spec: KL-15).
+    findings: Findings,
+}
+
 /// Runs the steps, in the one order they work in.
 #[allow(clippy::too_many_arguments)]
 async fn build<P, F>(
@@ -296,7 +315,7 @@ async fn build<P, F>(
     staging: &mut Staging,
     enter_passphrase: P,
     open_url: F,
-) -> Result<(DeviceSettings, FoundOnStorage, Option<NewAccount>)>
+) -> Result<Built>
 where
     P: FnOnce() -> Result<Passphrase> + Send,
     F: FnOnce(&str) + Send,
@@ -339,14 +358,17 @@ where
 
     let settings = DeviceSettings::new(library_id, provider);
     library_files::write(staging, &settings, reach)?;
-    let named = match store {
+    let ReadFromCatalog { name, findings } = match store {
         Some(store) => {
             let keys = LibraryKeys::derive(master_key, code.epoch());
-            name_from_catalog(reach.library_store(store), staging, &keys).await
+            name_from_catalog(reach.library_store(store), staging, &keys).await?
         }
-        None => None,
+        None => ReadFromCatalog {
+            name: None,
+            findings: Findings::default(),
+        },
     };
-    let settings = match named {
+    let settings = match name {
         Some(name) => {
             let settings = settings.named(Some(name.into_string()));
             settings
@@ -356,7 +378,12 @@ where
         }
         None => settings,
     };
-    Ok((settings, found, new_account))
+    Ok(Built {
+        settings,
+        found,
+        new_account,
+        findings,
+    })
 }
 
 /// Reaches a grant that sees the folder that was named, reads which Library the
@@ -593,6 +620,7 @@ fn publish(
     settings: DeviceSettings,
     found: FoundOnStorage,
     new_account: Option<NewAccount>,
+    findings: Findings,
 ) -> Result<JoinedLibrary> {
     let dir = LibraryDir::of(settings.library_id)?;
     let path = staging.publish(&dir)?;
@@ -618,5 +646,6 @@ fn publish(
         settings,
         path,
         found,
+        findings,
     })
 }

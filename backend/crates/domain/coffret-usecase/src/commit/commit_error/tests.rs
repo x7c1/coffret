@@ -245,20 +245,24 @@ fn a_stopped_repair_reaches_a_caller_as_one_sentence_per_layer() {
     assert!(error.advice().is_some());
 }
 
-// FM-15: a Library whose Journal records predate the schema this build
-// reads is told to be made again, after the chain that says which schema
-// was found, and not left reading as a Library that is broken.
+// FM-15, FM-16: a Library whose Journal records, or whose checkpoint,
+// predate the schema this build reads is told to be made again, after the
+// chain that says which schema was found, and not left reading as a Library
+// that is broken.
 #[test]
-fn a_record_of_an_older_schema_advises_making_the_library_again() {
-    let error =
-        CommitError::Format(coffret_format::Error::UnsupportedJournalRecordSchema { schema: 2 });
-    let advice = error.advice().expect("an older schema has advice");
-    assert!(advice.contains("predates this build's format"), "{advice}");
-    assert!(advice.contains("coffret init"), "{advice}");
-    assert!(
-        chain(&error).iter().all(|link| !link.contains("predates")),
-        "the advice is said once, after the chain, and in none of its links",
-    );
+fn a_record_or_a_snapshot_of_an_older_schema_advises_making_the_library_again() {
+    for error in [
+        CommitError::Format(coffret_format::Error::UnsupportedJournalRecordSchema { schema: 2 }),
+        CommitError::Format(coffret_format::Error::UnsupportedIndexSnapshotSchema { schema: 5 }),
+    ] {
+        let advice = error.advice().expect("an older schema has advice");
+        assert!(advice.contains("predates this build's format"), "{advice}");
+        assert!(advice.contains("coffret init"), "{advice}");
+        assert!(
+            chain(&error).iter().all(|link| !link.contains("predates")),
+            "the advice is said once, after the chain, and in none of its links",
+        );
+    }
 }
 
 // Every other refusal either has no source, so its sentence is already the

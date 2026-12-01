@@ -67,6 +67,11 @@ pub use conflicts::{
 #[cfg(test)]
 mod coalescing;
 
+// Not a case of the backend suite either: a Container whose recorded handle
+// no longer opens, over the in-memory store that mints identifiers.
+#[cfg(test)]
+mod stale_handle;
+
 mod counting_store;
 
 mod control_walks;

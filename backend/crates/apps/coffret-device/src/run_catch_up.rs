@@ -52,6 +52,12 @@ impl OpenLibrary {
             .remembering(&self.fetch_memory),
         )
         .await?;
+        // What the open's own catch-up found of the Keyring is said with what
+        // this one's read found (spec: KL-15).
+        let outcome = CatchUpOutcome {
+            short: self.found_opening.said_with(outcome.short),
+            ..outcome
+        };
         // A Container the replay took out of the current set takes any parcel
         // this device kept of it along (spec: PK-21).
         self.let_go_parcels().await;
@@ -146,6 +152,7 @@ mod tests {
             fetch_memory: Default::default(),
             filter_memory: Default::default(),
             live: Default::default(),
+            found_opening: Default::default(),
         }
     }
 

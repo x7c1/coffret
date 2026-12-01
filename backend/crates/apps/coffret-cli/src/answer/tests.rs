@@ -965,21 +965,27 @@ fn a_record_needing_a_newer_build_answers_newer_build_needed() {
     assert!(message.contains("newer build of coffret"), "{message}");
 }
 
-// A Library whose Journal records predate the schema this build reads is not a
-// broken one, and not a sync that failed: it is named for what a person does
-// about it, and the advice says to make it again (spec: FM-15).
+// CK-9, FM-15, FM-16: a Library whose Journal records, or whose checkpoint — a
+// whole-Library Snapshot met by a catch-up or by a restore from nothing —
+// predate the schema this build reads is not a broken one, and not a sync that
+// failed: it is named for what a person does about it, and the advice says to
+// make it again.
 #[test]
-fn a_record_of_an_older_schema_answers_library_predates_format() {
-    for error in [
-        Error::CatchUp {
-            cause: Box::new(CommitError::Format(
-                FormatError::UnsupportedJournalRecordSchema { schema: 2 },
-            )),
-        },
-        Error::from(SyncError::Commit(coffret_device::CommitFailure::from(
-            CommitError::Format(FormatError::UnsupportedJournalRecordSchema { schema: 2 }),
-        ))),
-    ] {
+fn a_record_or_a_snapshot_of_an_older_schema_answers_library_predates_format() {
+    let older = [
+        FormatError::UnsupportedJournalRecordSchema { schema: 2 },
+        FormatError::UnsupportedIndexSnapshotSchema { schema: 5 },
+    ];
+    for error in older.iter().flat_map(|older| {
+        [
+            Error::CatchUp {
+                cause: Box::new(CommitError::Format(older.clone())),
+            },
+            Error::from(SyncError::Commit(coffret_device::CommitFailure::from(
+                CommitError::Format(older.clone()),
+            ))),
+        ]
+    }) {
         let answered = failed("sync", error);
         assert_eq!(
             answered["error"]["kind"], "library_predates_format",

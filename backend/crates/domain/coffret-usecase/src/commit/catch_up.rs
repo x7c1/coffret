@@ -321,8 +321,9 @@ async fn adopt(
 ///
 /// A Snapshot of a schema below the manifest's — a whole-Library Snapshot, or
 /// one older still — opens and is not passed over: it is a form this build no
-/// longer reads, so the catch-up stops there, adopting nothing
-/// (spec: CK-9, FM-16).
+/// longer reads, so the catch-up stops there, adopting nothing, and says the
+/// Library predates this build's format ([`refused_checkpoint`];
+/// spec: CK-9, FM-16).
 ///
 /// That skipping covers a candidate this device could not open at all. One that
 /// opens and then carries a payload no writer could have written — a Snapshot
@@ -370,10 +371,7 @@ async fn adoptable(
                 // is held (spec: CK-10): a candidate that checkpoints another
                 // head is not one this device may start from.
                 let manifest = decode_checkpoint(&decoded.payload, decoded.kind, generation)
-                    .map_err(|error| CommitError::CorruptControlObject {
-                        object: name.clone(),
-                        fault: ControlObjectFault::Unopenable(error),
-                    })?;
+                    .map_err(|error| refused_checkpoint(&name, error))?;
                 if pieces.is_none() {
                     *pieces = Some(PieceListing::read(reading.store, reading.retry).await?);
                 }
@@ -421,6 +419,28 @@ async fn adoptable(
         }
     }
     Ok(None)
+}
+
+/// What a checkpoint candidate that opened and then would not decode is
+/// answered with.
+///
+/// A Snapshot of a schema older than this build reads — a whole-Library
+/// Snapshot, written before manifests — is not a corrupt object: it is a
+/// Library written before this format, the same finding a Journal record of an
+/// older schema is (spec: FM-15, FM-16). So it is handed on as the format
+/// layer's own refusal, which is what every shell answers as a Library
+/// that predates this build's format, rather than wrapped as a control object
+/// that is not what the Library names. Any other refusal of the payload is
+/// that: an object that arrived whole and is still not the checkpoint its name
+/// is for (spec: CK-9, CK-10).
+fn refused_checkpoint(name: &ControlObjectName, error: coffret_format::Error) -> CommitError {
+    match error {
+        coffret_format::Error::UnsupportedIndexSnapshotSchema { .. } => CommitError::Format(error),
+        error => CommitError::CorruptControlObject {
+            object: name.clone(),
+            fault: ControlObjectFault::Unopenable(error),
+        },
+    }
 }
 
 /// Whether a refusal is evidence about one candidate rather than about the

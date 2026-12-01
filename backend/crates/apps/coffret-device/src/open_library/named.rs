@@ -24,7 +24,7 @@ use coffret_local_fs::UnixFs;
 use coffret_model::{LibraryName, Redacted};
 use coffret_sqlite_index::SqliteIndex;
 use coffret_usecase::catch_up::{catch_up_catalog, CatchUpRequest};
-use coffret_usecase::commit::{commit_batch, CommitRequest, PreparedBatch};
+use coffret_usecase::commit::{commit_batch, CommitRequest, PreparedBatch, ShortKeyring};
 use coffret_usecase::{Index, LibraryKeys, ObjectStore};
 use tracing::{info, warn};
 
@@ -59,17 +59,23 @@ const OPERATION: &str = "open_library";
 /// `None` where the catalog names nothing and there is no earlier name either,
 /// which is a Library joined before it was ever named: there is nothing to
 /// give it.
-pub(super) async fn try_read_or_give(
+///
+/// What the catch-up found of the committed Keyring is left in `short`, which
+/// the open hands on rather than only logs, whether or not what follows the
+/// catch-up succeeds: the catch-up keeps the envelopes it read, so the fetches
+/// after the open never read the set again to say it (spec: KL-15, KL-19).
+async fn try_read_or_give(
     store: &Arc<dyn ObjectStore>,
     index: &SqliteIndex,
     keys: &LibraryKeys,
     dir: &LibraryDir,
     settings: &DeviceSettings,
+    short: &mut Option<ShortKeyring>,
 ) -> Result<Option<LibraryName>> {
     if let Some(name) = index.library_name().await? {
         return Ok(Some(name));
     }
-    catch_up(store, index, keys).await?;
+    *short = catch_up(store, index, keys).await?;
     if let Some(name) = index.library_name().await? {
         return Ok(Some(name));
     }
@@ -108,6 +114,15 @@ pub(super) async fn try_read_or_give(
     Ok(Some(name))
 }
 
+/// What reading or giving the Library's name came to.
+pub(super) struct Named {
+    /// The Library's name, or `None` where there is none to read or give.
+    pub(super) name: Option<LibraryName>,
+    /// What the catch-up run to read it found of the committed Keyring
+    /// (spec: KL-15).
+    pub(super) short: Option<ShortKeyring>,
+}
+
 /// The name the Library's records give it, read by replaying them into a
 /// catalog of their own, made for this and removed once it has answered.
 async fn replayed_name(
@@ -120,7 +135,10 @@ async fn replayed_name(
     owner_only::create_dir(&naming)?;
     let read = async {
         let replayed = SqliteIndex::open(naming.join("index.sqlite"))?;
-        catch_up(store, &replayed, keys).await?;
+        // This catalog keeps nothing this device fetches with, and its
+        // catch-up reads the same Keyring set the open's own catch-up read,
+        // whose finding is the one said.
+        let _same_set = catch_up(store, &replayed, keys).await?;
         Ok(replayed.library_name().await?)
     }
     .await;
@@ -150,13 +168,14 @@ fn remove(path: &std::path::Path) -> std::result::Result<(), coffret_usecase::Lo
     }
 }
 
-/// Brings `index` to the Library's head (spec: CK-9).
+/// Brings `index` to the Library's head (spec: CK-9), and hands back what
+/// its read of the committed Keyring found of the set (spec: KL-15).
 async fn catch_up(
     store: &Arc<dyn ObjectStore>,
     index: &dyn Index,
     keys: &LibraryKeys,
-) -> Result<()> {
-    catch_up_catalog(CatchUpRequest::new(
+) -> Result<Option<ShortKeyring>> {
+    let outcome = catch_up_catalog(CatchUpRequest::new(
         store.as_ref(),
         index,
         keys,
@@ -164,7 +183,7 @@ async fn catch_up(
         now(),
     ))
     .await?;
-    Ok(())
+    Ok(outcome.short)
 }
 
 /// [`try_read_or_give`], where a failure is recorded rather than raised.
@@ -178,8 +197,9 @@ pub(super) async fn read_or_give(
     keys: &LibraryKeys,
     dir: &LibraryDir,
     settings: &DeviceSettings,
-) -> Option<LibraryName> {
-    match try_read_or_give(store, index, keys, dir, settings).await {
+) -> Named {
+    let mut short = None;
+    let name = match try_read_or_give(store, index, keys, dir, settings, &mut short).await {
         Ok(name) => name,
         Err(refused) => {
             warn!(
@@ -191,7 +211,8 @@ pub(super) async fn read_or_give(
             );
             None
         }
-    }
+    };
+    Named { name, short }
 }
 
 /// Moves the Library in `dir` to the directory its ID names, where an earlier

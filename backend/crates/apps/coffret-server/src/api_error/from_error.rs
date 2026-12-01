@@ -116,7 +116,7 @@ impl From<Error> for ApiError {
 /// whose exclusion did not hold and which no reader picks a side of
 /// (spec: CP-3, FM-12).
 ///
-/// A Journal record of a schema older than this build reads is
+/// A Journal record or a Snapshot of a schema older than this build reads is
 /// `library_predates_format` rather than `unverified`: the Library is not
 /// corrupt, it was written before this format, and nothing but making it
 /// again reads it ([`ApiError::library_predates_format`]).
@@ -184,13 +184,15 @@ fn from_commit(commit: &CommitError) -> ApiError {
         CommitError::Format(FormatError::JournalRecordNeedsNewerBuild { .. }) => {
             ApiError::could_not_answer()
         }
-        // The other side of the same line: a record of a schema older than
-        // this build reads. What Storage holds is a Library written before
-        // this format, not one that is corrupt, and the remedy is to make it
-        // again (spec: FM-15).
-        CommitError::Format(FormatError::UnsupportedJournalRecordSchema { .. }) => {
-            ApiError::library_predates_format()
-        }
+        // The other side of the same line: a record, or the checkpoint a
+        // catch-up or a restore would start from, of a schema older than this
+        // build reads. What Storage holds is a Library written before this
+        // format, not one that is corrupt, and the remedy is to make it again
+        // (spec: FM-15, FM-16).
+        CommitError::Format(
+            FormatError::UnsupportedJournalRecordSchema { .. }
+            | FormatError::UnsupportedIndexSnapshotSchema { .. },
+        ) => ApiError::library_predates_format(),
         CommitError::Format(_) | CommitError::CorruptControlObject { .. } => ApiError::unverified(
             "what Storage answered with is not the control state the Library names",
         ),
