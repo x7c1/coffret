@@ -154,6 +154,14 @@ Concept background: [Keyring](../../concepts/keyring/),
     that the set was short is kept only until this process next catches up
     or runs a write (sync, freeze, delete); either one forgets it, so the
     next run reads the set again and reports only what that read finds.
+  - A catch-up a device makes as a step of another flow rather than as a run of
+    its own — the one a join ends with, or the one an open makes to read the
+    Library's name from a catalog that holds none — keeps the entries it read
+    (KL-19), so the fetches after it read no replica. What it found of the set
+    is surfaced in that flow's own answer instead: the join's, and for an open,
+    the first catch-up or fetch over the Library it opened, once. A write run
+    over it reads the set itself (KL-11), so what the open found goes unsaid
+    there rather than said after a repair may have mended it.
   - A repair keeps the commitment it had (KL-13, KL-14), so the commitment
     alone cannot tell a repaired set from the one a short finding was about.
     A key table read from a whole set may be reused across a catch-up that

@@ -351,6 +351,7 @@ fn library(index: Arc<dyn Index>) -> OpenLibrary {
         fetch_memory: Default::default(),
         filter_memory: Default::default(),
         live: Default::default(),
+        found_opening: Default::default(),
     }
 }
 

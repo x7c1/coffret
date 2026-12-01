@@ -43,6 +43,16 @@ pub enum Report {
 const FINDINGS: u8 = 2;
 
 impl Report {
+    /// What a run that reported `findings` answers with: findings only where
+    /// one of them leaves something for somebody to act on.
+    pub fn of(findings: &Findings) -> Self {
+        if findings.needs_attention() {
+            Self::Findings
+        } else {
+            Self::Clean
+        }
+    }
+
     /// What a run that failed exits with, which no report is: a run that
     /// failed has no answer to report on.
     pub const FAILED: u8 = 1;
@@ -248,12 +258,7 @@ pub fn summary(lines: &[String], form: Form) {
 /// it is asserted on here rather than by reading a process's standard output.
 fn findings_said(findings: &Findings) -> (Vec<String>, Report) {
     let lines = findings.iter().map(ToString::to_string).collect();
-    let report = if findings.needs_attention() {
-        Report::Findings
-    } else {
-        Report::Clean
-    };
-    (lines, report)
+    (lines, Report::of(findings))
 }
 
 #[cfg(test)]

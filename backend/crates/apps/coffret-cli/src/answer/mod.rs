@@ -130,10 +130,11 @@ error is kind, message (the sentence the text form prints), advice (the
 lines printed after it), and found and supported for \"unsupported_schema\".
 A Journal record this build is too old to apply is
 \"newer_build_needed\", and one of a schema older than this build reads
-is \"library_predates_format\": the Library is to be made again. A
-rename refused before anything was written is \"nothing_to_rename\",
-\"same_path\", \"reserved_namespace\", \"into_itself\",
-\"destination_taken\", \"file_and_folder\" or \"rename_rule\". A
+is \"library_predates_format\", as is a Snapshot of an older schema: the
+Library is to be made again. A rename refused before anything was written
+is \"nothing_to_rename\", \"same_path\", \"reserved_namespace\",
+\"into_itself\", \"destination_taken\", \"file_and_folder\" or
+\"rename_rule\". A
 prune refused before it removed anything is \"nothing_committed\",
 \"keyring_not_committed\" or \"keyring_incomplete\". A repack refused
 before it committed anything, because a Pack it had to rewrite could not

@@ -317,7 +317,7 @@ mod recorded_mapping;
 pub use recorded_mapping::RecordedMapping;
 
 mod open_library;
-pub use open_library::{move_to_its_id, open_library, OpenLibrary};
+pub use open_library::{move_to_its_id, open_library, FoundOpening, OpenLibrary};
 
 // How a device's own files are created: owner-only, and through a rename, so an
 // interrupted write leaves what was there rather than half of what replaces it.

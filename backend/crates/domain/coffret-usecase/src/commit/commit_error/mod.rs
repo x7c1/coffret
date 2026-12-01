@@ -555,9 +555,9 @@ impl CommitError {
     /// instead, and a diagnostic event never carries it: it is for the person
     /// at the terminal, and [`redacted`](Redacted::redacted) is unchanged by it.
     ///
-    /// [`UnrepairedKeyring`](Self::UnrepairedKeyring) and a Journal record of a
-    /// schema older than this build reads are the two refusals here that both
-    /// advise and have a source. The others that say what to do —
+    /// [`UnrepairedKeyring`](Self::UnrepairedKeyring) and a Journal record or
+    /// a Snapshot of a schema older than this build reads are the refusals
+    /// here that both advise and have a source. The others that say what to do —
     /// [`EpochActivated`](Self::EpochActivated) among them — have no source, so
     /// their sentence is the last line of the chain already and keeps its
     /// advice.
@@ -569,11 +569,15 @@ impl CommitError {
             Self::UnrepairedKeyring { .. } => {
                 Some("running again examines the committed Keyring and repairs it afresh")
             }
-            // A Library written before the record schema this build reads is
-            // not broken, and nothing here reads or repairs it: every record
-            // of it is one this build refuses (spec: FM-15). The one gesture
-            // is to make the Library again in the current format.
-            Self::Format(coffret_format::Error::UnsupportedJournalRecordSchema { .. }) => Some(
+            // A Library written before the record or Snapshot schema this
+            // build reads is not broken, and nothing here reads or repairs it:
+            // every record of it, or the checkpoint a device would start
+            // from, is one this build refuses (spec: FM-15, FM-16). The one
+            // gesture is to make the Library again in the current format.
+            Self::Format(
+                coffret_format::Error::UnsupportedJournalRecordSchema { .. }
+                | coffret_format::Error::UnsupportedIndexSnapshotSchema { .. },
+            ) => Some(
                 "this Library predates this build's format, and nothing of it is read or \
                  repaired — make it again with `coffret init` and bring its files in again",
             ),

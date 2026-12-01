@@ -103,8 +103,8 @@ impl ApiError {
         )
     }
 
-    /// The Library was written before the Journal record schema this build
-    /// reads, so nothing of it is read or repaired here (spec: FM-15).
+    /// The Library was written before the Journal record or Snapshot schema this
+    /// build reads, so nothing of it is read or repaired here (spec: FM-15, FM-16).
     ///
     /// Its own kind rather than `unverified`, because that one says what
     /// Storage holds is not what the Library names — a Library to distrust —
