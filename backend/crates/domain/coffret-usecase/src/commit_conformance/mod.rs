@@ -197,6 +197,7 @@ mod segments;
 pub use segments::{
     a_commit_adding_no_container_leaves_a_stale_segment_live,
     a_commit_adding_no_container_writes_no_keyring_object,
+    a_commit_carries_over_at_most_the_cap_from_rebuilds_and_merges,
     a_commit_writes_only_the_segment_it_adds,
     a_library_of_one_whole_generation_commits_segments_beside_it,
     a_lost_newest_segment_mapping_nothing_is_replaced,
@@ -204,6 +205,7 @@ pub use segments::{
     a_mostly_stale_segment_is_rebuilt_in_the_record_that_adds_a_segment,
     a_replica_listed_unchanged_is_not_read_again, a_replica_whose_digest_changed_is_read_again,
     every_replica_is_read_where_the_store_reports_no_digest,
+    small_segments_are_merged_a_segments_worth_at_a_time,
     small_segments_are_merged_in_the_record_that_adds_a_segment,
 };
 
@@ -354,6 +356,8 @@ macro_rules! commit_conformance {
             every_replica_is_read_where_the_store_reports_no_digest,
             small_segments_are_merged_in_the_record_that_adds_a_segment,
             a_mostly_stale_segment_is_rebuilt_in_the_record_that_adds_a_segment,
+            small_segments_are_merged_a_segments_worth_at_a_time,
+            a_commit_carries_over_at_most_the_cap_from_rebuilds_and_merges,
             a_commit_adding_no_container_leaves_a_stale_segment_live,
             a_manifest_of_several_live_segments_is_adopted,
         );

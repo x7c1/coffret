@@ -283,8 +283,9 @@ The targets:
      segments they are of — beside the Library's whole live Keyring (every
      replica of every live segment) and the count of Containers in the
      catalog. A commit writes the replicas of the segment its batch adds, and
-     once more than sixteen segments under half full are live it merges them
-     into one written with it, which the segment count shows;
+     once more than sixteen segments under half full are live it merges the
+     smallest of them, up to a segment's worth of elements, into one written
+     with it, which the segment count shows;
   2. the checkpoint that follows: a commit writes one only once the Journal
      past the newest checkpoint has grown past the checkpoint policy's
      threshold, so it is written by `coffret prune`, which makes sure the head

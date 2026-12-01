@@ -944,10 +944,15 @@ fields until a coordinated implementation changes the format.
     small segments into one, and when it rebuilds a segment out of its current
     elements, are the writer's parameters and no part of this format, beyond
     FM-15's bar on merging or rebuilding in a commit that adds no Container. The
-    parameters this version is built around are 4,096 elements a segment, at
-    most 16 small segments — each holding fewer than half that — live at once,
-    and rebuilding a segment more than half of whose elements are of
-    Containers no longer current.
+    parameters this version is built around are 4,096 elements a segment;
+    merging small segments — each holding fewer than half that — once more
+    than 16 are live, smallest first; rebuilding a segment more than half of
+    whose elements are of Containers no longer current; and carrying over, in
+    one commit, at most 4,096 current elements from the segments it merges and
+    rebuilds together, so that its Keyring upload stays about one segment's
+    worth beside the segments its own additions fill. What does not fit stays
+    live for a later commit that adds a Container, so more than 16 small
+    segments may be live for a while.
   - The maps are forward-open on FM-9's terms, as FM-15's are.
 - **FM-18.** A Library's Storage Objects live flat in one **app folder**, whose
   name is `coffret-` followed by the **Library ID**: 64 bits drawn from a
