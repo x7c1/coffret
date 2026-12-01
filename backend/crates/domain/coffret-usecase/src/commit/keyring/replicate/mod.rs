@@ -68,8 +68,14 @@ pub(in crate::commit) struct Replicated {
 ///   rebuilt out of its current elements, where the policy says so and the
 ///   batch adds Containers.
 /// - **The small segments** — each holding fewer than half of the policy's
-///   cap — are merged once more of them than the policy allows would be live
-///   after a commit whose batch adds Containers.
+///   cap — are merged, smallest first, once more of them than the policy
+///   allows would be live after a commit whose batch adds Containers.
+///
+/// A commit carries over at most the policy's cap of elements from the
+/// segments it rebuilds and merges together; the rest stay live for a later
+/// commit that adds Containers (spec: FM-17). A lost segment is replaced
+/// even where nothing of the cap is left, and what its replacement carries is
+/// not counted against it.
 ///
 /// The elements gathered are written in Container ID order, cut into segments
 /// of at most the policy's cap, at consecutive generations past the newest

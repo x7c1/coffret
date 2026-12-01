@@ -6,12 +6,12 @@
 /// Library of a million Containers stays a few hundred segments (spec: FM-17).
 const DEFAULT_ELEMENT_CAP: usize = 4_096;
 
-/// How many small segments may be live before a commit merges them.
+/// How many small segments may be live before a commit starts merging them.
 ///
 /// Each live segment costs every check before a commit a listing of its
 /// replicas and every reader of the whole key table a read, so the small ones a
 /// run of small commits leaves are folded together once there are more than
-/// this many (spec: FM-17).
+/// this many, as many at a time as one commit may carry over (spec: FM-17).
 const DEFAULT_SMALL_SEGMENT_LIMIT: usize = 16;
 
 /// How a commit cuts and keeps the live Keyring segments (spec: FM-17,
@@ -20,17 +20,23 @@ const DEFAULT_SMALL_SEGMENT_LIMIT: usize = 16;
 /// A segment is **small** when it holds fewer than half of `element_cap`
 /// elements, and **mostly stale** when more than half of its elements are of
 /// Containers that are no longer current. A commit whose batch adds
-/// Containers merges every small segment once more than `small_segment_limit`
-/// are live, and rebuilds a mostly stale segment out of its current elements,
-/// carrying either in the record that adds its own segment; a commit that adds
-/// none does neither (spec: FM-15).
+/// Containers merges the small segments, smallest first, once more than
+/// `small_segment_limit` are live, and rebuilds a mostly stale segment out of
+/// its current elements, carrying either in the record that adds its own
+/// segment; a commit that adds none does neither (spec: FM-15). What one commit
+/// carries over from the segments it rebuilds and merges together is at most
+/// `element_cap` current elements, and what does not fit is left live for a
+/// later commit (spec: FM-17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SegmentPolicy {
-    /// The most elements a segment holds (spec: FM-17).
+    /// The most elements a segment holds, and the most current elements one
+    /// commit carries over from the segments it rebuilds and merges
+    /// (spec: FM-17).
     ///
     /// At least one: a segment that may hold nothing never holds an addition.
     pub element_cap: usize,
-    /// How many small segments may be live before they are merged.
+    /// How many small segments may be live before a commit starts merging
+    /// them.
     pub small_segment_limit: usize,
     /// Whether a mostly stale segment is rebuilt out of its current elements.
     ///

@@ -27,11 +27,13 @@ not the whole key table, and a commit that adds no Container writes no
 Keyring object unless a segment lost every replica or a replica needs
 repair (spec: FM-15, KL-13). A segment that has come to hold more elements of
 departed Containers than of current ones is **rebuilt** into a new segment
-of its current elements, and once too many **small** segments are live they
-are **merged** into one; either is
+of its current elements, and once too many **small** segments are live the
+smallest of them are **merged** into one; either is
 carried by the record of a commit that adds a Container, which adds the new
-segment and removes the ones it replaces (spec: FM-15, FM-17). Until such a
-commit, a stale segment stays live.
+segment and removes the ones it replaces (spec: FM-15, FM-17). One commit
+carries over about a segment's worth of elements from what it rebuilds and
+merges, so the rest wait for later commits. Until such a commit, a stale
+segment stays live.
 
 A [Journal](../journal/) record says which segments its commit **added** and
 which it **removed**, and an [Index Snapshot](../index-snapshot/) lists the
@@ -213,7 +215,7 @@ candidate rather than a degraded Keyring.
 - examine (the live segments' replica sets, on every commit, to learn which
   positions a valid replica no longer stands at — reading only those whose
   listed digest is not the one a read verified)
-- merge (the small live segments into one), rebuild (a mostly stale segment
+- merge (the smallest small live segments into one), rebuild (a mostly stale segment
   out of its current elements) — each in the record of a commit that adds a
   Container, which adds the new segment and removes what it merged or rebuilt
   (spec: FM-15, FM-17)

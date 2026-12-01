@@ -14,6 +14,18 @@ use crate::object_store::ObjectStore;
 
 /// Adds to `removed` the live segments this commit rebuilds or merges, and
 /// to `elements` the current elements they carry (see [`replicate`](super::replicate)).
+///
+/// What one commit carries over from existing segments is bounded, so that its
+/// Keyring upload stays about one segment's worth however much is waiting
+/// (spec: FM-17): the current elements of the segments it rebuilds and merges,
+/// together, are at most the policy's cap. The batch's own elements, and those
+/// [`replace_lost`](fn@super::replace_lost) gathered before this, are not counted.
+/// Mostly stale segments are taken first, oldest first, and one whose current
+/// elements do not fit what is left is passed over; then the small segments,
+/// smallest first (ties by generation), until the next would not fit. A small
+/// segment is counted at every element it holds, current or not, since that is
+/// known without reading it. What is not taken stays live, and the next commit
+/// that adds a Container considers it again.
 // What `plan` reads, and the three parts of the plan it updates; grouping
 // them would be a type no other step shares.
 #[allow(clippy::too_many_arguments)]
@@ -29,6 +41,10 @@ pub(super) async fn rebuild_and_merge(
     elements: &mut BTreeMap<ContainerId, KeyringElement>,
     tables: &mut BTreeMap<Generation, KeyTable>,
 ) -> CommitResult<()> {
+    // How many current elements this commit may still carry over from the
+    // segments it rebuilds and merges.
+    let mut budget = policy.segments.cap();
+
     // How many current Containers each segment maps once this batch is
     // committed, as the rows this device keeps count them.
     let mut current = index.kept_envelope_counts().await?;
@@ -48,14 +64,15 @@ pub(super) async fn rebuild_and_merge(
 
     // A mostly stale segment, by the rows' count; the count is confirmed
     // against the segment's own table before it is rebuilt, since an Index
-    // migrated without rows undercounts.
+    // migrated without rows undercounts. Rows never overcount, so a segment
+    // whose rows alone exceed the budget is not read.
     let mut rebuild = Vec::new();
     for segment in &standing {
         let Some(&count) = examined.elements.get(&segment.generation()) else {
             continue;
         };
         let rows = current.get(&segment.generation()).copied().unwrap_or(0);
-        if count > 0 && policy.segments.is_stale(count, rows) {
+        if count > 0 && policy.segments.is_stale(count, rows) && rows <= budget as u64 {
             rebuild.push((*segment).clone());
         }
     }
@@ -63,56 +80,84 @@ pub(super) async fn rebuild_and_merge(
     for segment in &rebuild {
         let table = &tables[&segment.generation()];
         let kept = current_elements(index, table, removals).await?;
-        if policy
+        if !policy
             .segments
             .is_stale(table.elements().len() as u64, kept.len() as u64)
         {
+            continue;
+        }
+        if kept.len() > budget {
             debug!(
                 generation = segment.generation().get(),
-                elements = table.elements().len(),
                 current = kept.len(),
-                "rebuilding a mostly stale Keyring segment out of its current elements",
+                budget,
+                "leaving a mostly stale Keyring segment for a later commit: its current \
+                 elements exceed what this commit may still carry over",
             );
-            removed.insert(segment.generation());
-            elements.extend(
-                kept.into_iter()
-                    .map(|element| (element.container_id, element)),
-            );
+            continue;
         }
+        debug!(
+            generation = segment.generation().get(),
+            elements = table.elements().len(),
+            current = kept.len(),
+            "rebuilding a mostly stale Keyring segment out of its current elements",
+        );
+        budget -= kept.len();
+        removed.insert(segment.generation());
+        elements.extend(
+            kept.into_iter()
+                .map(|element| (element.container_id, element)),
+        );
     }
 
-    // The small segments left standing, and the ones this commit would add.
-    let small: Vec<&KeyringCommitment> = standing
+    // The small segments left standing, smallest first, and the ones this
+    // commit would add.
+    let mut small: Vec<(u64, &KeyringCommitment)> = standing
         .iter()
         .copied()
         .filter(|segment| !removed.contains(&segment.generation()))
-        .filter(|segment| {
+        .filter_map(|segment| {
             examined
                 .elements
                 .get(&segment.generation())
-                .is_some_and(|&count| policy.segments.is_small(count))
+                .filter(|&&count| policy.segments.is_small(count))
+                .map(|&count| (count, segment))
         })
         .collect();
+    small.sort_by_key(|(count, segment)| (*count, segment.generation()));
     let cap = policy.segments.cap();
     let adding = elements.len().div_ceil(cap);
     let last = elements.len() - adding.saturating_sub(1) * cap;
     let adding_small = usize::from(adding > 0 && policy.segments.is_small(last as u64));
-    if small.len() + adding_small > policy.segments.small_segment_limit && adding + small.len() > 1
-    {
-        let merging: Vec<KeyringCommitment> = small.into_iter().cloned().collect();
-        read_missing(store, keys, policy, listing, &merging, tables).await?;
-        debug!(
-            segments = merging.len(),
-            "merging the small live Keyring segments",
+    if small.len() + adding_small <= policy.segments.small_segment_limit {
+        return Ok(());
+    }
+    let mut merging = Vec::new();
+    for (count, segment) in &small {
+        let Some(left) = budget.checked_sub(*count as usize) else {
+            break;
+        };
+        budget = left;
+        merging.push((*segment).clone());
+    }
+    // A merge has to leave fewer segments live than it takes: one segment
+    // alone is merged only into a segment the batch adds anyway.
+    if adding + merging.len() <= 1 {
+        return Ok(());
+    }
+    read_missing(store, keys, policy, listing, &merging, tables).await?;
+    debug!(
+        segments = merging.len(),
+        left = small.len() - merging.len(),
+        "merging the smallest small live Keyring segments",
+    );
+    for segment in &merging {
+        let kept = current_elements(index, &tables[&segment.generation()], removals).await?;
+        removed.insert(segment.generation());
+        elements.extend(
+            kept.into_iter()
+                .map(|element| (element.container_id, element)),
         );
-        for segment in &merging {
-            let kept = current_elements(index, &tables[&segment.generation()], removals).await?;
-            removed.insert(segment.generation());
-            elements.extend(
-                kept.into_iter()
-                    .map(|element| (element.container_id, element)),
-            );
-        }
     }
 
     Ok(())
