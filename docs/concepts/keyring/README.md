@@ -209,21 +209,33 @@ candidate rather than a degraded Keyring.
   one writes the Keyring afresh for a new Master Key epoch, while this one puts
   back the committed generation as it already was, inventing nothing and
   deleting nothing (spec: KL-13, KL-14, KL-15)
-- prepare (a Keyring for the post-commit Container set — a segment for the
-  Containers the commit adds)
+- prepare (a segment for the Containers a commit adds; the post-commit key
+  table is the union of the live segments once the record is applied)
 - add, remove (a segment, in the record of the commit that does so)
-- replicate (a Keyring generation before the Journal commit that selects it)
+- replicate (each segment a commit adds — a Keyring generation of its own —
+  before the Journal commit whose record adds it to the live segments)
+  (spec: KL-3, FM-15)
+- replace (a live segment, by removing it and adding another in one record:
+  the segment holding a Container whose envelope becomes a key-lost marker,
+  and a segment that lost every replica, which a device that keeps its current
+  envelopes replaces with a segment of them) (spec: KL-7, KL-16, FM-15)
 - examine (the live segments' replica sets, on every commit, to learn which
   positions a valid replica no longer stands at — reading only those whose
   listed digest is not the one a read verified)
-- merge (the smallest small live segments into one), rebuild (a mostly stale segment
-  out of its current elements) — each in the record of a commit that adds a
-  Container, which adds the new segment and removes what it merged or rebuilt
-  (spec: FM-15, FM-17)
+- merge (the smallest small live segments into one), rebuild (a mostly stale
+  segment out of its current elements) — each in the record of a commit that
+  adds a Container, which adds the new segment and removes what it merged or
+  rebuilt (spec: FM-15, FM-17)
+- rebuild (a new complete Keyring generation after Keyring loss, from
+  authenticated local key material) — set against the rebuild above: that one
+  carries a stale segment's current elements, read from its own replicas, into
+  a new segment, while this one writes envelopes out of key material held
+  outside Storage, because no replica survives to read (spec: RV-8)
 - repair (a degraded committed replica set, before the commit that would
   otherwise write past it)
-- supersede (an older generation, once a later one of the same epoch is
-  committed and complete)
+- supersede (a generation, once a later one of the same epoch is committed
+  and complete and it is no longer a live segment: one below the oldest live
+  segment, or a segment a record removed) (spec: KL-18)
 - dispose of (the superseded generations, during `prune`, to the provider's
   trash)
 - fetch (the Keyring first, when recovering)
@@ -260,7 +272,8 @@ candidate rather than a degraded Keyring.
 ## Related Concepts
 
 - [Key Envelope](../key-envelope/) — what the Keyring collects
-- [Journal](../journal/) — atomically selects an exact Keyring commitment
+- [Journal](../journal/) — each record atomically adds and removes live
+  segments, naming each segment it adds by its exact Keyring commitment
 - [Master Key](../master-key/) — what rotation replaces
 - [Storage](../storage/) — where the Keyring lives
 - [Storage Object](../storage-object/) — the broader object category a

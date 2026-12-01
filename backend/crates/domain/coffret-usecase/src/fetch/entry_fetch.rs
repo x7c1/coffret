@@ -46,7 +46,7 @@ pub enum EntryFetch {
 ///
 /// The verdict is [`EntryFetch`]'s four answers. Beside it are the things a run
 /// of one Entry can notice or do that are not about that Entry: the committed
-/// Keyring set it read the envelope from, where the read had to step over a
+/// Keyring's replica sets, where the run read them and had to step over a
 /// position to reach a valid replica (spec: KL-5, KL-15) — a reader that only
 /// ever opens files would otherwise never hear of it, since a fetch writes
 /// nothing and repairs nothing; the Entries the parcels it read placed besides
@@ -56,9 +56,16 @@ pub enum EntryFetch {
 pub struct EntryFetchOutcome {
     /// What became of the Entry.
     pub fetch: EntryFetch,
-    /// The finding about the committed Keyring, where the run read one and had
-    /// to step over a position of it. `None` where it read no Keyring at all —
-    /// the Entry was already here, or declined before the envelope mattered.
+    /// The finding about the committed Keyring, where the run read some of its
+    /// replicas and had to step over a position of them (spec: KL-15).
+    ///
+    /// A run reads replicas in two places: its catch-up, if it moves the
+    /// catalog, reads the segments that became live and keeps their
+    /// envelopes; and opening the Container reads the live segments only
+    /// where this device keeps no envelope for it (spec: KL-19). The
+    /// catch-up's finding is carried whatever becomes of the Entry, and where
+    /// both read, the graver of the two is. `None` where neither stepped over
+    /// a position, including a run that read no replica at all.
     pub short: Option<ShortKeyring>,
     /// The other Entries placed out of the parcels the run read or held, in
     /// stream order (spec: PK-16).
@@ -73,7 +80,12 @@ pub struct EntryFetchOutcome {
 }
 
 impl EntryFetchOutcome {
-    /// A verdict reached without reading the committed Keyring.
+    /// The verdict alone, with nothing noticed beside it: no finding about the
+    /// Keyring, no other Entry placed, no parcel found unheld.
+    ///
+    /// A run that noticed something sets the matching field on the value this
+    /// returns — the finding of its catch-up included, whatever the verdict
+    /// (spec: KL-15, KL-19).
     pub fn of(fetch: EntryFetch) -> Self {
         Self {
             fetch,

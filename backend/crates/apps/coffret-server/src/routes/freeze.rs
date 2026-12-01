@@ -82,7 +82,8 @@ pub async fn freeze(
 /// Library open, nothing is written on this device, and nothing is armed. It is
 /// refused exactly where the `POST` is — a folder no mapping of this device
 /// reaches, and the Library root with no selection kept for it — because a
-/// count of what a refused call would pack is a count of nothing.
+/// count of what a refused call would pack is a count of nothing
+/// (spec: LA-49).
 pub async fn preview(
     State(state): State<Arc<ServerState>>,
     Query(query): Query<PathQuery>,
