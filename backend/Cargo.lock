@@ -1244,6 +1244,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "coffret-transfer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "rusqlite",
+ "tempfile",
+]
+
+[[package]]
 name = "coffret-usecase"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,18 @@
+[package]
+name = "coffret-transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+# The device's Index file, opened read-only: which Keyring segments are live,
+# which pieces the kept manifest lists, and the catalog two devices are
+# compared by. The harness must never be able to write a row.
+rusqlite = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
