@@ -1,9 +1,14 @@
 use std::collections::BTreeSet;
 
-use coffret_model::{ContainerId, ContainerKeyStatus, Generation, KeyTable, Redacted};
-use tracing::{info, warn};
+use coffret_model::{
+    ContainerId, ContainerKeyStatus, Generation, KeyTable, KeyringCommitment, Redacted,
+};
+use tracing::{debug, info, warn};
 
-use crate::commit::{catch_up, read_committed, CaughtUp, ControlKeys, ShortKeyring, ShortReport};
+use crate::commit::{
+    catch_up, gravest, inspect, keep_envelopes, read_segments, CaughtUp, CommitError, ControlKeys,
+    ShortKeyring, ShortReport,
+};
 use crate::freeze::freeze_error::FreezeResult;
 use crate::freeze::freeze_outcome::FreezeOutcome;
 use crate::freeze::freeze_request::FreezeRequest;
@@ -24,12 +29,13 @@ use crate::upload;
 /// Packs the eligible local files under one folder into Packs (spec: PK-17).
 ///
 /// The whole path, in the order it has to happen in: catch the Index up to the
-/// Library's head (spec: CK-9), read the committed Keyring so the run knows
-/// which Containers cannot be opened at all (spec: KL-1, KL-7), scan the folder
-/// for what this invocation may absorb (spec: PK-1, PK-13, PK-14), sort the
-/// selection by Entry Path and cut it into Packs around the target (spec: PK-3,
-/// PK-4, PK-6), spool each Pack through the streaming encoder, upload them, and
-/// commit one Journal batch (spec: PK-7, CP-1).
+/// Library's head (spec: CK-9), check the committed Keyring as a commit does
+/// and learn which Containers cannot be opened at all (spec: KL-1, KL-7,
+/// KL-11, KL-19), scan the folder for what this invocation may absorb (spec:
+/// PK-1, PK-13, PK-14), sort the selection by Entry Path and cut it into Packs
+/// around the target (spec: PK-3, PK-4, PK-6), spool each Pack through the
+/// streaming encoder, upload them, and commit one Journal batch (spec: PK-7,
+/// CP-1).
 ///
 /// The catch-up comes first because eligibility is a question about the current
 /// Library: which Container holds each Entry, and of what kind. A run that
@@ -140,7 +146,7 @@ pub async fn freeze_folder(request: FreezeRequest<'_>) -> FreezeResult<FreezeOut
         base,
         key_lost,
         short,
-    } = read_keyring(store, index, keys.control(), &policy.retry, &caught).await?;
+    } = check_keyring(store, index, keys.control(), &policy.retry, &caught).await?;
     // What an interrupted run left is settled before the scan reads which files
     // are this device's, under the ownership this run already holds and before
     // it has a row of its own: a batch the catch-up found committed is
@@ -166,7 +172,7 @@ pub async fn freeze_folder(request: FreezeRequest<'_>) -> FreezeResult<FreezeOut
     // decides from a reading that missed its later pages (spec: PK-17).
     let live = live.since_now();
     let reservations = index.reservations().await?;
-    // The read's finding, from here to wherever this run ends. Said as the
+    // The check's finding, from here to wherever this run ends. Said as the
     // guard goes out of scope — by the last line of the run or by any `?`
     // before it — unless the commit's examination of the same generation has
     // spoken for it (spec: KL-11, KL-15). One word about a set found short, on
@@ -331,8 +337,9 @@ pub async fn freeze_folder(request: FreezeRequest<'_>) -> FreezeResult<FreezeOut
     Ok(outcome)
 }
 
-/// Reads the committed Keyring: which Containers it records no key for
-/// (spec: KL-7), and whether the set it was read from is short.
+/// Checks the committed Keyring the way a commit does, and learns which
+/// Containers it records no key for (spec: KL-7, KL-11, KL-19), and whether the
+/// set is short (spec: KL-15).
 ///
 /// A freeze has to know which keys are lost, for two opposite reasons. A
 /// one-file Container whose key is lost is eligible whatever its content
@@ -342,16 +349,25 @@ pub async fn freeze_folder(request: FreezeRequest<'_>) -> FreezeResult<FreezeOut
 /// flow's to repair, so it is surfaced rather than passed over (spec: PK-14).
 ///
 /// The catch-up before it is what the whole run's eligibility rests on, and
-/// reading the Keyring needs the walk of Storage it leaves behind (spec: CK-9,
-/// FM-12). A Library that has committed nothing has no Keyring and no current
-/// Entry, so there is nothing to be lost and every local file is simply new —
-/// and no set to find short either.
+/// the check needs the walk of Storage it leaves behind (spec: CK-9, FM-12). A
+/// Library that has committed nothing has no Keyring and no current Entry, so
+/// there is nothing to be lost and every local file is simply new — and no set
+/// to find short either.
 ///
-/// The other half is the degradation, which the run holds in a
-/// [`ShortReport`] and says on its way out — from whichever line it leaves
-/// by — unless the commit's examination of the same generation has spoken for
-/// it: see [`KeyringFindings`] and [`ShortKeyring`].
-async fn read_keyring(
+/// The set is checked by [`inspect`], the commit's own check without its
+/// repair: a position listed under the digest this device recorded when it
+/// verified it is valid without a read, so a set this device has verified
+/// costs no read of a segment however many Containers it maps (spec: KL-11).
+/// The markers come from the entries this device keeps of the live segments
+/// (spec: KL-19). Only where it keeps none for some current Container does it
+/// read the live segments the check did not, one valid replica each, and keep
+/// what it read, so the next run needs no read for them.
+///
+/// The degradation is held in a [`ShortReport`] and said on the run's way
+/// out — from whichever line it leaves by — unless the commit's examination of
+/// the same generation has spoken for it: see [`KeyringFindings`] and
+/// [`ShortKeyring`].
+async fn check_keyring(
     store: &dyn ObjectStore,
     index: &dyn Index,
     keys: &ControlKeys,
@@ -365,37 +381,80 @@ async fn read_keyring(
             ..KeyringFindings::default()
         });
     };
-    let read = read_committed(
-        store,
-        index,
-        keys,
-        retry,
-        &caught.listing,
-        checkpoint.keyring(),
-    )
-    .await?;
+    let live = checkpoint.keyring();
+    let inspected = inspect(store, index, keys, retry, &caught.listing, live).await?;
+    let mut shorts = inspected.shorts;
+
+    let current: BTreeSet<ContainerId> = index
+        .containers()
+        .await?
+        .into_iter()
+        .map(|container| container.id)
+        .collect();
+    let kept = index.kept_envelopes(&current).await?;
+    let unkept = current
+        .iter()
+        .filter(|id| !kept.get(id).is_some_and(|kept| kept.taken_at(&checkpoint)))
+        .count();
+    let key_lost = if unkept == 0 {
+        kept.into_iter()
+            .filter(|(_, kept)| kept.key == ContainerKeyStatus::KeyLost)
+            .map(|(container_id, _)| container_id)
+            .collect()
+    } else {
+        let mut read = inspected.read;
+        let unread: Vec<KeyringCommitment> = live
+            .segments()
+            .iter()
+            .filter(|segment| !read.contains_key(&segment.generation()))
+            .cloned()
+            .collect();
+        debug!(
+            current = current.len(),
+            unkept,
+            segments = unread.len(),
+            "this device keeps no envelope of the live Keyring segments for some current \
+             Containers, so the freeze reads the segments its check did not",
+        );
+        let (tables, found) = read_segments(store, keys, retry, &caught.listing, &unread).await?;
+        shorts.extend(found);
+        read.extend(tables);
+        let tables: Vec<(Generation, KeyTable)> = live
+            .segments()
+            .iter()
+            .filter_map(|segment| {
+                read.remove(&segment.generation())
+                    .map(|table| (segment.generation(), table))
+            })
+            .collect();
+        let union: Vec<KeyTable> = tables.iter().map(|(_, table)| table.clone()).collect();
+        let key_table = live
+            .key_table(&union, &current)
+            .map_err(|cause| CommitError::InconsistentKeyring { cause })?;
+        keep_envelopes(index, checkpoint.master_key_epoch(), live.clone(), tables).await;
+        lost(&key_table)
+    };
     Ok(KeyringFindings {
         base,
-        key_lost: lost(&read.key_table),
-        short: read.short(),
+        key_lost,
+        short: gravest(shorts),
     })
 }
 
-/// What the catch-up and the read of the committed Keyring leave the run with.
+/// What the catch-up and the check of the committed Keyring leave the run with.
 ///
-/// The Keyring's two halves come from the one walk: the Containers the scan
-/// has to treat as unreadable, and — where the walk had to step over a position
-/// of the set to reach the replica that answered — the finding the run reports
-/// if nothing else in it examines that set.
+/// The Keyring's two halves: the Containers the scan has to treat as
+/// unreadable, and — where the check found a position of the set not valid —
+/// the finding the run reports if nothing else in it examines that set.
 #[derive(Default)]
 struct KeyringFindings {
-    /// The head the catch-up before the read reached: what the run reads the
+    /// The head the catch-up before the check reached: what the run reads the
     /// catalog at, and so what its batch is prepared against (spec: CP-4,
     /// EP-7).
     base: Option<Generation>,
     /// The Containers the committed Keyring records no key for (spec: KL-7).
     key_lost: BTreeSet<ContainerId>,
-    /// The degradation the read found, where it found one.
+    /// The degradation the check found, where it found one.
     short: Option<ShortKeyring>,
 }
 

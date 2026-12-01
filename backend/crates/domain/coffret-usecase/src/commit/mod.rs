@@ -179,7 +179,9 @@ mod keyring;
 // exit or the commit's examination says it, so that one run says one word about
 // one set (spec: KL-5, KL-15).
 pub use keyring::ShortKeyring;
-pub(crate) use keyring::{read_committed, shortfall, LiveTables, ShortReport};
+pub(crate) use keyring::{
+    gravest, inspect, read_committed, read_segments, shortfall, LiveTables, ShortReport,
+};
 
 // Keeping the envelopes of the committed Keyring on the device, so that a fetch
 // opens a Container without reading the Keyring (spec: KL-19).

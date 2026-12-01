@@ -10,13 +10,14 @@
 //!
 //! The sequence, and the rule each step answers to:
 //!
-//! 1. **Catch up, and read the committed Keyring** (spec: CK-9, KL-1, KL-7).
-//!    Eligibility is a question about the current Library — which Container
-//!    holds each Entry, and of what kind — so it is asked of an Index that has
-//!    read the head. The Keyring is read for one reason: a Container whose key
-//!    the Library records as lost is one whose stored content cannot be read
-//!    back at all, and what a freeze does about that depends on the Container's
-//!    kind (spec: PK-11, PK-13).
+//! 1. **Catch up, and check the committed Keyring** (spec: CK-9, KL-1, KL-7,
+//!    KL-11, KL-19). Eligibility is a question about the current Library —
+//!    which Container holds each Entry, and of what kind — so it is asked of an
+//!    Index that has read the head. The Keyring is checked the way a commit
+//!    checks it, and the key-lost markers taken from the entries this device
+//!    keeps, for one reason: a Container whose key the Library records as lost
+//!    is one whose stored content cannot be read back at all, and what a freeze
+//!    does about that depends on the Container's kind (spec: PK-11, PK-13).
 //! 2. **Settle** what an interrupted run left behind, by the sync's own
 //!    settlement (spec: OC-2, OC-3, OC-7, OC-9): a row whose batch committed is
 //!    completed, one whose batch is proven not to have is disposed of with its

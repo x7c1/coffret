@@ -91,6 +91,12 @@ Concept background: [Keyring](../../concepts/keyring/),
     (FM-17), and every position on a provider that reports no digest are read.
     The record is device state: nothing of it reaches Storage (CK-7), and
     losing it costs one read of each replica.
+  - A freeze makes the same check before it scans, and repairs nothing: what
+    it finds is reported (KL-15), and the repair is left to the check its
+    commit makes, or to the next write where it commits nothing. The replicas
+    it read and verified are recorded as the commit's check records them, so a
+    set the device has verified costs the check no read of a replica; what the
+    freeze reads beside it to learn key-lost markers is KL-19's.
 - **KL-12.** A valid replica set with no reachable committed Journal record
   or Index Snapshot is treated as a suspected orphan; its disposal follows the
   orphan-cleanup rules (OC-2, OC-3, OC-4). A superseded generation (KL-18)
@@ -129,12 +135,13 @@ Concept background: [Keyring](../../concepts/keyring/),
 - **KL-15.** Replica loss and the repair performed are surfaced to the user
   as a health event, never silently, by a run that read the replica set: a
   catch-up that reads the committed Keyring (KL-19), the check before a
-  commit (KL-11), a restore, or a fetch that reads the key table because
-  the device keeps no envelope it may use. A position the check showed valid
-  by its listed digest alone was not read, and is reported as nothing. A
-  fetch that opens its Containers with envelopes the device keeps (KL-19)
-  reads no replica and so reports no loss; a loss that befell the set since
-  the last read is surfaced by the next run that reads the replicas.
+  commit or the one a freeze makes before it scans (KL-11), a restore, or a
+  fetch that reads the key table because the device keeps no envelope it may
+  use. A position the check showed valid by its listed digest alone was not
+  read, and is reported as nothing. A fetch that opens its Containers with
+  envelopes the device keeps (KL-19) reads no replica and so reports no loss;
+  a loss that befell the set since the last read is surfaced by the next run
+  that reads the replicas.
   *(Form: test)*
   - A run reports as loss only what a read established: a replica missing,
     or read and found invalid (KL-1). Of a position Storage would not hand
@@ -250,7 +257,13 @@ Concept background: [Keyring](../../concepts/keyring/),
     read. Its finding, where it
     had to step over a position, is the run's to report as any read's is
     (KL-15). The catch-up a writing run begins with keeps nothing, so where
-    that run commits nothing the next fetch reads the Keyring itself.
+    that run commits nothing and reads no live segment itself (a freeze that
+    does keeps what it read, below), the next fetch reads the Keyring itself.
+  - A freeze learns which current Containers carry a key-lost marker from
+    the entries the device keeps, without reading the Keyring. Where it keeps
+    nothing for a current Container from a live segment its checkpoint names,
+    it reads the live segments the check before its scan (KL-11) did not read,
+    one valid replica each, and keeps what it read.
   - A run that opens its Containers with entries the device keeps reads no
     replica, so it establishes nothing about the set and reports nothing of
     it; the read that took the entries reported what it found (KL-15).
