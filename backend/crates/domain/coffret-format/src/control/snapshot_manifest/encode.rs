@@ -18,15 +18,14 @@ use crate::field_numbers;
 /// Serializes an Index Snapshot manifest to the payload a control object of
 /// kind `0x03` or `0x04` carries (spec: FM-16).
 ///
-/// The epoch comes off the checkpoint, as for the whole form (spec: CK-3,
-/// FM-13). `keyring_segments` and `pieces` are written in the order the
-/// manifest holds them, which is the order FM-16 fixes.
+/// The epoch comes off the checkpoint (spec: CK-3, FM-13). `keyring_segments`
+/// and `pieces` are written in the order the manifest holds them, which is the
+/// order FM-16 fixes.
 ///
 /// The manifest is held to its own ceiling here
-/// ([`Error::ControlObjectTooLong`]): the kind's ceiling is the whole form's
-/// while a reader still takes that form (spec: FM-11), and a writer holds a
-/// manifest to the lower one so that every manifest it writes is one the kind
-/// will still take once the whole form is no longer read.
+/// ([`Error::ControlObjectTooLong`]), which is lower than the kind's
+/// (spec: FM-11): a writer holds a manifest to the lower one, so that a reader
+/// that lowers the kind's ceiling to it still takes every manifest written.
 pub fn encode(manifest: &IndexSnapshotManifest) -> Result<ControlPayload> {
     let checkpoint = manifest.checkpoint();
     let mut map = MapBuilder::new();

@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use coffret_format::{
     decode_checkpoint, decode_control_object, decode_snapshot_piece, encode_control_object,
     encode_index_snapshot_manifest, encode_snapshot_piece, snapshot_piece_digest,
-    ControlEncodeRequest, DecodedCheckpoint, IndexSnapshotManifest, PieceReference, Purpose,
-    PurposeKey, SnapshotPiece,
+    ControlEncodeRequest, IndexSnapshotManifest, PieceReference, Purpose, PurposeKey,
+    SnapshotPiece,
 };
 use coffret_model::{
     ContainerKind, ControlObjectKind, ControlObjectName, Generation, MasterKeyEpoch, ObjectRef,
@@ -241,12 +241,12 @@ async fn a_device_restoring_after_the_prune_holds_the_same_catalog() {
     assert_eq!(joined_entries, entries);
 }
 
-// CK-6, CK-8, FM-16: a Library checkpointed in the whole form moves to a
-// manifest at the checkpoint the prune writes, and the prune resting on it
-// trashes the whole Snapshots below it; every piece on Storage is then one the
-// manifest lists.
+// CK-6, CK-8, FM-16: the prune writes the checkpoint of the head and, resting
+// on it, trashes the Snapshots below it that another writer left, and the
+// pieces only they listed; every piece on Storage is then one the manifest
+// lists.
 #[tokio::test]
-async fn whole_snapshots_below_the_first_manifest_go() {
+async fn snapshots_below_the_written_manifest_go_with_their_pieces() {
     let keys = keys();
     let store = InMemoryStore::new(8);
     let index = InMemoryIndex::new();
@@ -276,11 +276,6 @@ async fn whole_snapshots_below_the_first_manifest_go() {
         not_checkpointing(),
     )
     .await;
-    assert!(
-        pieces_where(&names(&store).await, |_| true).is_empty(),
-        "a Library checkpointed whole holds no piece"
-    );
-
     let outcome = pruned(&store, &index, &keys).await;
 
     assert!(outcome.wrote_snapshot, "{outcome:?}");
@@ -559,11 +554,8 @@ async fn pieces_that_together_make_no_snapshot_are_refused() {
         &PurposeKey::derive(&master_key(), Purpose::ControlIndexSnapshot),
     )
     .expect("the checkpoint opens");
-    let Ok(DecodedCheckpoint::Manifest(manifest)) =
-        decode_checkpoint(&decoded.payload, decoded.kind, generation(1))
-    else {
-        panic!("the checkpoint is a manifest");
-    };
+    let manifest = decode_checkpoint(&decoded.payload, decoded.kind, generation(1))
+        .expect("the checkpoint is a manifest");
     let position = manifest.pieces().len() - 1;
     let last = &manifest.pieces()[position];
     let piece_spelling = last.object_name().to_string();

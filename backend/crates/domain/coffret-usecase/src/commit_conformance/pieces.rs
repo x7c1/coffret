@@ -1,21 +1,16 @@
 use std::collections::BTreeSet;
 
-use coffret_format::{encode_control_object, encode_index_snapshot, ControlEncodeRequest};
-use coffret_format::{IndexSnapshotPayload, Purpose};
-use coffret_model::{ContainerKind, ControlObjectKind, ControlObjectName, JournalRecord};
+use coffret_model::{ContainerKind, ControlObjectName, JournalRecord};
 
-use crate::byte_stream::ByteStream;
 use crate::commit::CommitPolicy;
-use crate::commit::{catch_up, commit_batch, CheckpointOutcome, PreparedBatch};
+use crate::commit::{commit_batch, CheckpointOutcome, PreparedBatch};
 use crate::commit_conformance::commit_under_test::CommitUnderTest;
 use crate::commit_conformance::counting_store::CountingStore;
 use crate::commit_conformance::fixtures::{
-    container_id, control_keys, policy, prepared, purpose_key, request_under,
+    container_id, control_keys, policy, prepared, request_under,
 };
 use crate::commit_conformance::library::Library;
-use crate::control_head::ControlHead;
 use crate::generations::generation;
-use crate::in_memory_index::InMemoryIndex;
 use crate::index::Index;
 use crate::object_store::ObjectStore;
 use crate::snapshot_pieces::PiecePolicy;
@@ -70,7 +65,6 @@ pub(crate) async fn listed_pieces(
         .checkpoint(store, generation)
         .await;
     manifest
-        .expect("the checkpoint is a manifest")
         .pieces()
         .iter()
         .map(|piece| piece.object_name().clone())
@@ -141,119 +135,6 @@ pub async fn a_checkpoint_writes_only_the_pieces_whose_ranges_changed(fixture: &
         "the one new piece is the only piece written; the three the commit left alone are \
          listed again under the names they were written under",
     );
-}
-
-/// A Library checkpointed in the whole form is caught up from it, and the next
-/// checkpoint writes a manifest, from which a device holding nothing catches
-/// up to the same catalog (spec: CK-9, FM-16, RV-1).
-///
-/// The whole Snapshot is put in the head's slot the way a build before
-/// manifests put it there. The second device adopts it, and so keeps no
-/// pieces: its next checkpoint writes every piece, which is how a Library
-/// moves to the new form. The third device holds nothing and starts from that
-/// manifest, keeping its pieces with no range changed.
-pub async fn a_library_checkpointed_whole_moves_to_manifests(fixture: &CommitUnderTest) {
-    let store = fixture.store();
-    let keys = control_keys();
-    let (record, _) = commit_files(
-        store,
-        fixture.index(),
-        &[(1, "albums/a.jpg"), (2, "albums/m.jpg")],
-        policy(),
-    )
-    .await;
-
-    // The whole Snapshot a build before manifests wrote into this head's slot.
-    let content = fixture
-        .index()
-        .snapshot()
-        .await
-        .expect("a committed catalog snapshots");
-    // A whole Snapshot names one Keyring tuple: the newest live segment, which
-    // holds every Container this case committed, the first head's segment
-    // mapping none (spec: FM-16).
-    let content = content.map_keyring(|live| {
-        live.segments()
-            .last()
-            .expect("a committed Library has a live segment")
-            .clone()
-    });
-    let payload = encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
-        .expect("a Snapshot of a real catalog encodes");
-    let name = ControlObjectName::index_snapshot(record.generation());
-    let object = encode_control_object(&ControlEncodeRequest::new(
-        &name,
-        ControlObjectKind::IndexSnapshot,
-        &purpose_key(Purpose::ControlIndexSnapshot),
-        &payload,
-    ))
-    .expect("sealing a Snapshot under a real key must succeed");
-    let slot = ControlHead::at(record.generation()).snapshot_slot(record.snapshot_slot());
-    store
-        .put_if_absent(&slot, ByteStream::from(object.bytes().to_vec()))
-        .await
-        .expect("the head's snapshot slot is free");
-    let (_, whole) = Library::read(store)
-        .await
-        .checkpoint(store, record.generation())
-        .await;
-    assert!(whole.is_none(), "the first checkpoint is whole");
-
-    let other = fixture.other();
-    let (moved, outcome) = commit_files(
-        store,
-        other,
-        &[(3, "albums/t.jpg")],
-        checkpointing_every_entry(),
-    )
-    .await;
-    assert!(
-        matches!(outcome, CheckpointOutcome::Written { .. }),
-        "the device that caught up from the whole Snapshot writes the next checkpoint, got \
-         {outcome:?}"
-    );
-    let listed = listed_pieces(store, moved.generation()).await;
-    assert_eq!(listed.len(), 3, "every Entry is in a piece");
-
-    let third = InMemoryIndex::new();
-    catch_up(store, &third, &keys, &policy().retry)
-        .await
-        .expect("a Library checkpointed by a manifest is one to catch up with");
-    let caught_up = third
-        .snapshot()
-        .await
-        .expect("a caught-up catalog stands somewhere");
-    assert_eq!(
-        caught_up.adopted_from(),
-        Some(&ControlObjectName::index_snapshot(moved.generation())),
-        "the manifest is what the device holding nothing started from",
-    );
-    let committed = other
-        .snapshot()
-        .await
-        .expect("the committing catalog stands somewhere");
-    assert_eq!(caught_up.checkpoint(), committed.checkpoint());
-    assert_eq!(caught_up.containers(), committed.containers());
-    assert_eq!(
-        caught_up.entries(),
-        committed.entries(),
-        "the catalog read out of the pieces is the one the committing device holds",
-    );
-    let kept = third
-        .kept_pieces()
-        .await
-        .expect("reading the kept pieces must succeed")
-        .expect("a device that adopted a manifest keeps its pieces");
-    assert_eq!(
-        kept.list
-            .pieces()
-            .iter()
-            .map(|piece| piece.object_name().clone())
-            .collect::<Vec<_>>(),
-        listed,
-        "the pieces kept are the manifest's",
-    );
-    assert!(kept.changed.is_empty(), "and no range is changed since");
 }
 
 /// A piece the newest manifest lists that is gone from Storage is written

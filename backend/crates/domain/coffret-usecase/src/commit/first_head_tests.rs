@@ -7,13 +7,11 @@
 //! catalogs nothing, and a checkpoint of it is one to start from
 //! (spec: CP-2, FM-13, RV-1, CK-9).
 
-use coffret_format::{encode_index_snapshot, IndexSnapshotPayload};
 use coffret_model::{
-    ControlObjectKind, ControlObjectName, Generation, JournalRecord, KeyringSelection,
-    LiveKeyringSegments,
+    ControlObjectKind, ControlObjectName, Generation, JournalRecord, LiveKeyringSegments,
 };
 
-use super::control_fixtures::{control_keys, once, store_control, PAGE_SIZE};
+use super::control_fixtures::{control_keys, empty_snapshot, once, store_control, PAGE_SIZE};
 use super::{catch_up, write_first_head, CommitPolicy};
 use crate::in_memory_index::InMemoryIndex;
 use crate::in_memory_minting_store::InMemoryMintingStore;
@@ -65,9 +63,7 @@ fn assert_empty_first_head(record: &JournalRecord) {
     assert_eq!(record.prev(), None);
     assert!(record.additions().is_empty());
     assert!(record.removals().is_empty());
-    let KeyringSelection::Segments(change) = record.keyring() else {
-        panic!("the first head is written in the segment form");
-    };
+    let change = record.keyring();
     assert!(change.removed().is_empty());
     let [segment] = change.added() else {
         panic!("the first head adds one segment");
@@ -157,12 +153,7 @@ async fn a_library_just_created_recovers_to_nothing() {
         &keys,
         &ControlObjectName::index_snapshot(Generation::FIRST),
         ControlObjectKind::IndexSnapshot,
-        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(
-            standing
-                .clone()
-                .map_keyring(|live| live.segments()[0].clone()),
-        ))
-        .expect("the Snapshot of a Library of nothing encodes"),
+        &empty_snapshot(standing.checkpoint().clone()),
     )
     .await;
     let adopting = InMemoryIndex::new();

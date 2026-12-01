@@ -1,40 +1,55 @@
 //! What a catch-up starts from, and what it holds afterwards, when the newest
-//! checkpoint is a Snapshot (spec: FM-16).
+//! checkpoint is a Snapshot (spec: FM-16) — and what it does when it meets a
+//! control object in a form this build no longer reads (spec: FM-15, FM-16).
 //!
-//! A Snapshot of this build's schema carries each Entry's entry number and
-//! deposit time, so a device catching up from nothing adopts it and holds what
-//! a replay of every record would have left — paths, numbers and deposit times
-//! alike. A Snapshot of an earlier schema carries no deposit time, and neither
-//! do the records it checkpoints, so it is refused rather than adopted with a
-//! time made up. These cases hold both over one Library.
+//! A Snapshot carries each Entry's entry number and deposit time, so a device
+//! catching up from nothing adopts it and holds what a replay of every record
+//! would have left — paths, numbers and deposit times alike. A whole-Library
+//! Snapshot and a record naming one Keyring tuple, the forms written before
+//! manifests and segments, are refused, and the catalog is left where it
+//! stood.
 
 use ciborium::Value;
-use coffret_format::{
-    encode_index_snapshot, encode_journal_record, ControlPayload, IndexSnapshotPayload,
-};
+use coffret_format::{encode_journal_record, ControlPayload};
 use coffret_model::{
     CiphertextLenClaim, ContainerAddition, ContainerId, ContainerKind, ContainerSummary,
     ContentHash, ControlObjectKind, ControlObjectName, DepositedAt, EntryExtent, EntryMetadata,
-    EntryNumber, EntryPath, EntryRename, Generation, JournalRecord, KeyringCommitment,
-    MasterKeyEpoch, Mtime, SnapshotContent,
+    EntryNumber, EntryPath, EntryRename, Generation, IndexCheckpoint, JournalRecord,
+    KeyringSegmentChange, MasterKeyEpoch, Mtime, SnapshotContent,
 };
 
 use super::catch_up;
 use super::control_fixtures::{
-    commitment, control_keys, once, record_at, store_control, PAGE_SIZE,
+    checkpoint_at, commitment, control_keys, master_key, once, record_at, store_control, PAGE_SIZE,
 };
 use super::{CommitError, ControlKeys, ControlObjectFault};
 use crate::generations::generation;
 use crate::in_memory_index::InMemoryIndex;
 use crate::in_memory_store::InMemoryStore;
 use crate::index::Index;
+use crate::snapshot_fixtures::store_snapshot;
 
-/// The registry's field numbers this rewrite touches
-/// (`docs/spec/format/field-numbers.json`): `index_snapshot.schema`,
-/// `index_snapshot.entries`, and `snapshot_entry.deposited_at`.
-const SNAPSHOT_SCHEMA_FIELD: u64 = 1;
+/// The registry's field numbers the old forms are spelled with
+/// (`docs/spec/format/field-numbers.json`), the same in `index_snapshot` and
+/// `journal_record`: `schema`, the three fields of the one Keyring tuple, and
+/// in `index_snapshot` the head and Journal generations and the whole catalog.
+const SCHEMA_FIELD: u64 = 1;
+const KEYRING_GENERATION_FIELD: u64 = 5;
+const KEYRING_REPLICA_COUNT_FIELD: u64 = 6;
+const KEYRING_SET_DIGEST_FIELD: u64 = 7;
+const SNAPSHOT_HEAD_GENERATION_FIELD: u64 = 2;
+const SNAPSHOT_JOURNAL_GENERATION_FIELD: u64 = 4;
+const SNAPSHOT_CONTAINERS_FIELD: u64 = 8;
 const SNAPSHOT_ENTRIES_FIELD: u64 = 9;
-const SNAPSHOT_ENTRY_DEPOSITED_AT_FIELD: u64 = 11;
+/// `journal_record`'s `required_schema`, `keyring_added` and
+/// `keyring_removed`.
+const RECORD_REQUIRED_SCHEMA_FIELD: u64 = 11;
+const RECORD_KEYRING_ADDED_FIELD: u64 = 13;
+const RECORD_KEYRING_REMOVED_FIELD: u64 = 14;
+
+/// The schema the old forms were written under: 5, the last before manifests
+/// and segments.
+const OLD_SCHEMA: u64 = 5;
 
 /// When the Entry at `position` of [`pack`] was deposited: a second of its own
 /// for each, and in the opposite order to the table, so neither position nor
@@ -81,13 +96,14 @@ fn pack() -> ContainerAddition {
     .expect("a fixture holds a table that tiles")
 }
 
-/// The record at generation 1, adding [`pack`].
-fn adding_the_pack() -> JournalRecord<KeyringCommitment> {
+/// The record at generation 1, adding [`pack`] and leaving the live Keyring
+/// segment as it is.
+fn adding_the_pack() -> JournalRecord {
     JournalRecord::new(
         generation(1),
         Some(Generation::FIRST),
         MasterKeyEpoch::FIRST,
-        commitment(),
+        KeyringSegmentChange::default(),
         None,
         None,
         vec![pack()],
@@ -146,15 +162,19 @@ fn by_table_position() -> Vec<(String, u32)> {
     ]
 }
 
-/// A Library of three heads — an empty one, the one adding [`pack`], and an
-/// empty one after it — checkpointed at the second by `snapshot`.
-async fn library(store: &InMemoryStore, keys: &ControlKeys, snapshot: ControlPayload) {
-    let records = [
+/// The three heads of the Library: an empty one, the one adding [`pack`], and
+/// an empty one after it.
+fn records() -> [JournalRecord; 3] {
+    [
         record_at(Generation::FIRST),
         adding_the_pack(),
         record_at(generation(2)),
-    ];
-    for record in &records {
+    ]
+}
+
+/// Stores `records` as the Library's heads.
+async fn store_records(store: &InMemoryStore, keys: &ControlKeys, records: &[JournalRecord]) {
+    for record in records {
         store_control(
             store,
             keys,
@@ -164,53 +184,112 @@ async fn library(store: &InMemoryStore, keys: &ControlKeys, snapshot: ControlPay
         )
         .await;
     }
-    store_control(
+}
+
+/// The Library of [`records`], checkpointed at the second head as this build
+/// writes it: a manifest and its piece.
+async fn library(store: &InMemoryStore, keys: &ControlKeys) {
+    store_records(store, keys, &records()).await;
+    store_snapshot(
         store,
-        keys,
+        &master_key(),
         &ControlObjectName::index_snapshot(generation(1)),
-        ControlObjectKind::IndexSnapshot,
-        &snapshot,
+        content_of_the_second_head(),
     )
     .await;
 }
 
-/// The checkpoint of the second head as this build writes it.
-fn snapshot_of_the_second_head() -> ControlPayload {
-    let record = adding_the_pack();
+/// The Library-wide content at the second head.
+fn content_of_the_second_head() -> SnapshotContent {
     let (container, entries) = pack().into_locations();
-    let content = SnapshotContent::canonical(record.checkpoint(), None, vec![container], entries)
-        .expect("the Library after the second head is one an Index could stand at");
-    encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
-        .expect("a fixture Snapshot encodes")
+    SnapshotContent::canonical(checkpoint_at(generation(1)), None, vec![container], entries)
+        .expect("the Library after the second head is one an Index could stand at")
 }
 
-/// The same checkpoint as a build before deposit times wrote it: schema 3, and
-/// no `deposited_at` in any Snapshot entry.
-fn before_deposit_times(payload: ControlPayload) -> ControlPayload {
-    let mut body: Value =
+/// A body map of integer keys, as a payload carries it.
+fn body(fields: Vec<(u64, Value)>) -> Vec<u8> {
+    let map = Value::Map(
+        fields
+            .into_iter()
+            .map(|(key, value)| (Value::from(key), value))
+            .collect(),
+    );
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&map, &mut bytes).expect("a map of values serializes");
+    bytes
+}
+
+/// The three fields of the one Keyring tuple the old forms carried, naming
+/// [`commitment`].
+fn keyring_tuple() -> Vec<(u64, Value)> {
+    let tuple = commitment();
+    vec![
+        (
+            KEYRING_GENERATION_FIELD,
+            Value::from(tuple.generation().get()),
+        ),
+        (
+            KEYRING_REPLICA_COUNT_FIELD,
+            Value::from(u64::from(tuple.replica_count())),
+        ),
+        (
+            KEYRING_SET_DIGEST_FIELD,
+            Value::Text(tuple.set_digest().to_owned()),
+        ),
+    ]
+}
+
+/// A whole-Library Snapshot standing at `checkpoint`, as a build before
+/// manifests wrote one: schema 5, the one Keyring tuple, and the whole catalog
+/// in the one object — here a Library of no Entries (spec: FM-16).
+fn whole_library_snapshot(checkpoint: &IndexCheckpoint) -> ControlPayload {
+    let mut fields = vec![
+        (SCHEMA_FIELD, Value::from(OLD_SCHEMA)),
+        (
+            SNAPSHOT_HEAD_GENERATION_FIELD,
+            Value::from(checkpoint.head_generation().get()),
+        ),
+        (
+            SNAPSHOT_JOURNAL_GENERATION_FIELD,
+            Value::from(checkpoint.journal_generation().get()),
+        ),
+        (SNAPSHOT_CONTAINERS_FIELD, Value::Array(Vec::new())),
+        (SNAPSHOT_ENTRIES_FIELD, Value::Array(Vec::new())),
+    ];
+    fields.extend(keyring_tuple());
+    ControlPayload::new(checkpoint.master_key_epoch(), body(fields))
+}
+
+/// `record` as a build before segments wrote it: schema 5, `required_schema`
+/// 4, and the one Keyring tuple in place of the segments it added and removed
+/// (spec: FM-15).
+fn whole_keyring_record(record: &JournalRecord) -> ControlPayload {
+    let payload = encode_journal_record(record).expect("a fixture record encodes");
+    let current: Value =
         ciborium::from_reader(payload.body.as_slice()).expect("a payload body is CBOR");
-    let Value::Map(fields) = &mut body else {
+    let Value::Map(current) = current else {
         panic!("a payload body is a map");
     };
-    for (key, value) in fields.iter_mut() {
-        if *key == Value::from(SNAPSHOT_SCHEMA_FIELD) {
-            *value = Value::from(3u64);
-        }
-        if *key == Value::from(SNAPSHOT_ENTRIES_FIELD) {
-            let Value::Array(entries) = value else {
-                panic!("entries is an array");
-            };
-            for entry in entries {
-                let Value::Map(entry) = entry else {
-                    panic!("an entry is a map");
-                };
-                entry.retain(|(key, _)| *key != Value::from(SNAPSHOT_ENTRY_DEPOSITED_AT_FIELD));
-            }
-        }
-    }
-    let mut bytes = Vec::new();
-    ciborium::into_writer(&body, &mut bytes).expect("a map of values serializes");
-    ControlPayload::new(payload.master_key_epoch, bytes)
+    let mut fields: Vec<(u64, Value)> = current
+        .into_iter()
+        .map(|(key, value)| {
+            let key = key
+                .as_integer()
+                .and_then(|key| u64::try_from(key).ok())
+                .expect("a record's keys are field numbers");
+            (key, value)
+        })
+        .filter(|(key, _)| {
+            ![RECORD_KEYRING_ADDED_FIELD, RECORD_KEYRING_REMOVED_FIELD].contains(key)
+        })
+        .map(|(key, value)| match key {
+            SCHEMA_FIELD => (key, Value::from(OLD_SCHEMA)),
+            RECORD_REQUIRED_SCHEMA_FIELD => (key, Value::from(4u64)),
+            _ => (key, value),
+        })
+        .collect();
+    fields.extend(keyring_tuple());
+    ControlPayload::new(payload.master_key_epoch, body(fields))
 }
 
 // FM-16, RV-1: a Snapshot carries each Entry's number and deposit time, so a
@@ -221,7 +300,7 @@ fn before_deposit_times(payload: ControlPayload) -> ControlPayload {
 async fn a_snapshot_is_adopted_with_its_entry_numbers_and_deposit_times() {
     let store = InMemoryStore::new(PAGE_SIZE);
     let keys = control_keys();
-    library(&store, &keys, snapshot_of_the_second_head()).await;
+    library(&store, &keys).await;
 
     let index = InMemoryIndex::new();
     catch_up(&store, &index, &keys, &once())
@@ -242,18 +321,20 @@ async fn a_snapshot_is_adopted_with_its_entry_numbers_and_deposit_times() {
     assert_eq!(deposit_times(&index).await, as_deposited());
 }
 
-// FM-16: a Snapshot from before deposit times carries none, and nothing may
-// make one up. So it is refused as a schema this build does not read, and the
-// catch-up stops there with nothing adopted, rather than starting a catalog
-// whose Entries have no deposit time.
+// FM-16, CK-9, RV-1: a whole-Library Snapshot is a form this build no longer
+// reads. A device restoring from nothing meets it as the newest checkpoint and
+// stops there with the refusal the format layer gives it, adopting nothing.
 #[tokio::test]
-async fn a_snapshot_from_before_deposit_times_is_refused() {
+async fn a_whole_library_snapshot_is_refused_and_nothing_is_restored() {
     let store = InMemoryStore::new(PAGE_SIZE);
     let keys = control_keys();
-    library(
+    store_records(&store, &keys, &records()).await;
+    store_control(
         &store,
         &keys,
-        before_deposit_times(snapshot_of_the_second_head()),
+        &ControlObjectName::index_snapshot(generation(1)),
+        ControlObjectKind::IndexSnapshot,
+        &whole_library_snapshot(&checkpoint_at(generation(1))),
     )
     .await;
 
@@ -264,12 +345,12 @@ async fn a_snapshot_from_before_deposit_times_is_refused() {
             &result,
             Err(CommitError::CorruptControlObject {
                 fault: ControlObjectFault::Unopenable(
-                    coffret_format::Error::UnsupportedIndexSnapshotSchema { schema: 3 }
+                    coffret_format::Error::UnsupportedIndexSnapshotSchema { schema: OLD_SCHEMA }
                 ),
                 ..
             })
         ),
-        "expected the old Snapshot to be refused, got {:?}",
+        "expected the whole-Library Snapshot to be refused, got {:?}",
         result.as_ref().err(),
     );
     assert!(
@@ -278,19 +359,67 @@ async fn a_snapshot_from_before_deposit_times_is_refused() {
             .await
             .expect("reading the checkpoint must succeed")
             .is_none(),
-        "nothing was adopted",
+        "nothing was restored",
+    );
+}
+
+// FM-15, CK-9: a record naming one Keyring tuple in place of the segments is a
+// form this build no longer reads. A device catching up meets it past the head
+// it stands at and stops there with the refusal the format layer gives it,
+// leaving its catalog where it stood.
+#[tokio::test]
+async fn a_whole_keyring_record_is_refused_and_nothing_is_applied() {
+    let store = InMemoryStore::new(PAGE_SIZE);
+    let keys = control_keys();
+    let [first, second, third] = records();
+    store_records(&store, &keys, &[first, second]).await;
+    let index = InMemoryIndex::new();
+    catch_up(&store, &index, &keys, &once())
+        .await
+        .expect("a catch-up over the current forms succeeds");
+    let before = index
+        .snapshot()
+        .await
+        .expect("the catalog stands at the second head");
+
+    store_control(
+        &store,
+        &keys,
+        &ControlObjectName::head(third.generation()),
+        ControlObjectKind::Journal,
+        &whole_keyring_record(&third),
+    )
+    .await;
+    let result = catch_up(&store, &index, &keys, &once()).await;
+    assert!(
+        matches!(
+            &result,
+            Err(CommitError::Format(
+                coffret_format::Error::UnsupportedJournalRecordSchema { schema: OLD_SCHEMA }
+            ))
+        ),
+        "expected the whole-Keyring record to be refused, got {:?}",
+        result.as_ref().err(),
+    );
+    assert_eq!(
+        index
+            .snapshot()
+            .await
+            .expect("the catalog still stands somewhere"),
+        before,
+        "nothing was applied",
     );
 }
 
 /// A record at `head` renaming `renames` of [`pack`]'s Entries, each given as
 /// its entry number and the path it takes.
-fn renaming_at(head: u64, renames: &[(u32, &str)]) -> JournalRecord<KeyringCommitment> {
+fn renaming_at(head: u64, renames: &[(u32, &str)]) -> JournalRecord {
     let id = pack().container().id;
     JournalRecord::new(
         generation(head),
         Some(generation(head - 1)),
         MasterKeyEpoch::FIRST,
-        commitment(),
+        KeyringSegmentChange::default(),
         None,
         None,
         Vec::new(),
@@ -372,23 +501,18 @@ async fn a_snapshot_and_the_renames_after_it_reach_what_a_full_replay_does() {
     let standing = InMemoryIndex::new();
     for record in &records[..3] {
         standing
-            .apply(record.clone().map_keyring(Into::into))
+            .apply(record.clone())
             .await
             .expect("the records up to the checkpoint apply");
     }
-    store_control(
+    store_snapshot(
         &adopted_store,
-        &keys,
+        &master_key(),
         &ControlObjectName::index_snapshot(generation(2)),
-        ControlObjectKind::IndexSnapshot,
-        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(
-            standing
-                .snapshot()
-                .await
-                .expect("the catalog stands at the third head")
-                .map_keyring(|live| live.segments()[0].clone()),
-        ))
-        .expect("a fixture Snapshot encodes"),
+        standing
+            .snapshot()
+            .await
+            .expect("the catalog stands at the third head"),
     )
     .await;
 

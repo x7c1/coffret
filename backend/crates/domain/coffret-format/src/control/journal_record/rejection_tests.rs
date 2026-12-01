@@ -5,8 +5,7 @@ use ciborium::Value;
 use coffret_model::{Generation, MAX_FORMAT_INTEGER};
 
 use super::testing::{first_record, record, renamed_record, GENERATION};
-use super::whole_keyring::SCHEMA;
-use super::{decode, encode, LOWEST_READ_SCHEMA};
+use super::{decode, encode, LOWEST_READ_SCHEMA, SCHEMA};
 use crate::control::testing::{
     array, body_map, field, raw_body, spelled_by_name, with_body_map, with_raw_body,
 };
@@ -21,7 +20,7 @@ fn tampered(change: impl FnOnce(&mut Vec<(Value, Value)>)) -> ControlPayload {
 
 /// The same, starting from the record handed in.
 fn tampered_from(
-    record: &coffret_model::JournalRecord<coffret_model::KeyringCommitment>,
+    record: &coffret_model::JournalRecord,
     change: impl FnOnce(&mut Vec<(Value, Value)>),
 ) -> ControlPayload {
     let payload = encode(record).expect("encoding succeeds");
@@ -34,9 +33,7 @@ fn tampered_from(
     )
 }
 
-fn read(
-    payload: &ControlPayload,
-) -> crate::Result<coffret_model::JournalRecord<coffret_model::KeyringCommitment>> {
+fn read(payload: &ControlPayload) -> crate::Result<coffret_model::JournalRecord> {
     decode(payload, generation(GENERATION))
 }
 
@@ -268,11 +265,12 @@ fn a_prev_on_the_first_record_is_rejected() {
     );
 }
 
-// FM-15: a reader refuses any schema below the lowest it reads: every earlier
-// schema's additions carry no deposit time.
+// FM-15: a reader refuses any schema below the lowest it reads: the additions
+// of a schema below 4 carry no deposit time, and a record of schema 4 or 5
+// names one Keyring tuple in place of the segments.
 #[test]
 fn a_schema_below_the_lowest_readable_one_is_rejected() {
-    for schema in [0, 2, 3, LOWEST_READ_SCHEMA - 1] {
+    for schema in [0, 2, 3, 4, 5, LOWEST_READ_SCHEMA - 1] {
         let payload = tampered(|fields| *field(fields, "schema") = Value::from(schema));
         let result = read(&payload);
         assert!(
@@ -352,10 +350,10 @@ fn a_record_at_the_lowest_readable_schema_is_read_and_one_below_it_is_not() {
     );
 }
 
-// FM-9, FM-15: a record of this schema names the schema its deposit times
-// need, so naming none, or one below it, is malformed.
+// FM-9, FM-15: a record of this schema names the schema its segments and
+// deposit times need, so naming none, or one below it, is malformed.
 #[test]
-fn a_required_schema_below_the_one_deposit_times_need_is_rejected() {
+fn a_required_schema_below_the_one_segments_need_is_rejected() {
     let bare =
         tampered(|fields| fields.retain(|(key, _)| key.as_text() != Some("required_schema")));
     let result = read(&bare);
@@ -363,7 +361,7 @@ fn a_required_schema_below_the_one_deposit_times_need_is_rejected() {
         matches!(result, Err(Error::MalformedJournalRecord { ref detail }) if detail.to_string().contains("required_schema")),
         "expected a record naming no required schema to be refused, got {result:?}"
     );
-    for required in [0, 2, LOWEST_READ_SCHEMA - 1] {
+    for required in [0, 2, 4, LOWEST_READ_SCHEMA - 1] {
         let payload = tampered(|fields| {
             *field(fields, "required_schema") = Value::from(required);
         });
@@ -385,15 +383,26 @@ fn a_missing_field_is_reported_by_name() {
     );
 }
 
+/// The field `key` of the first segment the record's `keyring_added` names.
+fn added_segment_field<'a>(fields: &'a mut [(Value, Value)], key: &str) -> &'a mut Value {
+    array(fields, "keyring_added")[0]
+        .as_map_mut()
+        .expect("a segment is a map")
+        .iter_mut()
+        .find(|(name, _)| name.as_text() == Some(key))
+        .map(|(_, value)| value)
+        .unwrap_or_else(|| panic!("the segment carries no field {key:?}"))
+}
+
 #[test]
 fn a_field_of_the_wrong_shape_is_reported_by_name() {
     let payload = tampered(|fields| {
-        *field(fields, "keyring_set_digest") = Value::from(9u64);
+        *added_segment_field(fields, "set_digest") = Value::from(9u64);
     });
     let result = read(&payload);
     assert!(
         matches!(result, Err(Error::MalformedJournalRecord { ref detail })
-            if detail.to_string().contains("keyring_set_digest")),
+            if detail.to_string().contains("set_digest")),
         "expected the field to be named, got {result:?}"
     );
 }
@@ -404,7 +413,7 @@ fn a_field_of_the_wrong_shape_is_reported_by_name() {
 #[test]
 fn a_keyring_digest_that_is_not_lowercase_hex_is_rejected() {
     let payload = tampered(|fields| {
-        *field(fields, "keyring_set_digest") = Value::Text("BEEF".to_owned());
+        *added_segment_field(fields, "set_digest") = Value::Text("BEEF".to_owned());
     });
     let result = read(&payload);
     assert!(

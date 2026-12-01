@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffret_format::{
     decode_checkpoint, encode_control_object, encode_index_snapshot_manifest, ControlEncodeRequest,
-    DecodedCheckpoint, IndexSnapshotManifest,
+    IndexSnapshotManifest,
 };
 use coffret_model::{
     ContainerId, ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint, JournalRecord,
@@ -161,8 +161,8 @@ pub(super) async fn trash_removals(
 /// makes every device that checkpoints this head aim at one object.
 ///
 /// Losing that conditional create is not a failure: two Snapshots of one head
-/// are the same checkpoint, so a valid Snapshot of this head already there —
-/// a manifest or a whole Snapshot — answers it (spec: CK-11). Anything else at
+/// are the same checkpoint, so a valid Snapshot of this head already there
+/// answers it (spec: CK-11). Anything else at
 /// the slot is reported and neither overwritten nor written under another
 /// name, because a second name for one head would leave readers two
 /// checkpoints to choose between.
@@ -218,15 +218,14 @@ pub(crate) struct Checkpointed {
     /// had already put in the slot (spec: CK-11).
     pub(crate) written: bool,
     /// What it records: the head it represents, the last Journal generation it
-    /// applies, and the Keyring tuple it depends on (spec: CK-1, CK-3).
+    /// applies, and the live Keyring segments it depends on (spec: CK-1, CK-3).
     pub(crate) checkpoint: IndexCheckpoint,
-    /// The manifest it is, where it is one; `None` for a whole Snapshot
-    /// (spec: FM-16).
+    /// The manifest it is (spec: FM-16).
     ///
     /// Read alone, without its pieces: whether they are all there is what a
     /// reader adopting it checks (spec: CK-9), and what `prune`'s gate checks
     /// before resting on it (spec: CK-5).
-    pub(crate) manifest: Option<IndexSnapshotManifest>,
+    pub(crate) manifest: IndexSnapshotManifest,
 }
 
 /// Makes sure the ordinary Snapshot of the head `record` names stands on Storage,
@@ -259,7 +258,7 @@ pub(crate) async fn checkpoint_head(
                 generation = record.generation().get(),
                 "this head is already checkpointed",
             );
-            keep_pieces(index, record, found.manifest.as_ref().map(kept_pieces)).await;
+            keep_pieces(index, record, kept_pieces(&found.manifest)).await;
             return Ok(Checkpointed {
                 object: name,
                 written: false,
@@ -280,9 +279,7 @@ pub(crate) async fn checkpoint_head(
 /// are there. Once the manifest stands — this device's, or the same head's
 /// another device put there first — its pieces are what this device keeps as
 /// its own, and the marks of the ranges they cover are cleared, so that the
-/// next checkpoint writes only what changes after it. Where the slot holds a
-/// whole Snapshot instead, the pieces this device just wrote are the ones it
-/// keeps: they are on Storage and hold this head's catalog.
+/// next checkpoint writes only what changes after it.
 async fn checkpoint(
     store: &dyn ObjectStore,
     index: &dyn Index,
@@ -321,12 +318,12 @@ async fn checkpoint(
                     pieces = pieces.len(),
                     "wrote the checkpoint of this head",
                 );
-                keep_pieces(index, record, Some(pieces)).await;
+                keep_pieces(index, record, pieces).await;
                 return Ok(Checkpointed {
                     object: name,
                     written: true,
                     checkpoint: recorded,
-                    manifest: Some(manifest),
+                    manifest,
                 });
             }
             Err(Error::AlreadyExists { .. }) => {
@@ -337,8 +334,7 @@ async fn checkpoint(
                         generation = record.generation().get(),
                         "another device had already checkpointed this head",
                     );
-                    let kept = found.manifest.as_ref().map(kept_pieces);
-                    keep_pieces(index, record, kept.or(Some(pieces))).await;
+                    keep_pieces(index, record, kept_pieces(&found.manifest)).await;
                     return Ok(Checkpointed {
                         object: name,
                         written: false,
@@ -361,19 +357,14 @@ async fn checkpoint(
     }))
 }
 
-/// Keeps `pieces`, pieces on Storage that hold the catalog at `record`'s head —
-/// those of the manifest standing at its slot, or the ones this device just
-/// wrote where a whole Snapshot stands there — as this device's own, and
-/// clears the marks of the ranges they cover (spec: FM-16, CK-8).
+/// Keeps `pieces`, the pieces of the manifest standing at `record`'s snapshot
+/// slot, which hold the catalog at its head, as this device's own, and clears
+/// the marks of the ranges they cover (spec: FM-16, CK-8).
 ///
 /// The checkpoint already stands, so an Index that will not keep them costs
 /// only uploads: its marks still say what changed, and the next checkpoint
 /// writes those ranges again. That is why a refusal is noted and not reported.
-/// `None` keeps the Index as it was.
-async fn keep_pieces(index: &dyn Index, record: &JournalRecord, pieces: Option<Vec<KeptPiece>>) {
-    let Some(pieces) = pieces else {
-        return;
-    };
+async fn keep_pieces(index: &dyn Index, record: &JournalRecord, pieces: Vec<KeptPiece>) {
     let list = match KeptPieceList::new(record.generation(), pieces) {
         Ok(list) => list,
         Err(defect) => {
@@ -403,8 +394,8 @@ async fn keep_pieces(index: &dyn Index, record: &JournalRecord, pieces: Option<V
 struct Found {
     /// What it records (spec: CK-1, CK-3).
     checkpoint: IndexCheckpoint,
-    /// The manifest it is, where it is one; none for a whole Snapshot.
-    manifest: Option<IndexSnapshotManifest>,
+    /// The manifest it is (spec: FM-16).
+    manifest: IndexSnapshotManifest,
 }
 
 /// The checkpoint the Snapshot standing at `object` records, if anything stands
@@ -414,8 +405,7 @@ struct Found {
 /// one. `None` says the slot holds nothing, which is not "anything else": the
 /// refusal decided nothing and the upload is worth attempting again.
 ///
-/// Either form answers (spec: FM-16): a whole Snapshot, or a manifest. A
-/// manifest is read alone, without its pieces: what makes it this head's
+/// The manifest is read alone, without its pieces: what makes it this head's
 /// checkpoint is the checkpoint it states, and whether its pieces are all
 /// there is what a reader adopting it checks (spec: CK-9), and what `prune`
 /// checks before resting on it (spec: CK-5). Whether the live Keyring
@@ -459,12 +449,8 @@ async fn existing(
             fault: ControlObjectFault::Unopenable(error),
         },
     )?;
-    let (stated, manifest) = match decoded {
-        DecodedCheckpoint::Whole(payload) => (payload.content.checkpoint().clone(), None),
-        DecodedCheckpoint::Manifest(manifest) => (manifest.checkpoint().clone(), Some(manifest)),
-    };
     Ok(Some(Found {
-        checkpoint: stated,
-        manifest,
+        checkpoint: decoded.checkpoint().clone(),
+        manifest: decoded,
     }))
 }

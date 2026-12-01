@@ -81,8 +81,7 @@ fn an_activation_manifest_round_trips() {
         decoded_manifest(&payload, ControlObjectKind::ActivationSnapshot),
         manifest
     );
-    // And an ordinary kind carrying the activation fields is refused, as the
-    // whole form's is.
+    // And an ordinary kind carrying the activation fields is refused.
     assert!(matches!(
         decode_checkpoint(&payload, ControlObjectKind::IndexSnapshot, generation(HEAD)),
         Err(Error::ActivationFieldOnOrdinarySnapshot { .. })
@@ -113,7 +112,7 @@ fn a_manifest_and_its_pieces_assemble_into_the_library() {
 #[test]
 fn a_library_of_no_entries_has_a_manifest_of_no_pieces() {
     let manifest = IndexSnapshotManifest::new(
-        checkpoint(LiveKeyringSegments::single(segment(0))),
+        checkpoint(LiveKeyringSegments::new(vec![segment(0)]).expect("one segment is in order")),
         Vec::new(),
         None,
     )

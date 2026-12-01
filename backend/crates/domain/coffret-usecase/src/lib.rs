@@ -599,3 +599,7 @@ mod upload;
 // type on the list and across all three layers it spans (spec: DK-7).
 #[cfg(test)]
 mod zeroization;
+
+// Index Snapshots a case puts on Storage as another writer would (spec: FM-16).
+#[cfg(test)]
+mod snapshot_fixtures;

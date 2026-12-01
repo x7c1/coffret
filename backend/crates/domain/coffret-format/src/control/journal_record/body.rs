@@ -1,8 +1,6 @@
-//! What both forms of a Journal record spell alike (spec: FM-15): everything
-//! but the record's two schema numbers and what it says about the Keyring,
-//! which the whole-Keyring form spells as one Keyring tuple ([`super::whole_keyring`])
-//! and the segment form as the segments a commit added and removed
-//! ([`super::segments`]).
+//! Everything a Journal record carries but its two schema numbers and what it
+//! says about the Keyring (spec: FM-15), which [`super::segments`] spells as
+//! the segments a commit added and removed.
 
 use ciborium::Value;
 use coffret_model::{
@@ -13,7 +11,7 @@ use coffret_model::{
 use super::rename;
 use super::{
     ADDITIONS, ENTRIES, LIBRARY_NAME, LOWEST_READ_SCHEMA, NEXT_COMMIT_SLOT, PREV, REMOVALS,
-    RENAMES, REQUIRED_SCHEMA, SNAPSHOT_SLOT,
+    RENAMES, REQUIRED_SCHEMA, SCHEMA, SNAPSHOT_SLOT,
 };
 use crate::control::cbor::{
     deserialization_failed, read_body, serialization_failed, Fields, MapBuilder, SCHEMA_FIELD,
@@ -25,7 +23,7 @@ use crate::field_numbers;
 
 /// Parses a Journal record out of the payload a control object carried
 /// (spec: FM-15), reading what the record says about the Keyring with
-/// `keyring` — the one part of the payload its two forms spell differently.
+/// `keyring`.
 ///
 /// The generation is the one the object's own header declared: a record does
 /// not repeat it, so the caller passes what the framing authenticated
@@ -43,20 +41,19 @@ use crate::field_numbers;
 /// derived namespace — and leaves the ones that need the catalog the record is
 /// applied to to the Index that applies it.
 ///
-/// `required_schema` is read before anything else the record holds, and a
-/// record naming a schema above `implemented` is refused there with
-/// [`Error::JournalRecordNeedsNewerBuild`]: never skipped, and never applied in
-/// part with the fields this build does not know ignored (spec: FM-9, FM-15). A
-/// record that names none there, or one below the lowest schema a reader
-/// accepts, is malformed, since every writer of a record this build reads names
-/// one at least that high. A record whose `schema` is below that lowest one is
-/// refused as one this build does not read. `keyring` is told the record's
-/// `schema` and `required_schema`, which decide which form the record is.
+/// A record whose `schema` is below the lowest one a reader accepts is refused
+/// first, with [`Error::UnsupportedJournalRecordSchema`] (spec: FM-15).
+/// `required_schema` is read next, before anything else the
+/// record holds, and a record naming a schema above the one this build
+/// implements is refused there with [`Error::JournalRecordNeedsNewerBuild`]:
+/// never skipped, and never applied in part with the fields this build does not
+/// know ignored (spec: FM-9, FM-15). A record that names none there, or one
+/// below the lowest schema a reader accepts, is malformed, since every writer
+/// of a record this build reads names one at least that high.
 pub(super) fn read<K>(
     payload: &ControlPayload,
     generation: Generation,
-    implemented: u64,
-    keyring: impl FnOnce(&Fields<'_>, Schemas) -> Result<K>,
+    keyring: impl FnOnce(&Fields<'_>) -> Result<K>,
 ) -> Result<JournalRecord<K>> {
     let value = read_body(
         &payload.body,
@@ -69,7 +66,7 @@ pub(super) fn read<K>(
     if schema < LOWEST_READ_SCHEMA {
         return Err(Error::UnsupportedJournalRecordSchema { schema });
     }
-    let required = required_schema(&fields, generation, implemented)?;
+    required_schema(&fields, generation)?;
 
     let additions = fields
         .array(ADDITIONS)?
@@ -95,15 +92,15 @@ pub(super) fn read<K>(
             .collect::<Result<Vec<_>>>()?,
     };
 
-    // Absent on a record that gives the Library no name, which every record of
-    // schema 4 is; held to a name's own rules where present (spec: FM-15).
+    // Absent on a record that gives the Library no name; held to a name's own
+    // rules where present (spec: FM-15).
     let library_name = fields
         .optional_text(LIBRARY_NAME)?
         .map(LibraryName::parse)
         .transpose()?;
 
     let prev = fields.optional_generation(PREV)?;
-    let keyring = keyring(&fields, Schemas { schema, required })?;
+    let keyring = keyring(&fields)?;
     JournalRecord::new(
         generation,
         prev,
@@ -119,18 +116,8 @@ pub(super) fn read<K>(
     .map_err(refused_record)
 }
 
-/// The two schema numbers a record states, which say which form it is.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Schemas {
-    /// The record's `schema`.
-    pub(super) schema: u64,
-    /// The record's `required_schema`.
-    pub(super) required: u64,
-}
-
-/// Serializes the fields both forms of a record spell alike — everything but
-/// `schema`, `required_schema`, and what the record says about the Keyring —
-/// into `map` (spec: FM-15).
+/// Serializes everything a record carries but `schema`, `required_schema`, and
+/// what it says about the Keyring into `map` (spec: FM-15).
 ///
 /// `additions`, `removals`, and `renames` are written in the order the record
 /// holds them, which is the order FM-15 fixes: putting them in it is
@@ -199,20 +186,20 @@ fn addition_value(addition: &ContainerAddition) -> Result<Value> {
 }
 
 /// The schema the record says its reader must implement, held against the one
-/// this reading implements (spec: FM-9, FM-15).
+/// this build implements (spec: FM-9, FM-15).
 ///
 /// Above it, the record needs a newer build. Below the lowest schema a reader
 /// accepts, or absent, the record is malformed: every record a reader accepts
 /// names one at least that high, so a lower value is no state a writer
 /// produces.
-fn required_schema(fields: &Fields<'_>, generation: Generation, implemented: u64) -> Result<u64> {
+fn required_schema(fields: &Fields<'_>, generation: Generation) -> Result<()> {
     match fields.optional_uint(REQUIRED_SCHEMA)? {
-        Some(required) if required > implemented => Err(Error::JournalRecordNeedsNewerBuild {
+        Some(required) if required > SCHEMA => Err(Error::JournalRecordNeedsNewerBuild {
             generation,
             required,
-            implemented,
+            implemented: SCHEMA,
         }),
-        Some(required) if required >= LOWEST_READ_SCHEMA => Ok(required),
+        Some(required) if required >= LOWEST_READ_SCHEMA => Ok(()),
         found => Err(malformed(format!(
             "a record names {LOWEST_READ_SCHEMA} or above as its required_schema, found {}",
             found.map_or_else(|| "none".to_owned(), |required| required.to_string())

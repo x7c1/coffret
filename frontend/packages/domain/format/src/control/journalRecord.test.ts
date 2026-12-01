@@ -59,14 +59,19 @@ function tampered(
   return withBodyMap(payload.masterKeyEpoch, map, JOURNAL_RECORD);
 }
 
+/** The first segment a record payload's `keyring_added` names. */
+function addedSegment(map: Map<unknown, unknown>): Map<unknown, unknown> {
+  return mapAt(arrayField(map, 'keyring_added'), 0);
+}
+
 function read(payload: ControlPayload): JournalRecord {
   return decodeJournalRecord(payload, GENERATION);
 }
 
 describe('Journal record payload (spec: FM-15)', () => {
-  // The Keyring tuple it commits to, both slots it reserves, the Containers it
-  // added with their entry tables, and the ones it removed all come back as
-  // they went in.
+  // The Keyring segments it adds and removes, both slots it reserves, the
+  // Containers it added with their entry tables, and the ones it removed all
+  // come back as they went in.
   it('round-trips a record with everything', () => {
     const source = record();
     expect(read(encodeJournalRecord(source))).toEqual(canonical(source));
@@ -94,10 +99,10 @@ describe('Journal record payload (spec: FM-15)', () => {
     expect([...bodyMap(payload, JOURNAL_RECORD).keys()]).not.toContain('renames');
   });
 
-  // FM-9, FM-15: `deposited_at` is must-understand, so every record names the
-  // schema that carries it, 4, in `required_schema`, whatever else it carries —
-  // a name included, which is not must-understand.
-  it('names the schema deposit times need on every record', () => {
+  // FM-9, FM-15: the segments and `deposited_at` are must-understand, so every
+  // record names the schema that carries them, 6, in `required_schema`,
+  // whatever else it carries — a name included, which is not must-understand.
+  it('names the schema its segments need on every record', () => {
     for (const source of [
       record(),
       renamedRecord(),
@@ -109,13 +114,12 @@ describe('Journal record payload (spec: FM-15)', () => {
         JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN,
       );
     }
-    expect(JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN).toBe(4n);
+    expect(JOURNAL_RECORD_REQUIRED_SCHEMA_WRITTEN).toBe(6n);
   });
 
   // FM-15: a record that names the Library carries the name under
   // `library_name` and reads back with it; one naming nothing writes no such
-  // field; one of schema 4, written before records could carry a name, reads as
-  // one naming nothing; and an empty name is refused.
+  // field; and an empty name is refused.
   it('carries the Library name where the record gives one', () => {
     const named: JournalRecord = { ...firstRecord(), libraryName: 'Photos 写真' };
     const payload = encodeJournalRecord(named);
@@ -123,9 +127,6 @@ describe('Journal record payload (spec: FM-15)', () => {
 
     const unnamed = encodeJournalRecord(firstRecord());
     expect([...bodyMap(unnamed, JOURNAL_RECORD).keys()]).not.toContain('library_name');
-
-    const older = tampered((map) => map.set('schema', 4n), firstRecord());
-    expect(decodeJournalRecord(older, Generation.FIRST).libraryName).toBeUndefined();
 
     const emptied = tampered((map) => map.set('library_name', ''), named);
     expect(errorCode(() => decodeJournalRecord(emptied, Generation.FIRST))).toBe(
@@ -163,12 +164,12 @@ describe('Journal record payload (spec: FM-15)', () => {
     }
   });
 
-  // A record of this schema names the schema its deposit times need, so naming
-  // none, or one below it, is malformed.
-  it('refuses a required schema below the one deposit times need', () => {
+  // A record of this schema names the schema its segments and deposit times
+  // need, so naming none, or one below it, is malformed.
+  it('refuses a required schema below the one segments need', () => {
     const bare = tampered((map) => map.delete('required_schema'));
     expect(errorCode(() => read(bare))).toBe('malformed_journal_record');
-    for (const required of [0n, 2n, JOURNAL_RECORD_LOWEST_READ_SCHEMA - 1n]) {
+    for (const required of [0n, 2n, 4n, JOURNAL_RECORD_LOWEST_READ_SCHEMA - 1n]) {
       const payload = tampered((map) => map.set('required_schema', required));
       expect(errorCode(() => read(payload)), `required ${required}`).toBe(
         'malformed_journal_record',
@@ -352,10 +353,11 @@ describe('Journal record payloads a reader refuses (spec: FM-15)', () => {
     expect(errorCode(() => read(payload))).toBe('control_payload_out_of_order');
   });
 
-  // FM-15: a reader refuses any schema below the lowest it reads: every earlier
-  // schema's additions carry no deposit time.
+  // FM-15: a reader refuses any schema below the lowest it reads: the additions
+  // of a schema below 4 carry no deposit time, and a record of schema 4 or 5
+  // names one Keyring tuple in place of the segments.
   it('refuses a schema below the lowest readable one', () => {
-    for (const schema of [0n, 2n, JOURNAL_RECORD_LOWEST_READ_SCHEMA - 1n]) {
+    for (const schema of [0n, 2n, 4n, 5n, JOURNAL_RECORD_LOWEST_READ_SCHEMA - 1n]) {
       const payload = tampered((map) => map.set('schema', schema));
       expect(errorCode(() => read(payload)), `schema ${schema}`).toBe(
         'unsupported_journal_record_schema',
@@ -451,32 +453,69 @@ describe('Journal record payloads a reader refuses (spec: FM-15)', () => {
   });
 
   it('refuses a field of the wrong shape', () => {
-    const payload = tampered((map) => map.set('keyring_set_digest', 9n));
+    const payload = tampered((map) => addedSegment(map).set('set_digest', 9n));
     expect(errorCode(() => read(payload))).toBe('malformed_journal_record');
   });
 
   // FM-12, KL-3: two spellings of one digest would name one replica set twice.
   it('refuses a Keyring digest that is not lowercase hex', () => {
-    const payload = tampered((map) => map.set('keyring_set_digest', 'BEEF'));
+    const payload = tampered((map) => addedSegment(map).set('set_digest', 'BEEF'));
     expect(errorCode(() => read(payload))).toBe('invalid_set_digest');
   });
 
   // KL-2: a set of zero replicas can never be complete, so no commit selects it.
   it('refuses a Keyring replica count of zero', () => {
-    const payload = tampered((map) => map.set('keyring_replica_count', 0n));
+    const payload = tampered((map) => addedSegment(map).set('replica_count', 0n));
     expect(errorCode(() => read(payload))).toBe('invalid_replica_count');
   });
 
-  // The same tuple, on the way out: a commitment is a plain interface here, so
-  // an encoder that took one on trust would write a record every reader refuses.
-  it('refuses to write a Keyring commitment no reader would take', () => {
+  // The same tuple, on the way out: a segment is a plain interface here, so an
+  // encoder that took one on trust would write a record every reader refuses.
+  it('refuses to write a Keyring segment no reader would take', () => {
     const source = record();
-    const wrote = (commitment: Partial<JournalRecord['keyring']>) =>
+    const wrote = (segment: Partial<JournalRecord['keyring']['added'][number]>) =>
       errorCode(() =>
-        encodeJournalRecord({ ...source, keyring: { ...source.keyring, ...commitment } }),
+        encodeJournalRecord({
+          ...source,
+          keyring: {
+            ...source.keyring,
+            added: [{ ...source.keyring.added[0], ...segment }],
+          },
+        }),
       );
     expect(wrote({ setDigest: 'BEEF' })).toBe('invalid_set_digest');
     expect(wrote({ replicaCount: 0 })).toBe('invalid_replica_count');
+  });
+
+  // FM-15: both segment lists are in generation order, and a reader verifies
+  // that rather than sorting them.
+  it('refuses segment lists out of generation order', () => {
+    for (const list of ['keyring_added', 'keyring_removed']) {
+      const payload = tampered((map) => map.set(list, arrayField(map, list).reverse()));
+      expect(errorCode(() => read(payload)), list).toBe('control_payload_out_of_order');
+    }
+  });
+
+  // FM-15: a record of schema 4 or 5 names one Keyring tuple in place of the
+  // segments — the whole-Keyring form — which is a form this package no longer
+  // reads. It is refused as a schema below the lowest one read, never read as a
+  // record changing no segment.
+  it('refuses a record of the whole-Keyring form', () => {
+    for (const schema of [4n, 5n]) {
+      const payload = tampered((map) => {
+        map.delete('keyring_added');
+        map.delete('keyring_removed');
+        map.set('schema', schema);
+        map.set('required_schema', 4n);
+        map.set('keyring_generation', 4n);
+        map.set('keyring_replica_count', 3n);
+        map.set('keyring_set_digest', 'beef');
+      });
+      expect(errorCode(() => read(payload)), `schema ${schema}`).toBe(
+        'unsupported_journal_record_schema',
+      );
+      expect(() => read(payload)).toThrow(/no longer reads/);
+    }
   });
 
   it('refuses a removal that is not sixteen bytes', () => {

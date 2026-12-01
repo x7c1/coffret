@@ -6,27 +6,18 @@
  * starts at, the generation and digest its name is spelled from, and its Entry
  * count. The pieces are in path order and their ranges do not overlap.
  *
- * {@link decodeCheckpoint} reads whichever form an object of the two Snapshot
- * kinds is: a manifest, or the whole form a Library checkpointed before pieces
- * holds.
+ * {@link decodeCheckpoint} reads an object of the two Snapshot kinds, and
+ * refuses the whole-Library Snapshot of schema 4 and 5 — one object carrying
+ * every Entry — as a form this package no longer reads.
  */
 
 import { comparePaths, requireStrictlyIncreasing } from './canonicalOrder.js';
 import { MAX_INDEX_SNAPSHOT_MANIFEST_LENGTH } from './ceiling.js';
 import { CONTROL_HEADER_LENGTH } from './header.js';
-import {
-  decodeWholeSnapshot,
-  type IndexSnapshotPayload,
-  type SnapshotActivation,
-} from './indexSnapshot.js';
-import {
-  compareSegments,
-  decodeKeyringSegment,
-  encodeKeyringSegment,
-} from './journalRecordSegments.js';
+import { compareSegments, decodeKeyringSegment, encodeKeyringSegment } from './keyringSegment.js';
 import { indexSnapshotPieceName, type ControlObjectName } from './objectName.js';
 import { encodeControlPayload, type ControlPayload } from './payload.js';
-import { readActivation, writeActivation } from './snapshotParts.js';
+import { readActivation, writeActivation, type SnapshotActivation } from './snapshotParts.js';
 import type { SnapshotPiece } from './snapshotPiece.js';
 import {
   asCborMap,
@@ -50,6 +41,14 @@ import { TAG_LENGTH } from '../internal/aead.js';
 
 /** The schema this package writes for a manifest, and the one it implements. */
 export const INDEX_SNAPSHOT_MANIFEST_SCHEMA = 6n;
+
+/**
+ * The lowest schema a reader accepts (spec: FM-16): 6, the first whose
+ * Snapshots are manifests. A payload of an earlier schema is a whole-Library
+ * Snapshot — or, below 4, one without deposit times — and is refused as a
+ * schema this package does not read.
+ */
+export const INDEX_SNAPSHOT_LOWEST_READ_SCHEMA = 6n;
 
 /** What every manifest names in `required_schema` (spec: FM-9, FM-16). */
 export const INDEX_SNAPSHOT_MANIFEST_REQUIRED_SCHEMA_WRITTEN = 6n;
@@ -89,11 +88,6 @@ export interface IndexSnapshotManifest {
   activation?: SnapshotActivation;
 }
 
-/** What an object of the two Snapshot kinds holds, whichever form it is. */
-export type DecodedCheckpoint =
-  | { form: 'whole'; snapshot: IndexSnapshotPayload }
-  | { form: 'manifest'; manifest: IndexSnapshotManifest };
-
 /** The name a piece the manifest lists is stored under (spec: FM-12). */
 export function pieceObjectName(reference: PieceReference): ControlObjectName {
   return indexSnapshotPieceName(reference.generation, reference.digest);
@@ -109,11 +103,10 @@ export function manifestKind(manifest: IndexSnapshotManifest): ControlObjectKind
  * `0x04` carries (spec: FM-16), the segments in generation order and the
  * pieces in path order, whatever order they were handed over in.
  *
- * The manifest is held to its own ceiling here (`control_object_too_long`):
- * the kind's ceiling is the whole form's while a reader still takes that form
- * (spec: FM-11), and a writer holds a manifest to the lower one so that every
- * manifest it writes is one the kind will still take once the whole form is no
- * longer read.
+ * The manifest is held to its own ceiling here (`control_object_too_long`),
+ * which is lower than the kind's (spec: FM-11): a writer holds a manifest to
+ * the lower one, so that a reader that lowers the kind's ceiling to it still
+ * takes every manifest written.
  */
 export function encodeIndexSnapshotManifest(manifest: IndexSnapshotManifest): ControlPayload {
   const { checkpoint } = manifest;
@@ -169,11 +162,18 @@ export function encodeIndexSnapshotManifest(manifest: IndexSnapshotManifest): Co
 }
 
 /**
- * Parses an Index Snapshot of either form out of the payload a control object
- * of kind `kind` carried (spec: FM-16): schema 6 or above is a manifest,
- * schema 4 and 5 the whole form.
+ * Parses an Index Snapshot manifest out of the payload a control object of kind
+ * `kind` carried (spec: FM-16).
+ *
+ * A payload of a schema below 6 is a whole-Library Snapshot, which carried the
+ * whole catalog in one object, and is a form this package no longer reads: it
+ * is refused as `unsupported_index_snapshot_schema` before anything else it
+ * holds is read.
  */
-export function decodeCheckpoint(payload: ControlPayload, kind: ControlObjectKind): DecodedCheckpoint {
+export function decodeCheckpoint(
+  payload: ControlPayload,
+  kind: ControlObjectKind,
+): IndexSnapshotManifest {
   if (kind !== 'index-snapshot' && kind !== 'activation-snapshot') {
     fail('not_an_index_snapshot_kind', `a control object of kind ${kind} is no Index Snapshot`);
   }
@@ -183,8 +183,11 @@ export function decodeCheckpoint(payload: ControlPayload, kind: ControlObjectKin
     'an Index Snapshot payload',
   );
   const schema = requiredUint(map, 'schema', MALFORMED);
-  if (schema < INDEX_SNAPSHOT_MANIFEST_SCHEMA) {
-    return { form: 'whole', snapshot: decodeWholeSnapshot(map, payload, kind) };
+  if (schema < INDEX_SNAPSHOT_LOWEST_READ_SCHEMA) {
+    fail(
+      'unsupported_index_snapshot_schema',
+      `unsupported Index Snapshot payload schema ${schema}: a form this build no longer reads`,
+    );
   }
   const required = optionalUint(map, 'required_schema', MALFORMED);
   if (required !== undefined && required > INDEX_SNAPSHOT_MANIFEST_SCHEMA) {
@@ -240,7 +243,7 @@ export function decodeCheckpoint(payload: ControlPayload, kind: ControlObjectKin
   if (activation !== undefined) {
     manifest.activation = activation;
   }
-  return { form: 'manifest', manifest };
+  return manifest;
 }
 
 /**

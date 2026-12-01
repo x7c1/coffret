@@ -7,8 +7,8 @@ pub enum Role {
     /// record, or the activation Index Snapshot a Master Key epoch begins
     /// with (spec: FM-12).
     Record,
-    /// An ordinary checkpoint, `idx-<generation>.cfrt`: an Index Snapshot,
-    /// whole or a manifest.
+    /// An ordinary checkpoint, `idx-<generation>.cfrt`: an Index Snapshot's
+    /// manifest.
     Checkpoint,
     /// One piece of an Index Snapshot, `piece-<generation>-<digest>.cfrt`.
     Piece,

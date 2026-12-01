@@ -46,10 +46,10 @@ cannot test a guess at what a piece holds (spec: FM-12, KD-4). How a writer
 cuts the Library into pieces, and how large it makes them, is the writer's
 choice and no part of the format.
 
-A Snapshot written before pieces is **whole**: one object carrying the whole
-Catalog. Readers still take it, as the same Snapshot its pieces would have
-assembled into, so a Library checkpointed earlier needs no rewrite
-(spec: FM-16).
+A Snapshot written before pieces is a **whole-Library Snapshot**: one object
+carrying the whole Catalog. No reader takes it any more: it is refused as a
+form this build does not read, and a catch-up or a restore that meets one
+stops there (spec: FM-16, CK-9).
 
 ### Contents
 
@@ -59,8 +59,7 @@ content shared by ordinary and activation Snapshots includes four things
 
 - the control-head generation the Snapshot represents
 - the last Journal generation it applies
-- the live [Keyring](../keyring/) segments — in a whole Snapshot, the one
-  committed Keyring commitment
+- the live [Keyring](../keyring/) segments
 - the next commit slot, for its successor
 
 The Catalog copy its pieces hold lists the current Containers and every

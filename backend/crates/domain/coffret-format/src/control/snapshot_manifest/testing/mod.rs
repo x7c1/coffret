@@ -5,7 +5,7 @@ use coffret_model::{
     IndexCheckpoint, KeyringCommitment, LibraryName, LiveKeyringSegments,
 };
 
-use super::{decode_checkpoint, DecodedCheckpoint, IndexSnapshotManifest};
+use super::{decode_checkpoint, IndexSnapshotManifest};
 use crate::control::snapshot_piece::{digest, encode as encode_piece, SnapshotPiece};
 use crate::control::testing::{container_id, deposited_at, entry, epoch, master_key, summary};
 use crate::control::{ControlPayload, PieceReference, SnapshotActivation};
@@ -128,10 +128,7 @@ pub(super) fn decoded_manifest(
     payload: &ControlPayload,
     kind: ControlObjectKind,
 ) -> IndexSnapshotManifest {
-    match decode_checkpoint(payload, kind, generation(HEAD)).expect("the manifest reads back") {
-        DecodedCheckpoint::Manifest(manifest) => manifest,
-        other => panic!("a manifest reads back as one, got {other:?}"),
-    }
+    decode_checkpoint(payload, kind, generation(HEAD)).expect("the manifest reads back")
 }
 
 /// The activation fields of a fixture activation Snapshot.
@@ -148,21 +145,4 @@ pub(super) fn pieces_written_at_head() -> Vec<PieceReference> {
         reference(&first_piece(), &piece_payload(&first_piece()), HEAD),
         reference(&second_piece(), &piece_payload(&second_piece()), HEAD),
     ]
-}
-
-/// The live segments a Library of one whole Keyring generation stands on.
-fn single_segment(number: u64) -> LiveKeyringSegments {
-    LiveKeyringSegments::single(segment(number))
-}
-
-/// The manifest of [`first_piece`] and [`second_piece`] at one whole Keyring
-/// generation, for the case in the whole form's tests that holds the two forms
-/// against each other.
-pub(in crate::control) fn manifest_and_pieces_at_one_segment(
-    number: u64,
-) -> (IndexSnapshotManifest, Vec<SnapshotPiece>) {
-    (
-        manifest_with(single_segment(number)),
-        vec![first_piece(), second_piece()],
-    )
 }

@@ -206,7 +206,7 @@ fn unheld(container_id: ContainerId) -> IndexError {
 mod tests {
     use coffret_model::{
         ContainerAddition, ContainerKind, ContentHash, EntryNumber, EntryRename, JournalRecord,
-        KeyringCommitment, MasterKeyEpoch, Mtime,
+        KeyringCommitment, KeyringSegmentChange, MasterKeyEpoch, Mtime,
     };
 
     use super::*;
@@ -234,9 +234,12 @@ mod tests {
             generation(number),
             number.checked_sub(1).map(generation),
             MasterKeyEpoch::FIRST,
-            KeyringCommitment::new(generation(number), 3, "beef")
-                .expect("a lowercase hex digest and a non-zero count are a commitment")
-                .into(),
+            KeyringSegmentChange::new(
+                vec![KeyringCommitment::new(generation(number), 3, "beef")
+                    .expect("a lowercase hex digest and a non-zero count are a commitment")],
+                Vec::new(),
+            )
+            .expect("one segment is in generation order"),
             None,
             None,
             additions,

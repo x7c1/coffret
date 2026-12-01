@@ -4,8 +4,7 @@ use crate::entry_rename::EntryRename;
 use crate::error::Result;
 use crate::generation::Generation;
 use crate::index_checkpoint::IndexCheckpoint;
-use crate::keyring_commitment::KeyringCommitment;
-use crate::keyring_selection::KeyringSelection;
+use crate::keyring_segment_change::KeyringSegmentChange;
 use crate::library_name::LibraryName;
 use crate::live_keyring_segments::LiveKeyringSegments;
 use crate::master_key_epoch::MasterKeyEpoch;
@@ -36,14 +35,11 @@ mod tests;
 /// under a purpose key, and framed as a control object is the format layer's
 /// business (spec: CP-12, FM-11).
 ///
-/// `K` is what the record says about the Keyring. A record that may be of
-/// either form, which is what a reader holds, has a [`KeyringSelection`]: the
-/// Keyring segments the commit added and removed, or the one Keyring tuple of
-/// the whole-Keyring form (spec: FM-15). The whole-Keyring form alone names
-/// the one [`KeyringCommitment`] that holds the whole key table, and
-/// [`map_keyring`](Self::map_keyring) reads it as the first.
+/// `K` is what the record says about the Keyring: the
+/// [`KeyringSegmentChange`] its commit made, the segments it added and removed
+/// (spec: FM-15).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JournalRecord<K = KeyringSelection> {
+pub struct JournalRecord<K = KeyringSegmentChange> {
     generation: Generation,
     prev: Option<Generation>,
     master_key_epoch: MasterKeyEpoch,
@@ -82,20 +78,6 @@ impl JournalRecord {
     }
 }
 
-impl JournalRecord<KeyringCommitment> {
-    /// The checkpoint an Index stands at once this record of the whole-Keyring
-    /// form is applied: its one Keyring tuple is the whole key table
-    /// (spec: CK-1, CP-6, FM-15).
-    pub fn checkpoint(&self) -> IndexCheckpoint<KeyringCommitment> {
-        IndexCheckpoint::at_head(
-            self.master_key_epoch,
-            self.generation,
-            self.next_commit_slot.clone(),
-            self.keyring.clone(),
-        )
-    }
-}
-
 impl<K> JournalRecord<K> {
     /// The head-chain generation this record becomes on committing
     /// (spec: CP-2, FM-13).
@@ -119,16 +101,12 @@ impl<K> JournalRecord<K> {
         self.master_key_epoch
     }
 
-    /// The exact Keyring replica set this commit selects (spec: CP-10, KL-3),
-    /// or what it did to the live Keyring segments (spec: FM-15).
+    /// What this commit did to the live Keyring segments (spec: FM-15).
     pub const fn keyring(&self) -> &K {
         &self.keyring
     }
 
     /// The same record, saying what `map` makes of its Keyring.
-    ///
-    /// For reading the whole-Keyring form as a record that may be of either:
-    /// `record.map_keyring(KeyringSelection::from)` (spec: FM-15).
     pub fn map_keyring<L>(self, map: impl FnOnce(K) -> L) -> JournalRecord<L> {
         JournalRecord {
             generation: self.generation,

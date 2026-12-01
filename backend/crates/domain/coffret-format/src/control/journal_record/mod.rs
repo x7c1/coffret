@@ -15,12 +15,10 @@
 //! whole [`ControlPayload`](crate::ControlPayload), and [`decode()`] is told
 //! the generation the header carried.
 //!
-//! A record comes in two forms, which differ only in what they say about the
-//! Keyring: the whole-Keyring form, which names one Keyring tuple
-//! ([`whole_keyring`], schema 4 and 5), and the segment form, which names the
-//! Keyring segments the commit added and removed ([`segments`], schema 6). What
-//! the two spell alike is [`body`]'s. Commits write the segment form; a later
-//! build deletes [`whole_keyring`] once no Library needs reading in it.
+//! What a record says about the Keyring is the Keyring segments the commit
+//! added and removed ([`segments`]); everything else it carries is [`body`]'s.
+//! A record of a schema below 6, which named one Keyring tuple in place of the
+//! segments, is a form this build no longer reads (spec: FM-15).
 //!
 //! Neither half of this module states the order `additions`, `removals`, and
 //! `renames` are written in: [`JournalRecord`](coffret_model::JournalRecord)
@@ -31,11 +29,8 @@
 
 mod body;
 
-mod whole_keyring;
-pub use whole_keyring::{decode, encode};
-
 mod segments;
-pub use segments::{decode as decode_segmented, encode as encode_segmented};
+pub use segments::{decode, encode};
 
 mod rename;
 
@@ -49,18 +44,32 @@ mod segments_tests;
 #[cfg(test)]
 mod testing;
 
+/// The schema this crate writes for a Journal record, and the one its reader
+/// implements (spec: FM-15): 6, the first whose records carry `keyring_added`
+/// and `keyring_removed` in place of one Keyring tuple.
+const SCHEMA: u64 = 6;
+
 /// The lowest schema a reader accepts, in `schema` and in `required_schema`
-/// alike, whichever form it reads: 4, the first whose addition entries carry
-/// `deposited_at` (spec: FM-15).
+/// alike: 6, the first whose records carry the Keyring segments a commit added
+/// and removed (spec: FM-15).
 ///
-/// A record of an earlier schema carries Entries without a deposit time, which
-/// no catalog this build keeps can hold, so it is refused as a schema this
-/// build does not read rather than read with a time made up. Libraries holding
-/// such records are recreated, not migrated.
+/// Not [`SCHEMA`] by definition: a later build writing a new field under a
+/// higher schema goes on reading the records written before it, and keeps this
+/// where it is.
 ///
-/// A record of schema 4 is one written before records could carry a name, and
-/// reads as one that carries none (spec: FM-15).
-const LOWEST_READ_SCHEMA: u64 = 4;
+/// A record of an earlier schema names one Keyring tuple in place of the
+/// segments — or, below 4, carries Entries without a deposit time — and is
+/// refused as a schema this build does not read.
+const LOWEST_READ_SCHEMA: u64 = 6;
+
+/// What every record names in `required_schema`: 6 (spec: FM-9, FM-15).
+///
+/// The segments are must-understand: a reader that ignored them would hold no
+/// Keyring for the commit at all, and `deposited_at`, which schema 4 added, is
+/// must-understand for the same reason. Naming 6 makes a reader of an earlier
+/// schema stop at the record as needing a newer build rather than refuse it as
+/// malformed.
+const REQUIRED_SCHEMA_WRITTEN: u64 = 6;
 
 const PREV: &str = "prev";
 const NEXT_COMMIT_SLOT: &str = "next_commit_slot";

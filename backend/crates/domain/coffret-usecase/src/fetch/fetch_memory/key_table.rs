@@ -160,9 +160,10 @@ mod tests {
     }
 
     fn commitment() -> LiveKeyringSegments {
-        LiveKeyringSegments::single(
-            KeyringCommitment::new(Generation::FIRST, 1, "beef").expect("a valid commitment"),
-        )
+        LiveKeyringSegments::new(vec![
+            KeyringCommitment::new(Generation::FIRST, 1, "beef").expect("a valid commitment")
+        ])
+        .expect("one segment is in generation order")
     }
 
     // A write run forgets the key table once it has repaired the set

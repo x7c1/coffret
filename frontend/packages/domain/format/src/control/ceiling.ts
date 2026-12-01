@@ -35,19 +35,16 @@ import { CONTROL_OBJECT_KINDS, type ControlObjectKind } from '../model/kinds.js'
 export const MAX_JOURNAL_RECORD_LENGTH = 256 * 1024 * 1024;
 
 /**
- * The longest Index Snapshot this build reads or writes, ordinary or activation
+ * The longest Index Snapshot this build reads, ordinary or activation
  * (spec: FM-11, FM-16).
  *
- * The Snapshot is the one payload that grows with the whole Library rather than
- * with a batch, and a device whose Index is older than the newest checkpoint
- * fetches one entire (spec: CK-9). At the schema's 120-byte design budget per
- * Entry, 512 MiB is a Library of some four million Entries — for a photo and
- * book collection, a decade of it several times over.
- *
- * The ceiling is where the format's own shape gives out rather than where a
- * number looked round: a Library past it needs a checkpoint that can be read in
- * pieces, which is a change to FM-16 and not a larger constant. Raising this one
- * without that change would only move where the same memory is spent.
+ * The number was set when a Snapshot was one object carrying every Entry: at
+ * the schema's 120-byte design budget per Entry, 512 MiB is a Library of some
+ * four million Entries. A Snapshot is now a manifest, which a writer holds to
+ * {@link MAX_INDEX_SNAPSHOT_MANIFEST_LENGTH}, and its pieces, held to
+ * {@link MAX_INDEX_SNAPSHOT_PIECE_LENGTH} (spec: FM-16). A reader still holds an
+ * object of the two kinds to this larger number: lowering it is a format
+ * decision of its own, and every manifest a writer produces is under it.
  */
 export const MAX_INDEX_SNAPSHOT_LENGTH = 512 * 1024 * 1024;
 
@@ -72,8 +69,7 @@ export const MAX_KEYRING_LENGTH = 64 * 1024 * 1024;
  * activation (spec: FM-11, FM-16).
  *
  * A writer holds every manifest to this; a reader holds an object of the kind to
- * {@link MAX_INDEX_SNAPSHOT_LENGTH} while it still reads the whole form, since
- * the kind byte does not say which of the two forms an object is.
+ * {@link MAX_INDEX_SNAPSHOT_LENGTH}, for the reason given there.
  */
 export const MAX_INDEX_SNAPSHOT_MANIFEST_LENGTH = 16 * 1024 * 1024;
 

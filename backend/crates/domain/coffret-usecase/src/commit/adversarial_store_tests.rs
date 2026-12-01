@@ -30,15 +30,14 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use async_trait::async_trait;
-use coffret_format::{
-    encode_index_snapshot, encode_journal_record, max_control_object_len_at, ControlHeader,
-    IndexSnapshotPayload,
-};
-use coffret_model::{ControlObjectKind, ControlObjectName, Generation, ObjectRef, SnapshotContent};
+use coffret_format::{encode_journal_record, max_control_object_len_at, ControlHeader};
+use coffret_model::{ControlObjectKind, ControlObjectName, Generation, ObjectRef};
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::commit_error::{CommitError, ControlObjectFault};
-use super::control_fixtures::{control_keys, once, record_at, store_control, PAGE_SIZE};
+use super::control_fixtures::{
+    checkpoint_at, control_keys, empty_snapshot, once, record_at, store_control, PAGE_SIZE,
+};
 use super::{catch_up, control_object, ControlKeys};
 use crate::byte_stream::ByteStream;
 use crate::commit_slot::CommitSlot;
@@ -352,15 +351,12 @@ async fn two_checkpointed_heads(store: &InMemoryStore, keys: &ControlKeys) {
         )
         .await;
 
-        let content = SnapshotContent::new(record.checkpoint(), None, Vec::new(), Vec::new())
-            .expect("a Library of nothing is one an Index could stand at");
         store_control(
             store,
             keys,
             &ControlObjectName::index_snapshot(generation),
             ControlObjectKind::IndexSnapshot,
-            &encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
-                .expect("an empty Snapshot encodes"),
+            &empty_snapshot(checkpoint_at(generation)),
         )
         .await;
     }
@@ -441,20 +437,12 @@ async fn a_snapshot_that_checkpoints_another_head_is_not_adopted() {
 
     // The newest checkpoint's name says the second head; its payload says the
     // first. Only something that does not hold to CK-10 writes that.
-    let content = SnapshotContent::new(
-        record_at(Generation::FIRST).checkpoint(),
-        None,
-        Vec::new(),
-        Vec::new(),
-    )
-    .expect("a Library of nothing is one an Index could stand at");
     store_control(
         &store,
         &keys,
         &ControlObjectName::index_snapshot(second()),
         ControlObjectKind::IndexSnapshot,
-        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(content))
-            .expect("an empty Snapshot encodes"),
+        &empty_snapshot(checkpoint_at(Generation::FIRST)),
     )
     .await;
 

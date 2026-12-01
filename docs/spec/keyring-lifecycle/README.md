@@ -8,9 +8,10 @@ are: the live segments and their union (KL-20).
 A **Keyring generation** is one replica set, its payload one key table
 (FM-17). The Library's **Keyring** is the set of generations its committed
 control state names as **live segments** (FM-15, FM-16), and its **key
-table** is their union, restricted to the current Containers. A Library
-written before segments has one live segment, the one generation its
-commitment names, holding every current Container. The rules below that
+table** is their union, restricted to the current Containers. A generation
+written before segments existed holds every Container of the Library at the
+time, and is a live segment like any other while the committed control state
+names it live (FM-17). The rules below that
 speak of "the committed set" or "the committed generation" speak of each live
 segment's replica set alike.
 
@@ -267,7 +268,7 @@ Concept background: [Keyring](../../concepts/keyring/),
   longer current may remain in a segment, which is never rewritten to drop it,
   and is ignored. A Journal record changes the live set by the segments it
   adds and removes (FM-15): every removed segment is live before it, and every
-  added one is newer than every segment live before it. A record of the
-  whole-Keyring form, naming one Keyring tuple, makes the live set exactly that one; an
-  existing Keyring generation is so inherited as one live segment, and is not
-  split. *(Form: test)*
+  added one is newer than every segment live before it. A record naming one
+  Keyring tuple in place of the segments is a form no reader takes (FM-15); a
+  Keyring generation written before segments existed is one live segment
+  wherever the live set names it, and is not split. *(Form: test)*

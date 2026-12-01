@@ -1,6 +1,6 @@
 use std::collections::btree_map::{BTreeMap, Entry};
 
-use coffret_model::{ContainerId, ContainerSummary, LiveKeyringSegments, SnapshotContent};
+use coffret_model::{ContainerId, ContainerSummary, SnapshotContent};
 
 use super::IndexSnapshotManifest;
 use crate::control::snapshot_parts::refused_content;
@@ -9,8 +9,7 @@ use crate::control::IndexSnapshotPayload;
 use crate::error::{Error, Result};
 
 /// Puts a manifest and its pieces back together into the Snapshot they hold
-/// (spec: FM-16): the same value a whole Snapshot reads as
-/// ([`DecodedCheckpoint::Whole`](crate::DecodedCheckpoint::Whole)).
+/// (spec: FM-16).
 ///
 /// `pieces` is one piece per element of the manifest's `pieces`, in the same
 /// order, each read with [`decode_snapshot_piece`](crate::decode_snapshot_piece)
@@ -26,7 +25,7 @@ use crate::error::{Error, Result};
 pub fn assemble(
     manifest: &IndexSnapshotManifest,
     pieces: Vec<SnapshotPiece>,
-) -> Result<IndexSnapshotPayload<LiveKeyringSegments>> {
+) -> Result<IndexSnapshotPayload> {
     if pieces.len() != manifest.pieces().len() {
         return Err(Error::PiecesDoNotMatchManifest {
             listed: manifest.pieces().len(),

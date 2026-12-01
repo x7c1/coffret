@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use coffret_format::decode_segmented_journal_record;
+use coffret_format::decode_journal_record;
 use coffret_model::{ContainerId, ControlObjectKind, JournalRecord, Redacted};
 use tracing::{debug, warn};
 
@@ -180,7 +180,7 @@ async fn read_back(
         Err(error) => return Err(error),
     };
     Ok(match decoded.kind {
-        ControlObjectKind::Journal => ReadBack::Journal(Box::new(decode_segmented_journal_record(
+        ControlObjectKind::Journal => ReadBack::Journal(Box::new(decode_journal_record(
             &decoded.payload,
             slot.generation(),
         )?)),

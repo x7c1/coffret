@@ -430,7 +430,9 @@ pub enum Error {
         /// decoder's refusal of the bytes.
         detail: MalformedDetail,
     },
-    /// A Journal record payload declares a schema this build cannot read.
+    /// A Journal record payload declares a schema below the lowest this build
+    /// reads, such as a record naming one Keyring tuple in place of the
+    /// segments (spec: FM-15).
     UnsupportedJournalRecordSchema {
         /// The schema number found.
         schema: u64,
@@ -470,7 +472,9 @@ pub enum Error {
         /// decoder's refusal of the bytes.
         detail: MalformedDetail,
     },
-    /// An Index Snapshot payload declares a schema this build cannot read.
+    /// An Index Snapshot payload declares a schema below the lowest this build
+    /// reads, such as a whole-Library Snapshot carrying every Entry in one
+    /// object (spec: FM-16).
     UnsupportedIndexSnapshotSchema {
         /// The schema number found.
         schema: u64,

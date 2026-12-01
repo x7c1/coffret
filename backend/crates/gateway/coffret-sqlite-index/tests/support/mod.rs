@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use coffret_model::{
     Btime, CiphertextLenClaim, ContainerId, ContainerKind, ContainerSummary, ContentHash,
     ControlObjectName, DepositedAt, DerivedFrom, EntryExtent, EntryMetadata, EntryPath, Generation,
-    IndexCheckpoint, KeyringCommitment, KeyringSelection, MasterKeyEpoch, Mtime, ObjectRef,
+    IndexCheckpoint, KeyringCommitment, KeyringSegmentChange, LiveKeyringSegments, MasterKeyEpoch,
+    Mtime, ObjectRef,
 };
 use coffret_usecase::{ContainerAddition, JournalRecord, SnapshotContent};
 
@@ -75,10 +76,14 @@ pub fn checkpoint(number: u64) -> IndexCheckpoint {
         // A minted identifier, the shape a Storage that mints them leaves in a
         // head (spec: CP-2) — and the one that has to survive the file.
         Some(format!("minted-{number}")),
-        KeyringCommitment::new(generation(number), 3, "beef")
-            .expect("a lowercase hex digest and a non-zero count are a valid commitment")
-            .into(),
+        LiveKeyringSegments::new(vec![segment(number)]).expect("one segment is in order"),
     )
+}
+
+/// The one live Keyring segment the head at `number` stands on.
+fn segment(number: u64) -> KeyringCommitment {
+    KeyringCommitment::new(generation(number), 3, "beef")
+        .expect("a lowercase hex digest and a non-zero count are a valid commitment")
 }
 
 /// One Pack holding two Entries, the second derived from the first.
@@ -155,7 +160,13 @@ pub fn record(number: u64) -> JournalRecord {
         checkpoint.head_generation(),
         number.checked_sub(1).map(generation),
         checkpoint.master_key_epoch(),
-        KeyringSelection::Whole(checkpoint.keyring().segments()[0].clone()),
+        // It adds its own segment and removes the one the head before it
+        // stood on, so the live segments after it are the checkpoint's.
+        KeyringSegmentChange::new(
+            vec![segment(number)],
+            number.checked_sub(1).map(generation).into_iter().collect(),
+        )
+        .expect("one segment added and one removed are in generation order"),
         checkpoint.next_commit_slot().map(str::to_owned),
         // The other slot a head reserves, in the same minted form
         // (spec: CK-10).

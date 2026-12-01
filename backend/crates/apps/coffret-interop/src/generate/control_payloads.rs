@@ -1,14 +1,14 @@
 //! The payloads the fixture set's control objects carry.
 //!
 //! Each is here because it pins something two implementations can disagree
-//! about: a record with additions carrying entry tables, removals, and renames
-//! naming Entries by Container and entry number (spec: FM-15), a Snapshot whose
-//! Entries interleave across several Containers so that the two canonical
-//! orders are both exercised and each carries its entry number, the activation
+//! about: a record with additions carrying entry tables, removals, renames
+//! naming Entries by Container and entry number, and Keyring segments added and
+//! removed in one commit (spec: FM-15), a Snapshot whose pieces share a
+//! Container and whose Entries each carry their entry number, the activation
 //! Snapshot's two extra fields (spec: FM-16, MR-2), the Library's name a record
 //! and a Snapshot carry where they carry one (spec: FM-15, FM-16), and a
-//! Keyring's key table
-//! holding both of the things a Keyring holds for a Container (spec: FM-17).
+//! Keyring's key table holding both of the things a Keyring holds for a
+//! Container (spec: FM-17).
 //! Every array is handed over out of the canonical order on purpose and put in
 //! it by the aggregate that carries it, so a set whose writer left the order
 //! alone fails the exchange.
@@ -18,15 +18,14 @@
 //! helper below does.
 
 use coffret_format::{
-    keyring_set_digest, IndexSnapshotManifest, IndexSnapshotPayload, PieceReference,
-    SnapshotActivation, SnapshotPiece,
+    keyring_set_digest, IndexSnapshotManifest, PieceReference, SnapshotActivation, SnapshotPiece,
 };
 use coffret_model::{
     Btime, CiphertextLenClaim, ContainerAddition, ContainerId, ContainerKind, ContainerSummary,
     ContentHash, DepositedAt, DerivedFrom, EntryExtent, EntryLocation, EntryMetadata, EntryNumber,
     EntryRename, IndexCheckpoint, JournalRecord, KeyEnvelope, KeyTable, KeyringCommitment,
     KeyringElement, KeyringSegmentChange, LibraryName, LiveKeyringSegments, MasterKeyEpoch, Mtime,
-    ObjectRef, SnapshotContent,
+    ObjectRef,
 };
 
 use super::{entry_path, generation, EPOCH, KEYRING_REPLICA_GENERATION};
@@ -34,14 +33,8 @@ use super::{entry_path, generation, EPOCH, KEYRING_REPLICA_GENERATION};
 /// The head the fixture Journal record commits at.
 pub(super) const JOURNAL_GENERATION: u64 = 7;
 
-/// The head the fixture ordinary Snapshot checkpoints (spec: CK-10).
-pub(super) const SNAPSHOT_GENERATION: u64 = 4;
-
 /// The head the fixture activation Snapshot took (spec: MR-2).
 pub(super) const ACTIVATION_GENERATION: u64 = 2;
-
-/// The head the fixture record of the segment form commits at.
-pub(super) const SEGMENTED_JOURNAL_GENERATION: u64 = 10;
 
 /// The head the fixture manifest checkpoints (spec: CK-10).
 pub(super) const MANIFEST_GENERATION: u64 = 9;
@@ -92,16 +85,26 @@ fn envelope(seed: u8) -> KeyEnvelope {
 
 /// The record the `journal` fixture carries (spec: FM-15).
 ///
-/// It renames three Entries of Containers an earlier record added — two in one
+/// It adds two Keyring segments and removes the two the manifest names as
+/// live, in one commit — the shape a commit replacing a segment takes. It
+/// renames three Entries of Containers an earlier record added — two in one
 /// Pack, so the order by entry number travels beside the order by Container —
 /// and one new path is not ASCII, so both sides carry the same NFC bytes. It
 /// names the Library too, with a name that is not ASCII either.
-pub(super) fn journal_record() -> JournalRecord<KeyringCommitment> {
+pub(super) fn journal_record() -> JournalRecord {
+    let change = KeyringSegmentChange::new(
+        vec![segment(15, 0x15), segment(16, 0x16)],
+        vec![
+            generation(KEYRING_REPLICA_GENERATION),
+            generation(SECOND_SEGMENT_GENERATION),
+        ],
+    )
+    .expect("the generator's own segments are in generation order");
     JournalRecord::canonical(
         generation(JOURNAL_GENERATION),
         Some(generation(JOURNAL_GENERATION - 1)),
         epoch(),
-        keyring(),
+        change,
         // The minted form a Storage that mints identifiers leaves in a head
         // (spec: CP-2), for both slots the head reserves (spec: CK-10).
         Some("minted-head-8".to_owned()),
@@ -123,7 +126,7 @@ pub(super) fn journal_record() -> JournalRecord<KeyringCommitment> {
     .expect("the generator's own record is one a commit could have written")
 }
 
-/// The name the `journal` and `index-snapshot` fixtures give the Library
+/// The name the `journal` and `index-snapshot-manifest` fixtures give the Library
 /// (spec: FM-15, FM-16).
 fn library_name() -> LibraryName {
     LibraryName::parse("Photos 写真").expect("the generator's own name is one")
@@ -139,56 +142,31 @@ fn entry_number(number: u32) -> EntryNumber {
     EntryNumber::new(u64::from(number)).expect("every u32 is an entry number")
 }
 
-/// The Snapshot the `index-snapshot` fixture carries (spec: FM-16), naming the
-/// Library; the activation one below names nothing, so both spellings of the
-/// optional field travel.
-pub(super) fn ordinary_snapshot() -> IndexSnapshotPayload {
-    IndexSnapshotPayload::ordinary(
-        library(SNAPSHOT_GENERATION).with_library_name(Some(library_name())),
-    )
-}
-
-/// The Snapshot the `activation-snapshot` fixture carries (spec: FM-16, MR-2).
+/// The Snapshot the `activation-snapshot` fixture carries (spec: FM-16, MR-2):
+/// a manifest of no pieces, standing on the replica set's own segment, and
+/// naming nothing, so both spellings of the optional `library_name` travel
+/// beside the ordinary manifest.
 ///
 /// It carries no `activation_slot`: a Storage that keys objects by name mints
 /// nothing, so what an activation from one records is the head it fenced and
 /// nothing else (spec: CP-2, CP-15). The exchange therefore covers both an
 /// activation Snapshot without a slot token and, in the Journal record above,
 /// slots that carry one.
-pub(super) fn activation_snapshot() -> IndexSnapshotPayload {
-    IndexSnapshotPayload::activating(
-        library(ACTIVATION_GENERATION),
-        SnapshotActivation {
+pub(super) fn activation_snapshot() -> IndexSnapshotManifest {
+    IndexSnapshotManifest::new(
+        IndexCheckpoint::at_head(
+            epoch(),
+            generation(ACTIVATION_GENERATION),
+            Some(format!("minted-head-{}", ACTIVATION_GENERATION + 1)),
+            LiveKeyringSegments::new(vec![keyring()]).expect("one segment is in generation order"),
+        ),
+        Vec::new(),
+        Some(SnapshotActivation {
             base_head_generation: generation(ACTIVATION_GENERATION - 1),
             activation_slot: None,
-        },
+        }),
     )
-}
-
-/// The record the `journal-segmented` fixture carries (spec: FM-15).
-///
-/// It adds two Keyring segments and removes the two the manifest names as
-/// live, in one commit — the shape a commit replacing a segment takes.
-pub(super) fn segmented_journal_record() -> JournalRecord<KeyringSegmentChange> {
-    let change = KeyringSegmentChange::new(
-        vec![segment(15, 0x15), segment(16, 0x16)],
-        vec![
-            generation(KEYRING_REPLICA_GENERATION),
-            generation(SECOND_SEGMENT_GENERATION),
-        ],
-    )
-    .expect("the generator's own segments are in generation order");
-    JournalRecord::canonical(
-        generation(SEGMENTED_JOURNAL_GENERATION),
-        Some(generation(SEGMENTED_JOURNAL_GENERATION - 1)),
-        epoch(),
-        change,
-        Some("minted-head-11".to_owned()),
-        Some("minted-idx-10".to_owned()),
-        vec![addition(0x50, ContainerKind::Pack)],
-        vec![container_id(0x21)],
-    )
-    .expect("the generator's own record is one a commit could have written")
+    .expect("a manifest of no pieces lists them in order")
 }
 
 /// A Keyring segment at `number`, whose digest is `seed` spelled out.
@@ -198,11 +176,12 @@ fn segment(number: u64, seed: u8) -> KeyringCommitment {
 }
 
 /// The two pieces the `index-snapshot-piece-*` fixtures carry (spec: FM-16):
-/// the Library [`library`] holds, cut in two.
+/// a Library of three Containers whose Entries interleave across them, cut in
+/// two.
 ///
 /// The Pack `0x40` holds an Entry in each, so both pieces list it, identically
 /// — and the first Entry records a birth time and a captured path of its own,
-/// so the optional fields travel in a piece as they do in a whole Snapshot.
+/// so the optional fields travel in a piece beside Entries that record none.
 pub(super) fn snapshot_pieces() -> [SnapshotPiece; 2] {
     let mut born = located(0x40, 0, "albums/spring/a.jpg", 0, 100);
     born.entry.btime = Some(Btime::from_unix_seconds(1_600_000_000));
@@ -247,49 +226,6 @@ pub(super) fn snapshot_manifest(references: Vec<PieceReference>) -> IndexSnapsho
     )
     .expect("the generator's own pieces are in path order")
     .with_library_name(Some(library_name()))
-}
-
-/// A Library of three Containers whose Entries interleave across them.
-///
-/// Interleaving is the point: `entries` is in Entry Path order across the whole
-/// Library (spec: EP-3) rather than grouped by Container, so a reader that
-/// grouped them lands somewhere else. Each Entry carries its number in its
-/// Container's table, and the Pack `0x40` holds two, so a number other than 0
-/// travels.
-fn library(number: u64) -> SnapshotContent<KeyringCommitment> {
-    let containers = vec![
-        summary(0x40, ContainerKind::Pack),
-        summary(0x21, ContainerKind::OneFile),
-        summary(0x33, ContainerKind::Pack),
-    ];
-    // One Entry records a birth time and the rest record none, so a Snapshot
-    // carries both spellings of the optional field (spec: FM-16). The same
-    // Entry stands at a path other than the one its Container recorded, so the
-    // Snapshot carries `captured_path` for it and leaves it out for the rest.
-    let mut born = located(0x40, 0, "albums/spring/a.jpg", 0, 100);
-    born.entry.btime = Some(Btime::from_unix_seconds(1_600_000_000));
-    born.entry.captured_path = entry_path("imports/a.jpg");
-    let entries = vec![
-        located(0x33, 0, "photos/2019/b.jpg", 0, 90),
-        born,
-        located(0x21, 0, "books/atlas/page-001.png", 0, 200),
-        located(0x40, 1, "photos/2019/a.jpg", 100, 80),
-    ];
-    SnapshotContent::canonical(
-        IndexCheckpoint::at_head(
-            epoch(),
-            generation(number),
-            Some(format!("minted-head-{}", number + 1)),
-            keyring(),
-        ),
-        // Which checkpoint an Index adopted is device state and no Snapshot
-        // carries it (spec: CK-7), so a set that stated one would be stating
-        // something no object can hold.
-        None,
-        containers,
-        entries,
-    )
-    .expect("the generator's own Library is one an Index could stand at")
 }
 
 /// One Container a record adds, with an entry table laid end to end
@@ -382,7 +318,7 @@ fn container_id(seed: u8) -> ContainerId {
 ///
 /// It is the tuple of the replica the set also carries — down to the digest of
 /// that replica's own key table (spec: FM-17) — so the record, the two
-/// Snapshots, and that replica all name one replica set rather than three.
+/// manifests, and that replica all name one replica set rather than three.
 fn keyring() -> KeyringCommitment {
     KeyringCommitment::new(generation(KEYRING_REPLICA_GENERATION), 3, &set_digest())
         .expect("the set digest is lowercase hex and the count is non-zero")

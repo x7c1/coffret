@@ -12,10 +12,10 @@ use std::ops::Range;
 
 use async_trait::async_trait;
 use coffret_format::{
-    decode_control_object, decode_snapshot_piece, encode_control_object, encode_index_snapshot,
+    decode_control_object, decode_snapshot_piece, encode_control_object,
     encode_index_snapshot_manifest, encode_snapshot_piece, keyring_set_digest,
     max_control_object_len_at, snapshot_piece_digest, ControlEncodeRequest, IndexSnapshotManifest,
-    IndexSnapshotPayload, PieceReference, Purpose, SnapshotPiece,
+    PieceReference, Purpose, SnapshotPiece,
 };
 use coffret_model::{
     ContainerKind, ControlObjectKind, ControlObjectName, Generation, IndexCheckpoint, KeyTable,
@@ -166,7 +166,6 @@ async fn pieces_outside_the_ranges_their_manifest_gives_are_stepped_over() {
         .await
         .checkpoint(&store, generation(2))
         .await;
-    let manifest = manifest.expect("the second checkpoint is a manifest");
     let miscounted = manifest
         .pieces()
         .iter()
@@ -198,11 +197,9 @@ async fn pieces_outside_the_ranges_their_manifest_gives_are_stepped_over() {
 }
 
 // CK-9, FM-16: a device that adopts a manifest keeps the pieces it lists and
-// no range changed, so its next checkpoint lists them again; one that adopts
-// a whole Snapshot keeps no pieces at all, whatever it kept before, so its
-// next checkpoint writes every piece.
+// no range changed, so its next checkpoint lists them again.
 #[tokio::test]
-async fn adopting_a_manifest_keeps_its_pieces_and_a_whole_snapshot_none() {
+async fn adopting_a_manifest_keeps_its_pieces() {
     let store = InMemoryStore::new(PAGE_SIZE);
     let writer = InMemoryIndex::new();
     let keys = control_keys();
@@ -236,51 +233,6 @@ async fn adopting_a_manifest_keeps_its_pieces_and_a_whole_snapshot_none() {
         listed_pieces(&store, generation(1)).await,
     );
     assert!(kept.changed.is_empty(), "no range has changed since");
-
-    // A whole Snapshot of the next head, as a build before manifests wrote it.
-    let (record, _) = commit_files(&store, &writer, &[(3, "albums/t.jpg")], policy()).await;
-    let content = writer
-        .snapshot()
-        .await
-        .expect("the writer stands somewhere");
-    let name = ControlObjectName::index_snapshot(record.generation());
-    let object = encode_control_object(&ControlEncodeRequest::new(
-        &name,
-        ControlObjectKind::IndexSnapshot,
-        &purpose_key(Purpose::ControlIndexSnapshot),
-        &encode_index_snapshot(&IndexSnapshotPayload::ordinary(content.map_keyring(
-            |live| {
-                live.segments()
-                    .last()
-                    .expect("a committed Library has a live segment")
-                    .clone()
-            },
-        )))
-        .expect("a Snapshot of a real catalog encodes"),
-    ))
-    .expect("sealing under a real key must succeed");
-    replace(&store, &name.to_string(), object.bytes().to_vec()).await;
-    // The reader is behind the whole Snapshot, which is newer than what it
-    // stands at, so it adopts that rather than replaying.
-    catch_up(&store, &reader, &keys, &policy().retry)
-        .await
-        .expect("catching up from a whole Snapshot must succeed");
-    assert_eq!(
-        reader
-            .snapshot()
-            .await
-            .expect("the reader stands somewhere")
-            .adopted_from(),
-        Some(&name),
-    );
-    assert_eq!(
-        reader
-            .kept_pieces()
-            .await
-            .expect("reading the kept pieces must succeed"),
-        None,
-        "a whole Snapshot leaves every range changed",
-    );
 }
 
 /// A store that puts `planted` in a Snapshot's slot just before the create
@@ -346,7 +298,7 @@ async fn a_manifest_of_another_head_at_the_slot_is_reported() {
             MasterKeyEpoch::FIRST,
             generation(2),
             None,
-            LiveKeyringSegments::single(keyring),
+            LiveKeyringSegments::new(vec![keyring]).expect("one segment is in order"),
         ),
         Vec::new(),
         None,
@@ -823,7 +775,6 @@ async fn pieces_that_together_make_no_snapshot_are_stepped_over() {
         .await
         .checkpoint(&store, generation(2))
         .await;
-    let manifest = manifest.expect("the second checkpoint is a manifest");
     let position = manifest.pieces().len() - 1;
     let last = &manifest.pieces()[position];
     let spelling = last.object_name().to_string();

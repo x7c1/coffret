@@ -26,8 +26,8 @@ use async_trait::async_trait;
 
 use coffret_logging::testing::CapturedLogs;
 use coffret_model::{
-    ControlObjectName, JournalRecord, KeyringCommitment, KeyringSelection, MasterKey,
-    MasterKeyEpoch, ObjectRef, ReplicaPosition,
+    ControlObjectName, JournalRecord, KeyringCommitment, MasterKey, MasterKeyEpoch, ObjectRef,
+    ReplicaPosition,
 };
 use coffret_usecase::commit::{CommitError, CommitPolicy, ShortKeyring};
 use coffret_usecase::device_state::{BatchId, DeviceTime, Mapping, PendingRow, SpoolState};
@@ -656,10 +656,7 @@ async fn committed_keyring(device: &Device) -> KeyringCommitment {
 
 /// The one Keyring segment a commit's record adds (spec: FM-15).
 fn added_segment(record: &JournalRecord) -> KeyringCommitment {
-    let KeyringSelection::Segments(change) = record.keyring() else {
-        panic!("a record this build commits is of the segment form");
-    };
-    let [segment] = change.added() else {
+    let [segment] = record.keyring().added() else {
         panic!("the commit adds one segment");
     };
     segment.clone()

@@ -122,9 +122,6 @@ pub use key_table::KeyTable;
 mod keyring_segment_change;
 pub use keyring_segment_change::KeyringSegmentChange;
 
-mod keyring_selection;
-pub use keyring_selection::KeyringSelection;
-
 mod library_id;
 pub use library_id::LibraryId;
 

@@ -1,6 +1,6 @@
 use coffret_format::{
-    decode_control_object, decode_keyring, encode_control_object, encode_keyring,
-    encode_segmented_journal_record, keyring_set_digest, ControlEncodeRequest, Purpose,
+    decode_control_object, decode_keyring, encode_control_object, encode_journal_record,
+    encode_keyring, keyring_set_digest, ControlEncodeRequest, Purpose,
 };
 use coffret_model::{
     ContainerId, ContainerKeyStatus, ControlObjectKind, ControlObjectName, JournalRecord, KeyTable,
@@ -131,7 +131,7 @@ pub async fn lose_key(store: &dyn ObjectStore, index: &dyn Index, container_id: 
     )
     .expect("a fixture holds a record succeeding the head it read");
     let name = ControlObjectName::head(head).to_string();
-    let payload = encode_segmented_journal_record(&record).expect("a record always encodes");
+    let payload = encode_journal_record(&record).expect("a record always encodes");
     let bytes = control_bytes(&name, ControlObjectKind::Journal, &payload);
     // Into the slot the head it succeeds carries where that is a minted
     // identifier, as a commit would; by name otherwise (spec: CP-2).

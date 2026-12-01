@@ -8,7 +8,7 @@ use crate::entry_location::EntryLocation;
 use crate::error::{Error, Result};
 use crate::index_checkpoint::IndexCheckpoint;
 
-impl<K> SnapshotContent<K> {
+impl SnapshotContent {
     /// The content a Snapshot carries, or a refusal where it is not content a
     /// Snapshot can carry.
     ///
@@ -24,7 +24,7 @@ impl<K> SnapshotContent<K> {
     ///   Container and entry number, which name exactly one Entry
     ///   (spec: FM-9, FM-16).
     pub fn new(
-        checkpoint: IndexCheckpoint<K>,
+        checkpoint: IndexCheckpoint,
         adopted_from: Option<ControlObjectName>,
         containers: Vec<ContainerSummary>,
         entries: Vec<EntryLocation>,
@@ -81,7 +81,7 @@ impl<K> SnapshotContent<K> {
     ///
     /// [`new`](Self::new)'s, on its terms.
     pub fn canonical(
-        checkpoint: IndexCheckpoint<K>,
+        checkpoint: IndexCheckpoint,
         adopted_from: Option<ControlObjectName>,
         mut containers: Vec<ContainerSummary>,
         mut entries: Vec<EntryLocation>,

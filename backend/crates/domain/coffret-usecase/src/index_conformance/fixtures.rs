@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use coffret_model::{
     Btime, ContainerAddition, ContainerId, ContainerKind, ContainerSummary, ContentHash,
     ControlObjectName, DepositedAt, EntryMetadata, EntryNumber, EntryPath, IndexCheckpoint,
-    JournalRecord, KeyringCommitment, MasterKeyEpoch, Mtime, ObjectRef, SnapshotContent,
+    JournalRecord, KeyringCommitment, KeyringSegmentChange, LiveKeyringSegments, MasterKeyEpoch,
+    Mtime, ObjectRef, SnapshotContent,
 };
 
 use crate::device_state::{
@@ -59,13 +60,31 @@ pub(super) fn keyring(number: u64) -> KeyringCommitment {
         .expect("a lowercase hex digest and a non-zero count are a valid commitment")
 }
 
+/// The live Keyring segments the head at `number` stands on: the one segment
+/// [`keyring`] gives at that generation.
+pub(super) fn live(number: u64) -> LiveKeyringSegments {
+    LiveKeyringSegments::new(vec![keyring(number)]).expect("one segment is in generation order")
+}
+
+/// What the record at `number` does to the live Keyring segments: it adds the
+/// segment [`keyring`] gives at its generation and removes the one the head
+/// before it stood on, so that the live segments after it are [`live`] at
+/// `number` (spec: FM-15).
+pub(super) fn keyring_change(number: u64) -> KeyringSegmentChange {
+    KeyringSegmentChange::new(
+        vec![keyring(number)],
+        number.checked_sub(1).map(generation).into_iter().collect(),
+    )
+    .expect("one segment added and one removed are in generation order")
+}
+
 /// The checkpoint an Index stands at once the head at `number` is applied.
 pub(super) fn checkpoint(number: u64) -> IndexCheckpoint {
     IndexCheckpoint::at_head(
         MasterKeyEpoch::FIRST,
         generation(number),
         None,
-        keyring(number).into(),
+        live(number),
     )
 }
 
@@ -143,7 +162,7 @@ pub(super) fn record(
         // one generation back (spec: FM-13).
         number.checked_sub(1).map(generation),
         MasterKeyEpoch::FIRST,
-        keyring(number).into(),
+        keyring_change(number),
         None,
         None,
         additions,

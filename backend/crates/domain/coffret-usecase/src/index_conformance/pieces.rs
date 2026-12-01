@@ -274,12 +274,11 @@ pub async fn a_restore_marks_only_the_ranges_it_changes(fixture: &IndexUnderTest
 
 /// Adopting a checkpoint leaves an Index the pieces it is made of: a
 /// manifest's list with no range marked changed, whatever the Index kept and
-/// marked before, and none at all for a whole Snapshot — every range changed
+/// marked before; and a list of no pieces keeps none — every range changed
 /// (spec: CK-9, FM-16).
 ///
 /// Adoption is a restore and then the list kept at the checkpoint restored,
-/// which a catch-up does in that order; a list of no pieces is what it keeps
-/// for a whole Snapshot.
+/// which a catch-up does in that order.
 pub async fn an_adopted_checkpoint_leaves_the_pieces_it_is_made_of(fixture: &IndexUnderTest) {
     let index = fixture.index();
     index
@@ -318,11 +317,12 @@ pub async fn an_adopted_checkpoint_leaves_the_pieces_it_is_made_of(fixture: &Ind
     assert_eq!(kept.list, manifest, "the list is the manifest's");
     assert!(kept.changed.is_empty(), "and no range is marked changed");
 
-    // A whole Snapshot of a later head still: no pieces, every range changed.
+    // A later head still, kept with a list of no pieces: none kept, every
+    // range changed.
     index
         .restore(snapshot(9, later(), Some(snapshot_name(9))))
         .await
-        .expect("adopting a whole Snapshot must succeed");
+        .expect("adopting a later Snapshot must succeed");
     assert!(index
         .keep_pieces(list(9, &[]))
         .await
@@ -333,7 +333,7 @@ pub async fn an_adopted_checkpoint_leaves_the_pieces_it_is_made_of(fixture: &Ind
             .await
             .expect("reading the kept pieces must succeed"),
         None,
-        "a whole Snapshot leaves no piece kept, which is every range changed",
+        "a list of no pieces keeps none, which is every range changed",
     );
 }
 

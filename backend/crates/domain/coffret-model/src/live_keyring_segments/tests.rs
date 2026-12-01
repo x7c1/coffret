@@ -8,7 +8,6 @@ use crate::container_id::ContainerId;
 use crate::error::Error;
 use crate::key_table::KeyTable;
 use crate::keyring_segment_change::KeyringSegmentChange;
-use crate::keyring_selection::KeyringSelection;
 use crate::testing::{container_id, generation, keyring_element};
 
 /// The adoption tuple of the segment at `number`.
@@ -22,14 +21,12 @@ fn live(numbers: &[u64]) -> LiveKeyringSegments {
         .expect("the fixture lists its segments in generation order")
 }
 
-fn change(added: &[u64], removed: &[u64]) -> KeyringSelection {
-    KeyringSelection::Segments(
-        KeyringSegmentChange::new(
-            added.iter().copied().map(segment).collect(),
-            removed.iter().copied().map(generation).collect(),
-        )
-        .expect("the fixture lists both in generation order"),
+fn change(added: &[u64], removed: &[u64]) -> KeyringSegmentChange {
+    KeyringSegmentChange::new(
+        added.iter().copied().map(segment).collect(),
+        removed.iter().copied().map(generation).collect(),
     )
+    .expect("the fixture lists both in generation order")
 }
 
 fn table(seeds: &[u8]) -> KeyTable {
@@ -41,7 +38,7 @@ fn current(seeds: &[u8]) -> BTreeSet<ContainerId> {
     seeds.iter().copied().map(container_id).collect()
 }
 
-// FM-15, KL-20: a record of the segment form removes the segments it names and adds
+// FM-15, KL-20: a record removes the segments it names and adds
 // the ones it names, and the live segments after it are what is left.
 #[test]
 fn a_record_adds_and_removes_segments() {
@@ -49,27 +46,6 @@ fn a_record_adds_and_removes_segments() {
         .after(&change(&[7, 8], &[2]))
         .expect("the record removes a live segment and adds newer ones");
     assert_eq!(after, live(&[5, 7, 8]));
-}
-
-// FM-15, KL-20: a record of the whole-Keyring form names the one Keyring
-// generation that holds the whole key table, so the live segments after it are
-// that one — the same value a segment-form record leaves where the two mean the
-// same.
-#[test]
-fn a_whole_keyring_tuple_reads_as_one_live_segment() {
-    let whole = KeyringSelection::Whole(segment(4));
-    assert_eq!(
-        live(&[1, 2]).after(&whole).expect("a whole tuple replaces"),
-        LiveKeyringSegments::single(segment(4)),
-    );
-    assert_eq!(
-        LiveKeyringSegments::default()
-            .after(&change(&[4], &[]))
-            .expect("a first segment is added to none"),
-        LiveKeyringSegments::default()
-            .after(&whole)
-            .expect("a whole tuple replaces"),
-    );
 }
 
 // FM-15: a record removes only what is live.

@@ -16,20 +16,17 @@
 //! decides the checkpoint, so a manifest a reader finds names pieces that are
 //! already there.
 //!
-//! [`decode_checkpoint`](crate::decode_checkpoint) reads whichever form an
-//! object of the two Snapshot kinds is — this one, or the whole form a Library
-//! checkpointed before pieces holds ([`super::index_snapshot`]) — and
+//! [`decode_checkpoint`](crate::decode_checkpoint) reads an object of the two
+//! Snapshot kinds, and refuses the whole-Library Snapshot of schema 4 and 5 —
+//! one object carrying every Entry — as a form this build no longer reads; and
 //! [`assemble_snapshot`](crate::assemble_snapshot) puts a manifest and its
-//! pieces back together into the same value a whole Snapshot reads as.
+//! pieces back together into the Snapshot they hold.
 
 mod assemble;
 pub use assemble::assemble;
 
 mod decode;
 pub use decode::decode_checkpoint;
-
-mod decoded_checkpoint;
-pub use decoded_checkpoint::DecodedCheckpoint;
 
 mod encode;
 pub use encode::encode;
@@ -55,12 +52,22 @@ pub(in crate::control) mod testing;
 /// manifests.
 const SCHEMA: u64 = 6;
 
+/// The lowest schema a reader accepts (spec: FM-16): 6, the first whose
+/// Snapshots are manifests.
+///
+/// Not [`SCHEMA`] by definition: a later build writing a new field under a
+/// higher schema goes on reading the manifests written before it, and keeps
+/// this where it is. A payload of an earlier schema is a whole-Library Snapshot
+/// — or, below 4, one without deposit times — and is refused as a schema this
+/// build does not read.
+const LOWEST_READ_SCHEMA: u64 = 6;
+
 /// What every manifest names in `required_schema`: 6 (spec: FM-9, FM-16).
 ///
 /// The pieces and the live Keyring segments are must-understand: a reader that
 /// ignored them would hold a checkpoint with no catalog and no Keyring. Naming
-/// 6 makes a reader of the whole form alone, which implements schema 5, stop at
-/// the manifest as needing a newer build.
+/// 6 makes a reader of an earlier schema stop at the manifest as needing a
+/// newer build.
 const REQUIRED_SCHEMA_WRITTEN: u64 = 6;
 
 const KEYRING_SEGMENTS: &str = "keyring_segments";

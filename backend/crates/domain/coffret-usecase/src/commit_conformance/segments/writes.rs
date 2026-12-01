@@ -16,7 +16,7 @@ use super::{adding, commit_each, replicas_written, unmerged};
 
 /// FM-15, KL-20, CP-8: a commit that adds one Container to a Library of many
 /// writes one segment holding that Container's element only, in as many
-/// replicas as the policy declares, and a record of the segment form adding it
+/// replicas as the policy declares, and a record adding it
 /// and removing nothing. No live segment is written again.
 pub async fn a_commit_writes_only_the_segment_it_adds(fixture: &CommitUnderTest) {
     let store = fixture.store();

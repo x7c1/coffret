@@ -37,22 +37,13 @@ pub(super) const MAX_JOURNAL_RECORD_LEN: u64 = 256 * 1024 * 1024;
 /// The longest Index Snapshot this build reads or writes, ordinary or
 /// activation (spec: FM-11, FM-16).
 ///
-/// The Snapshot is the one payload that grows with the whole Library rather than
-/// with a batch, and a device whose Index is older than the newest checkpoint
-/// fetches one entire (spec: CK-9). At the schema's 120-byte design budget per
-/// Entry, 512 MiB is a Library of some four million Entries — for a photo and
-/// book collection, a decade of it several times over.
-///
-/// The ceiling is where the whole form's shape gives out rather than where a
-/// number looked round, and a Library past it needs a checkpoint read in
-/// pieces: the manifest and its pieces (spec: FM-16), whose own ceilings are
-/// [`MAX_INDEX_SNAPSHOT_MANIFEST_LEN`] and [`MAX_INDEX_SNAPSHOT_PIECE_LEN`].
-///
-/// It stays the kind's ceiling while a reader still takes a whole Snapshot,
-/// which the kind's `idx-` and `head-` names lead to beside a manifest: the
-/// kind byte does not say which of the two forms an object is, so a reader
-/// holds an object of the kind to the larger of their ceilings until the whole
-/// form is no longer read.
+/// The number was set when a Snapshot was one object carrying every Entry: at
+/// the schema's 120-byte design budget per Entry, 512 MiB is a Library of some
+/// four million Entries. A Snapshot is now a manifest, which a writer holds to
+/// [`MAX_INDEX_SNAPSHOT_MANIFEST_LEN`], and its pieces, held to
+/// [`MAX_INDEX_SNAPSHOT_PIECE_LEN`] (spec: FM-16). A reader still holds an
+/// object of the two kinds to this larger number: lowering it is a format
+/// decision of its own, and every manifest a writer produces is under it.
 pub(super) const MAX_INDEX_SNAPSHOT_LEN: u64 = 512 * 1024 * 1024;
 
 /// The longest Index Snapshot manifest this build writes, ordinary or
@@ -62,11 +53,10 @@ pub(super) const MAX_INDEX_SNAPSHOT_LEN: u64 = 512 * 1024 * 1024;
 /// hundred-odd bytes each, so it grows with the Library divided by the size a
 /// writer cuts its pieces at. At the ~2,000 Entries a piece is cut at, 16 MiB
 /// lists some hundred thousand pieces: a Library of two hundred million
-/// Entries, fifty times what the whole form's ceiling allows.
+/// Entries.
 ///
 /// A writer holds every manifest to this. A reader holds an object of the kind
-/// to [`MAX_INDEX_SNAPSHOT_LEN`] while it still reads the whole form, for the
-/// reason given there.
+/// to [`MAX_INDEX_SNAPSHOT_LEN`], for the reason given there.
 pub(super) const MAX_INDEX_SNAPSHOT_MANIFEST_LEN: u64 = 16 * 1024 * 1024;
 
 /// The longest piece of an Index Snapshot this build reads or writes

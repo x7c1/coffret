@@ -22,8 +22,7 @@ pub async fn a_manifest_of_several_live_segments_is_adopted(fixture: &CommitUnde
     let records = commit_each(store, index, &[2], &checkpointing).await;
     let head = records[0].generation();
     let library = Library::read(store).await;
-    let (stored, manifest) = library.checkpoint(store, head).await;
-    assert!(manifest.is_some(), "the checkpoint is a manifest");
+    let (stored, _) = library.checkpoint(store, head).await;
     let live = library.live(store, head).await.0;
     assert_eq!(
         live.segments().len(),
