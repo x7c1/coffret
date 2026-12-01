@@ -72,9 +72,27 @@ pub use transfer::{
 /// ```ignore
 /// coffret_usecase::object_store_conformance!(my_fixture().await);
 /// ```
+///
+/// A second expression after `paging:` hands the two pagination cases
+/// ([`list_walks_every_page_exactly_once`] and
+/// [`list_by_prefix_walks_every_page_exactly_once`]) a store of their own, and
+/// every other case the first. It is for a provider where a small page size
+/// costs: the pagination cases need pages small enough to reach a second one
+/// with a handful of objects, and the rest list nothing that needs paging, so a
+/// small page there only multiplies the requests each listing makes.
+///
+/// ```ignore
+/// coffret_usecase::object_store_conformance!(
+///     my_fixture().await,
+///     paging: my_small_page_fixture().await,
+/// );
+/// ```
 #[macro_export]
 macro_rules! object_store_conformance {
-    ($setup:expr) => {
+    ($setup:expr $(,)?) => {
+        $crate::object_store_conformance!($setup, paging: $setup);
+    };
+    ($setup:expr, paging: $paging:expr $(,)?) => {
         $crate::object_store_conformance!(@cases $setup =>
             put_get_round_trips_content,
             put_get_round_trips_a_zero_length_object,
@@ -85,10 +103,8 @@ macro_rules! object_store_conformance {
             put_if_absent_decides_a_race_between_two_writers,
             list_is_empty_on_a_fresh_store,
             list_reports_what_it_stored,
-            list_walks_every_page_exactly_once,
             list_by_prefix_lists_only_the_names_it_starts,
             list_by_prefix_lists_nothing_when_nothing_matches,
-            list_by_prefix_walks_every_page_exactly_once,
             list_by_prefix_leaves_out_trashed_objects,
             list_by_prefix_lists_every_name_the_prefix_starts,
             objects_named_finds_a_stored_name,
@@ -98,6 +114,10 @@ macro_rules! object_store_conformance {
             purge_removes_a_live_object,
             purge_removes_a_trashed_object,
             purge_is_idempotent,
+        );
+        $crate::object_store_conformance!(@cases $paging =>
+            list_walks_every_page_exactly_once,
+            list_by_prefix_walks_every_page_exactly_once,
         );
     };
     (@cases $setup:expr => $($case:ident),+ $(,)?) => {

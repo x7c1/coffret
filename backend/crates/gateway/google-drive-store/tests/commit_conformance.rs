@@ -30,16 +30,17 @@ mod support;
 use coffret_usecase::commit_conformance::CommitUnderTest;
 use coffret_usecase::InMemoryIndex;
 
-/// How many objects one listing page holds during the suite.
-///
-/// Small, so the cases reach a second listing page, as in the S3 and minting
-/// runs.
-const PAGE_SIZE: i32 = 2;
-
 /// Hands the suite an empty Library and two empty catalogs, or `None` when
 /// Drive is not configured.
+///
+/// At the gateway's own page size. Drive counts the cost of every request
+/// against a per-minute quota, and the cases list the Library over and over;
+/// pages of a couple of objects would multiply those requests for nothing. The
+/// S3 and minting runs list in small pages, so a commit following a listing
+/// token is held there, and Drive's paging is held by the `ObjectStore` run's
+/// pagination cases.
 async fn fixture() -> Option<CommitUnderTest> {
-    let drive = support::drive(|settings| settings.with_page_size(PAGE_SIZE)).await?;
+    let drive = support::drive(|settings| settings).await?;
 
     Some(CommitUnderTest::new(
         Box::new(drive),
