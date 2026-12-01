@@ -66,7 +66,11 @@ impl OpenLibrary {
             request = request.under(prefix);
         }
 
-        Ok(fetch_folders(request).await?)
+        let mut outcome = fetch_folders(request).await?;
+        // A fetch only reads, so a set the open found short is still short to
+        // it, and this is where its reader is told (spec: KL-15).
+        outcome.short = self.found_opening.said_with(outcome.short);
+        Ok(outcome)
     }
 }
 

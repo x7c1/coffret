@@ -6,7 +6,8 @@ use coffret_model::{ContainerSummary, KeyEnvelope};
 use tracing::{debug, warn};
 
 use crate::device_state::HeldParcel;
-use crate::fetch::fetch_error::{FetchError, FetchResult};
+use crate::fetch::container_object::read_container;
+use crate::fetch::fetch_error::FetchResult;
 use crate::fetch::parcel_read::herald::Herald;
 use crate::fetch::parcel_read::source::Source;
 use crate::fetch::parcel_read::spread::Spread;
@@ -51,26 +52,31 @@ impl ParcelRead<'_> {
     ) -> FetchResult<Stroke> {
         let reading = self.reading;
         let container_id = summary.id;
-        let object = reading
-            .listing
-            .container_object(
-                reading.store,
-                reading.retry,
-                container_id,
-                summary.object_ref.as_ref(),
-            )
-            .await?
-            .ok_or(FetchError::ContainerUnreachable { container_id })?;
         let key = unwrap_container_key(reading.keys.container_wrap(), &container_id, envelope)?;
         let object_len = summary.ciphertext_len.get();
-        let (outline, front) = front::outline(
+        // The front is the first thing read of the object, so it is where a
+        // handle that no longer opens is found, and the handle it was read
+        // through is the one the parcels are asked of (spec: FM-15).
+        let (object, (outline, front)) = read_container(
+            reading.listing,
             reading.store,
             reading.retry,
-            self.memory,
-            container_id,
-            &object,
-            object_len,
-            &key,
+            summary,
+            |object| {
+                let key = &key;
+                async move {
+                    front::outline(
+                        reading.store,
+                        reading.retry,
+                        self.memory,
+                        container_id,
+                        &object,
+                        object_len,
+                        key,
+                    )
+                    .await
+                }
+            },
         )
         .await?;
         let entry = target.recorded_in(&outline)?.clone();

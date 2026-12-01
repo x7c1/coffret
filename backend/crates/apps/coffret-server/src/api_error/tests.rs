@@ -631,29 +631,45 @@ fn an_activated_epoch_is_its_own_kind_from_every_flow() {
     }
 }
 
-// FM-15: a Library whose Journal records predate the schema this build reads is
-// its own kind from every flow that can meet it, and never `unverified`, which
-// would tell a person the Library is not what it names. The sentence says to make
-// it again and names no schema.
+// CK-9, FM-15, FM-16: a Library whose Journal records, or whose checkpoint — a
+// whole-Library Snapshot met by a catch-up or by a restore from nothing —
+// predate the schema this build reads is its own kind from every flow that can
+// meet it, and never `unverified`, which would tell a person the Library is not
+// what it names. The sentence says to make it again and names no schema.
 #[test]
 fn a_library_predating_this_format_is_its_own_kind_from_every_flow() {
-    for (flow, refusal) in from_every_flow(|| {
-        CommitError::Format(
+    for (what, schema, older) in [
+        (
+            "record",
+            '2',
             coffret_device::FormatError::UnsupportedJournalRecordSchema { schema: 2 },
-        )
-    }) {
-        let said = refusal.message().to_owned();
-        assert_eq!(
-            wire(refusal),
-            (409, "library_predates_format", None, None),
-            "from a {flow}"
-        );
-        assert!(
-            said.contains("predates this app's format"),
-            "from a {flow}: {said}"
-        );
-        assert!(said.contains("make it again"), "from a {flow}: {said}");
-        assert!(!said.contains('2'), "from a {flow}: {said}");
+        ),
+        (
+            "Snapshot",
+            '5',
+            coffret_device::FormatError::UnsupportedIndexSnapshotSchema { schema: 5 },
+        ),
+    ] {
+        for (flow, refusal) in from_every_flow(|| CommitError::Format(older.clone())) {
+            let said = refusal.message().to_owned();
+            assert_eq!(
+                wire(refusal),
+                (409, "library_predates_format", None, None),
+                "an older {what} from a {flow}"
+            );
+            assert!(
+                said.contains("predates this app's format"),
+                "an older {what} from a {flow}: {said}"
+            );
+            assert!(
+                said.contains("make it again"),
+                "an older {what} from a {flow}: {said}"
+            );
+            assert!(
+                !said.contains(schema),
+                "an older {what} from a {flow}: {said}"
+            );
+        }
     }
 }
 

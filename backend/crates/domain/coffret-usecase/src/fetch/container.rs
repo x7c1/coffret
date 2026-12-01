@@ -7,6 +7,7 @@ use crate::answer_length::AnswerLength;
 use crate::byte_stream::ByteStream;
 use crate::destinations::Destinations;
 use crate::error::{Error, Result};
+use crate::fetch::container_object::read_container;
 use crate::fetch::decoding::Decoding;
 use crate::fetch::fetch_error::{FetchError, FetchResult};
 use crate::fetch::placement::Placed;
@@ -52,7 +53,9 @@ use crate::fetch::TRANSFER_BUFFER;
 /// The handle comes from the Index where this device has one and from a lookup
 /// by name otherwise. A device that replayed a record has never seen the
 /// object, so its summary caches no handle and the name its ID gives it is how
-/// it is reached (spec: FM-3).
+/// it is reached (spec: FM-3). A handle Storage answers holds no object is a
+/// cache gone stale, and the lookup by name is made then too
+/// ([`read_container`]; spec: FM-15).
 pub(super) async fn fetch<'a>(
     reading: &Reading<'a>,
     summary: &ContainerSummary,
@@ -60,29 +63,29 @@ pub(super) async fn fetch<'a>(
     wanted: &'a [Target],
 ) -> FetchResult<Placed<'a>> {
     let container_id = summary.id;
-    let object: ObjectRef = reading
-        .listing
-        .container_object(
-            reading.store,
-            reading.retry,
-            container_id,
-            summary.object_ref.as_ref(),
-        )
-        .await?
-        .ok_or(FetchError::ContainerUnreachable { container_id })?;
     let key = unwrap_container_key(reading.keys.container_wrap(), &container_id, envelope)?;
+    let key = &key;
 
     // The whole read is inside the retry rather than only the call that opens
     // it: a stream that dies halfway is a call to make again, and the attempt
     // that makes it opens a fresh one and writes fresh scratches — the
     // same contract the upload's re-opened spool file meets.
-    let placed = reading
-        .retry
-        .run("get", || async {
-            let stream = reading.store.get(&object, None).await?;
-            decode_into_place(stream, summary, &key, reading.destinations, wanted).await
-        })
-        .await??;
+    let (_, placed) = read_container(
+        reading.listing,
+        reading.store,
+        reading.retry,
+        summary,
+        |object: ObjectRef| async move {
+            reading
+                .retry
+                .run("get", || async {
+                    let stream = reading.store.get(&object, None).await?;
+                    decode_into_place(stream, summary, key, reading.destinations, wanted).await
+                })
+                .await?
+        },
+    )
+    .await?;
 
     debug!(
         container = %container_id,

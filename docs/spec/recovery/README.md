@@ -20,7 +20,10 @@ Concept background: [Library](../../concepts/library/),
     checkpoint considers both (FM-12), each a manifest whose pieces make it
     valid (CK-9, FM-16). A whole-Library Snapshot, and a record naming one Keyring
     tuple, are forms no reader takes (FM-15, FM-16): a restore that meets one
-    stops there, as a catch-up does (CK-9).
+    stops there, as a catch-up does, and says so as a catch-up does (CK-9). A
+    device joining a Library from its Recovery Code restores its catalog as the
+    join ends, and a join that meets one is refused with that answer, since no
+    later open of the Library would read it either.
   - A restore recovers each Entry under its current path, renames included.
     A Container records only the path its Entry was captured under (FM-9);
     the current path is the Journal's and its checkpoint's (FM-15, FM-16), so

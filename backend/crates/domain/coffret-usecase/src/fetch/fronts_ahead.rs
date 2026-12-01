@@ -6,8 +6,9 @@ use tracing::{debug, info, warn};
 
 use crate::commit::ControlListing;
 use crate::fetch::container_keys::{container_keys, ContainerKeys};
+use crate::fetch::container_object::read_container;
 use crate::fetch::entry_run::{key_table, listed};
-use crate::fetch::fetch_error::{FetchError, FetchResult};
+use crate::fetch::fetch_error::FetchResult;
 use crate::fetch::fetch_memory::FetchMemory;
 use crate::fetch::fronts_request::FrontsRequest;
 use crate::fetch::parcel_read::front;
@@ -153,25 +154,25 @@ impl Ahead<'_> {
         let Some(envelope) = self.container_keys.envelope(container_id)? else {
             return Ok(false);
         };
-        let object = self
-            .listing
-            .container_object(
-                self.store,
-                self.retry,
-                container_id,
-                summary.object_ref.as_ref(),
-            )
-            .await?
-            .ok_or(FetchError::ContainerUnreachable { container_id })?;
         let key = unwrap_container_key(self.keys.container_wrap(), &container_id, &envelope)?;
-        let (_, origin) = front::outline(
+        let key = &key;
+        let (_, (_, origin)) = read_container(
+            self.listing,
             self.store,
             self.retry,
-            Some(self.memory),
-            container_id,
-            &object,
-            summary.ciphertext_len.get(),
-            &key,
+            summary,
+            |object| async move {
+                front::outline(
+                    self.store,
+                    self.retry,
+                    Some(self.memory),
+                    container_id,
+                    &object,
+                    summary.ciphertext_len.get(),
+                    key,
+                )
+                .await
+            },
         )
         .await?;
         Ok(origin == Origin::Read)

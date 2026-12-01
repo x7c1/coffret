@@ -35,6 +35,10 @@ pub use named::move_to_its_id;
 
 mod store;
 
+// What the open's own catch-up found, waiting for a run to say it (spec: KL-15).
+mod found_opening;
+pub use found_opening::FoundOpening;
+
 /// One Library, open on this device.
 ///
 /// The unlocked Master Key is not among the fields, and that is deliberate:
@@ -138,6 +142,10 @@ pub struct OpenLibrary {
     /// new handle runs ([`LiveReservations`] says why it is never written
     /// down).
     pub live: Arc<LiveReservations>,
+    /// What the catch-up this open ran found of the committed Keyring,
+    /// waiting for the first catch-up or fetch over this Library to say it
+    /// (see [`FoundOpening`]; spec: KL-15).
+    pub found_opening: FoundOpening,
 }
 
 #[cfg(test)]

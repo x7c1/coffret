@@ -187,7 +187,10 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     does not read (FM-16), not taken for a candidate that does not open. The
     catch-up stops there, adopting nothing, and so does one whose replay
     meets a record in a form no reader takes (FM-15), with every record before
-    it applied and none of it. *(Form: test)*
+    it applied and none of it. Either way the device tells the person the same
+    thing: the Library was written before this build's format and is to be
+    made again — not that its control state is corrupt, since the object
+    arrived whole and is a form no reader takes. *(Form: test)*
   - A device that adopts a manifest keeps its pieces as the ones its next
     checkpoint lists again (CK-8), with no range marked changed.
     *(Form: test)*

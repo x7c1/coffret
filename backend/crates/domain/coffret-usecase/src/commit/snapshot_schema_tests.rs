@@ -22,7 +22,7 @@ use super::catch_up;
 use super::control_fixtures::{
     checkpoint_at, commitment, control_keys, master_key, once, record_at, store_control, PAGE_SIZE,
 };
-use super::{CommitError, ControlKeys, ControlObjectFault};
+use super::{CommitError, ControlKeys};
 use crate::generations::generation;
 use crate::in_memory_index::InMemoryIndex;
 use crate::in_memory_store::InMemoryStore;
@@ -323,7 +323,8 @@ async fn a_snapshot_is_adopted_with_its_entry_numbers_and_deposit_times() {
 
 // FM-16, CK-9, RV-1: a whole-Library Snapshot is a form this build no longer
 // reads. A device restoring from nothing meets it as the newest checkpoint and
-// stops there with the refusal the format layer gives it, adopting nothing.
+// stops there with the refusal the format layer gives it, as it does a record
+// of an older schema, adopting nothing: the Library predates this format.
 #[tokio::test]
 async fn a_whole_library_snapshot_is_refused_and_nothing_is_restored() {
     let store = InMemoryStore::new(PAGE_SIZE);
@@ -343,12 +344,9 @@ async fn a_whole_library_snapshot_is_refused_and_nothing_is_restored() {
     assert!(
         matches!(
             &result,
-            Err(CommitError::CorruptControlObject {
-                fault: ControlObjectFault::Unopenable(
-                    coffret_format::Error::UnsupportedIndexSnapshotSchema { schema: OLD_SCHEMA }
-                ),
-                ..
-            })
+            Err(CommitError::Format(
+                coffret_format::Error::UnsupportedIndexSnapshotSchema { schema: OLD_SCHEMA }
+            ))
         ),
         "expected the whole-Library Snapshot to be refused, got {:?}",
         result.as_ref().err(),
@@ -360,6 +358,55 @@ async fn a_whole_library_snapshot_is_refused_and_nothing_is_restored() {
             .expect("reading the checkpoint must succeed")
             .is_none(),
         "nothing was restored",
+    );
+}
+
+// FM-16, CK-9: a device already standing somewhere meets a whole-Library
+// Snapshot newer than its catalog the same way a device restoring from nothing
+// does: as a Library that predates this format, with its catalog left where it
+// stood.
+#[tokio::test]
+async fn a_whole_library_snapshot_met_by_a_catch_up_is_refused_as_an_older_format() {
+    let store = InMemoryStore::new(PAGE_SIZE);
+    let keys = control_keys();
+    let [first, second, third] = records();
+    store_records(&store, &keys, &[first]).await;
+    let index = InMemoryIndex::new();
+    catch_up(&store, &index, &keys, &once())
+        .await
+        .expect("a catch-up over the current forms succeeds");
+    let before = index
+        .snapshot()
+        .await
+        .expect("the catalog stands at the first head");
+
+    store_records(&store, &keys, &[second, third]).await;
+    store_control(
+        &store,
+        &keys,
+        &ControlObjectName::index_snapshot(generation(1)),
+        ControlObjectKind::IndexSnapshot,
+        &whole_library_snapshot(&checkpoint_at(generation(1))),
+    )
+    .await;
+    let result = catch_up(&store, &index, &keys, &once()).await;
+    assert!(
+        matches!(
+            &result,
+            Err(CommitError::Format(
+                coffret_format::Error::UnsupportedIndexSnapshotSchema { schema: OLD_SCHEMA }
+            ))
+        ),
+        "expected the whole-Library Snapshot to be refused, got {:?}",
+        result.as_ref().err(),
+    );
+    assert_eq!(
+        index
+            .snapshot()
+            .await
+            .expect("the catalog still stands somewhere"),
+        before,
+        "nothing was applied",
     );
 }
 

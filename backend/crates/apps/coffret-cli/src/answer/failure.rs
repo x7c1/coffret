@@ -150,11 +150,16 @@ fn classified<'a>(
         if let Some(FormatError::JournalRecordNeedsNewerBuild { .. }) = link.downcast_ref() {
             return Classified::kind("newer_build_needed");
         }
-        // The other side of the same line: a record of a schema older than
-        // this build reads. The Library is not broken, it predates this
-        // build's format, and what a person does about it is make it again
-        // (spec: FM-15).
-        if let Some(FormatError::UnsupportedJournalRecordSchema { .. }) = link.downcast_ref() {
+        // The other side of the same line: a record, or the checkpoint a
+        // catch-up or a restore would start from, of a schema older than this
+        // build reads. The Library is not broken, it predates this build's
+        // format, and what a person does about it is make it again
+        // (spec: FM-15, FM-16).
+        if let Some(
+            FormatError::UnsupportedJournalRecordSchema { .. }
+            | FormatError::UnsupportedIndexSnapshotSchema { .. },
+        ) = link.downcast_ref()
+        {
             return Classified::kind("library_predates_format");
         }
         // A rename refused before anything was written is the request's own,

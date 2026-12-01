@@ -600,3 +600,100 @@ async fn a_drive_folder_that_is_not_a_library_s_is_refused() {
         "nothing is left among the Libraries, staged or whole"
     );
 }
+
+// KL-15, KL-19: the catch-up a join ends with reads the committed Keyring once
+// and keeps the envelopes it read, so no fetch after the join reads the set
+// again. A replica it found missing is said in the join's own answer, then, and
+// not only in the log.
+#[tokio::test]
+async fn a_keyring_found_short_by_the_join_s_catch_up_is_in_its_answer() {
+    use coffret_model::ReplicaPosition;
+    use coffret_usecase::device_state::{BatchId, DeviceTime, Mapping};
+    use coffret_usecase::sync::{sync_folders, SyncRequest};
+    use coffret_usecase::{InMemoryIndex, InMemoryStore, Index, LibraryKeys, ObjectStore};
+
+    use crate::testing::local_fs;
+    use crate::Finding;
+
+    let created = create_elsewhere("short-keyring-on-join").await;
+    let code = &created.recovery_code;
+    let keys = LibraryKeys::derive(code.master_key(), code.epoch());
+
+    // Another device commits one file to the in-memory store standing in
+    // for the Library's Storage, so there is one live Keyring segment.
+    let store = Arc::new(InMemoryStore::new(64));
+    let folder = tempfile::tempdir().expect("a temporary directory must be available");
+    fs::write(folder.path().join("a.jpg"), b"a page").expect("a temporary file is writable");
+    let theirs = InMemoryIndex::new();
+    theirs
+        .set_mapping(Mapping::new(None, folder.path().to_path_buf()))
+        .await
+        .expect("a mapping is recorded");
+    sync_folders(SyncRequest::new(
+        store.as_ref(),
+        &theirs,
+        &keys,
+        local_fs().as_ref(),
+        local_fs().as_ref(),
+        local_fs().as_ref(),
+        local_fs().as_ref(),
+        folder.path().join("spool"),
+        BatchId::new("run-1"),
+        DeviceTime::from_unix_seconds(1_700_000_000),
+    ))
+    .await
+    .expect("the folder is carried into the Library");
+
+    // And one replica of that segment missing from Storage.
+    let segment = theirs
+        .checkpoint()
+        .await
+        .expect("the catalog answers")
+        .expect("the other device committed")
+        .keyring()
+        .segments()
+        .last()
+        .expect("a committed Library has a live segment")
+        .clone();
+    let replica = ControlObjectName::keyring_replica(
+        segment.generation(),
+        segment.set_digest(),
+        ReplicaPosition::new(0, segment.replica_count()).expect("the first position is one"),
+    )
+    .expect("a committed digest names a replica");
+    for object in store
+        .objects_named(&replica.to_string())
+        .await
+        .expect("the store answers")
+    {
+        store
+            .purge(&object.object_ref)
+            .await
+            .expect("a replica is purged");
+    }
+
+    let joined = join_library_through(
+        &Reach::this_device().storing_into(store as Arc<dyn ObjectStore>),
+        request(&prefix_of(&created.settings)),
+        || Ok(Zeroizing::new(code.to_grouped_string())),
+        || Ok(Passphrase::from_bytes(OWN_PASSPHRASE.to_vec())),
+        |_| panic!("an S3 Library asks nobody for consent"),
+    )
+    .await
+    .expect("a short Keyring does not stop a join");
+
+    let short: Vec<&Finding> = joined
+        .findings
+        .iter()
+        .filter(|finding| matches!(finding, Finding::ShortKeyring { .. }))
+        .collect();
+    assert!(
+        matches!(
+            short[..],
+            [Finding::ShortKeyring { generation, lost: 1, .. }]
+                if *generation == segment.generation()
+        ),
+        "the join says the set is short: {:?}",
+        joined.findings,
+    );
+}
