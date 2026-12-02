@@ -48,17 +48,32 @@ mod support;
 
 use coffret_usecase::conformance::StoreUnderTest;
 
-/// How many objects one listing page holds during the suite.
+/// How many objects one listing page holds in the two pagination cases.
 ///
-/// Small, so the pagination case reaches a second page by writing a handful of
-/// objects instead of a thousand.
-const PAGE_SIZE: i32 = 2;
+/// Small, so they reach a second page by writing a handful of objects instead
+/// of a thousand. Only they get it: every listing costs a request per page
+/// against a quota counted per minute, and a case that pages through what it
+/// wrote two objects at a time spends that quota for nothing.
+const PAGING_PAGE_SIZE: i32 = 2;
 
-/// Hands the suite an empty store, or `None` when Drive is not configured.
+/// Hands a case an empty store listing at the gateway's own page size, or
+/// `None` when Drive is not configured.
 async fn fixture() -> Option<StoreUnderTest> {
-    let drive = support::drive(|settings| settings.with_page_size(PAGE_SIZE)).await?;
+    let drive = support::drive(|settings| settings).await?;
+    let page_size = drive.page_size();
 
-    Some(StoreUnderTest::new(Box::new(drive), PAGE_SIZE as usize))
+    Some(StoreUnderTest::new(Box::new(drive), page_size))
 }
 
-coffret_usecase::object_store_conformance!(fixture().await);
+/// Hands a pagination case an empty store whose listing pages hold
+/// [`PAGING_PAGE_SIZE`] objects, or `None` when Drive is not configured.
+async fn paging_fixture() -> Option<StoreUnderTest> {
+    let drive = support::drive(|settings| settings.with_page_size(PAGING_PAGE_SIZE)).await?;
+
+    Some(StoreUnderTest::new(
+        Box::new(drive),
+        PAGING_PAGE_SIZE as usize,
+    ))
+}
+
+coffret_usecase::object_store_conformance!(fixture().await, paging: paging_fixture().await);
