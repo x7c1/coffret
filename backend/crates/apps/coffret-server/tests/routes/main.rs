@@ -22,6 +22,7 @@ mod file;
 mod fill;
 mod filter;
 mod filter_settings;
+mod found_opening;
 mod freeze;
 mod import;
 mod left_behind;

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
 use axum::Router;
-use coffret_device::{EntryPath, ExplorerFile, OpenLibrary};
+use coffret_device::{EntryPath, ExplorerFile, FoundOpening, OpenLibrary};
 use coffret_local_fs::UnixFs;
 use coffret_logging::testing::CapturedLogs;
 use coffret_model::{LibraryId, MasterKey, MasterKeyEpoch};
@@ -27,6 +27,7 @@ use coffret_server::{
     catch_up_at_startup, remove_left_behind, router, Admission, Allowance, ServerState,
     UnlockPrompt, Unlocked, SERVER_KEY_HEADER,
 };
+use coffret_usecase::commit::ShortKeyring;
 use coffret_usecase::delete::{delete_entries, DeleteRequest, DeleteSelection};
 use coffret_usecase::device_state::{BatchId, DeviceTime, Mapping, RootMarkerId};
 // Aliased: `freeze_folder` is also the server's own way of arming a freeze,
@@ -481,6 +482,37 @@ impl Served {
             self.parcel_len,
             self.provider,
         ))
+    }
+
+    /// Locks the server and reopens the Library the way an open whose own
+    /// catch-up found the committed Keyring set `short` leaves it: that
+    /// finding waits for the first run over it that says it (spec: KL-15).
+    ///
+    /// An open reads the set only where its catalog names no Library yet
+    /// (spec: FM-15), and every fixture here names one; so the finding is set
+    /// directly rather than found by the open. The Library reopened is
+    /// otherwise the one [`unlock`](Self::unlock) reopens.
+    pub fn reopen_having_found(&self, short: ShortKeyring) {
+        self.state.lock();
+        let mut library = opened(
+            &self.reads,
+            &self.catalog,
+            &self.local_fs,
+            self.spools.path(),
+            SERVED_LIBRARY,
+            self.parcel_len,
+            self.provider,
+        );
+        library.found_opening = FoundOpening::new(Some(short));
+        assert!(
+            matches!(
+                self.state
+                    .unlock(library)
+                    .expect("the Library this server serves is the one reopened"),
+                Unlocked::Now
+            ),
+            "the server was locked, so the reopened Library is the one it holds",
+        );
     }
 
     /// Whether the server woke the app's Passphrase window since this was last
