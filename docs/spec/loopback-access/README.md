@@ -188,7 +188,14 @@ Concept background: [Library](../../concepts/library/),
   past a fixed count, but keeps a failure past that count until a later run of
   the same work ends and settles it — for a refused file, the same file asked
   for again; for a refused catch-up, the next one the explorer asks for —
-  and never holds more than a fixed ceiling, the oldest going first past it. A run is in the log by the time any answer reports it over:
+  and never holds more than a fixed ceiling, the oldest going first past it.
+  A freeze refused whole because a file it selected would make a path both a
+  file and a folder (EP-6) is no failure, but a later freeze of its folder
+  that asks for every file it asked for settles it the same way, since that
+  freeze is what its line asks for — its second attempt, which asks for those
+  files and for the files of the folder no Entry stands at yet (PK-17); a
+  freeze of other files of the folder, a later drop's, settles nothing of it.
+  A run is in the log by the time any answer reports it over:
   a server logs a run as it publishes the run's end, so no page reads a run as
   ended that the log does not yet hold. The server serves the log, beside the
   work running now and how far it has got, to an authorized page alone

@@ -390,7 +390,7 @@ async fn a_member_that_cannot_be_read_while_packing_leaves_a_spooling_row_and_up
 /// A freeze stopped before its commit still says the committed Keyring was
 /// short (spec: KL-5, KL-15).
 ///
-/// The finding is the read's, and the read happens first thing — before the
+/// The finding is the check's, and the check happens first thing — before the
 /// scan, before anything is packed, and long before a batch reaches the commit.
 /// A run that gets as far as committing has the fuller account of the same set,
 /// because the examination walks every position and says what it put back
@@ -399,9 +399,8 @@ async fn a_member_that_cannot_be_read_while_packing_leaves_a_spooling_row_and_up
 /// afterwards is a run that failed for one reason and a Library that is a
 /// replica short for another, and the second of the two is said here or nowhere.
 ///
-/// The replica taken is position zero, because the walk stops at the first one
-/// that answers: a set missing a position above the one that answered is a set
-/// this read never looks at.
+/// The check walks every position, so whichever one is lost, the run finds it;
+/// position zero is taken here.
 #[tokio::test]
 async fn a_freeze_stopped_before_the_commit_still_reports_a_short_keyring() {
     let device = Device::new().await.holding("a.jpg", b"the file's bytes");
@@ -465,10 +464,10 @@ async fn a_freeze_stopped_before_the_commit_still_reports_a_short_keyring() {
 /// A freeze that reaches its commit over the same short set says so once, and
 /// from the examination (spec: KL-11, KL-15).
 ///
-/// The other half of the case above. The read finds the set short exactly as it
+/// The other half of the case above. The check finds the set short exactly as it
 /// did there, but this run goes on to commit, and the commit walks every
 /// position of the same generation, puts back what is missing, and says what it
-/// put back. That is the fuller account of the one finding, so the read's own
+/// put back. That is the fuller account of the one finding, so the check's own
 /// line is not written as well: one set, one run, one word — and a person
 /// reading the log afterwards sees a set that was repaired rather than a set
 /// said both to await a repair and to have had one.
@@ -496,7 +495,7 @@ async fn a_freeze_that_reaches_its_commit_reports_a_short_keyring_once_from_the_
     assert!(packed.commit.is_some(), "the second file was committed");
     assert_eq!(
         packed.short, None,
-        "the commit's repair is the account the caller gets, and the read's finding is not \
+        "the commit's repair is the account the caller gets, and the check's finding is not \
          handed over beside it",
     );
 
@@ -508,7 +507,7 @@ async fn a_freeze_that_reaches_its_commit_reports_a_short_keyring_once_from_the_
     assert_eq!(
         event.number("generation"),
         i64::try_from(committed.generation().get()).expect("a fixture commits one generation"),
-        "about the generation the read found short: {event}",
+        "about the generation the check found short: {event}",
     );
     assert_eq!(event.number("rewritten"), 1, "{event}");
 }
@@ -549,29 +548,29 @@ async fn a_freeze_whose_read_only_failed_to_fetch_a_replica_does_not_call_the_se
     assert_eq!(event.number("unfetched"), 1, "{event}");
 }
 
-/// An examination that fails before it says anything leaves the read's finding
+/// An examination that fails before it says anything leaves the check's finding
 /// to be said, and it is said once (spec: KL-5, KL-15).
 ///
-/// The read at the start of the run steps over a lost position zero and takes
-/// the mapping from position one. By the time the commit examines the same
-/// generation, Storage will hand none of the rest over, so the examination finds
-/// no valid replica and refuses with the Keyring loss a read of it would give —
-/// before it writes a line of its own. The read's finding is the only word this
-/// run has about a set it found short, so the run's end says it: once, and not
-/// again beside the refusal.
+/// The check at the start of the run finds position zero lost and reads
+/// position one valid. By the time the commit examines the same generation,
+/// Storage will hand none of the rest over, so the examination cannot read the
+/// key table its repair needs and refuses with the Keyring loss a read of it
+/// would give — before it writes a line of its own. The check's finding is the
+/// only word this run has about a set it found short, so the run's end says it:
+/// once, and not again beside the refusal.
 #[tokio::test]
-async fn an_examination_that_finds_no_replica_leaves_the_read_to_say_the_set_is_degraded() {
+async fn an_examination_that_finds_no_replica_leaves_the_check_to_say_the_set_is_degraded() {
     let device = Device::new().await.holding("a.jpg", b"the file's bytes");
     let committed = committed_keyring(&device).await;
     assert!(
         committed.replica_count() >= 2,
-        "the case needs a position for the read to fall back onto (spec: KL-8)",
+        "the case needs a position for the check to find valid (spec: KL-8)",
     );
     lose_replica(&device.store, &committed, 0).await;
     // Something new, so that the run has a batch to take to the commit.
     let device = device.holding("b.jpg", b"the second file's bytes");
 
-    // Position one is handed over once, to the read, and never again; every
+    // Position one is handed over once, to the check, and never again; every
     // position above it never at all.
     let mut refusing = Refusing::around(&device.store)
         .handing_once(handle_of(&device.store, &replica_at(&committed, 1)).await);
@@ -599,7 +598,7 @@ async fn an_examination_that_finds_no_replica_leaves_the_read_to_say_the_set_is_
         event
             .message()
             .contains("the committed Keyring is degraded"),
-        "the one line is the read's finding: {event}",
+        "the one line is the check's finding: {event}",
     );
     assert_eq!(event.number("lost"), 1, "{event}");
 }
@@ -608,7 +607,7 @@ async fn an_examination_that_finds_no_replica_leaves_the_read_to_say_the_set_is_
 /// short, as well as the log (spec: KL-5, KL-15).
 ///
 /// The second run over an already-packed folder commits nothing, so nothing in
-/// it examines or repairs the set its read found short. The person who ran it
+/// it examines or repairs the set its check found short. The person who ran it
 /// is told on the outcome, and the run is otherwise the ordinary empty one.
 #[tokio::test]
 async fn a_freeze_that_commits_nothing_reports_a_short_keyring_on_its_outcome() {

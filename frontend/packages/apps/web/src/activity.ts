@@ -46,7 +46,7 @@ import { movedLine, movingLine } from './moving';
 import { discardedBooksLine, discardedLine, fillLine, freezeLine, syncLine } from './fill';
 import { ranOut } from './ranOut';
 import { refreshedLine } from './refresh';
-import { retryable, type Trouble } from './retry';
+import { refusedWhole, retryable, type Trouble } from './retry';
 import { waitsFor, type Turns } from './turns';
 
 /** What a finished entry came to, which is the colour of its dot. */
@@ -461,8 +461,11 @@ function noticeEntry(notice: PageNotice, locked: boolean): Entry {
  * A failure a later run of the same work has settled offers none: that run's
  * own entry is the one standing now. A stopped run is offered one only where
  * asking again could help (see [`retryable`](./retry)) — a root that refused,
- * an epoch, a lock are each met again by asking again. A folder a queue lost
- * never started, so asking for it is always worth it. A deletion is offered one
+ * an epoch, a lock are each met again by asking again. A freeze refused whole
+ * because a file and a folder share a path is offered the one a stopped
+ * freeze is (see [`refusedWhole`](./retry)): its line says to pack again once
+ * the name is changed. A folder a queue lost never started, so asking for it
+ * is always worth it. A deletion is offered one
  * only where another device's commit got in front of it, which is the one
  * refusal whose own sentence says to run it again. A refused fetch is the
  * reader's, and is asked again by opening the page; a refused catch-up is
@@ -476,7 +479,9 @@ export function retryOf(logged: Logged, locked: boolean): Retry | null {
     case 'fill':
       return retryable(logged.run) ? { flow: 'fill', folder: logged.run.folder } : null;
     case 'freeze':
-      return retryable(logged.run) ? { flow: 'freeze', folder: logged.run.folder } : null;
+      return retryable(logged.run) || refusedWhole(logged.run)
+        ? { flow: 'freeze', folder: logged.run.folder }
+        : null;
     case 'sync':
       return retryable(logged.run) ? { flow: 'sync' } : null;
     case 'delete': {
