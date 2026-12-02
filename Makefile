@@ -1043,9 +1043,14 @@ shell-lint:
 # stop:
 #
 #     cargo install cargo-deny --locked --version <CARGO_DENY_VERSION>
+#
+# It runs through scripts/dependency-exemptions.sh, which also fails the run
+# when an advisory deny.toml ignores is past its `review-by` date or has no
+# such date, and refuses a deny.toml that lets an ignored advisory matching
+# nothing in the tree pass with a warning; the script's header says how.
 .PHONY: deny
 deny:
-	cd backend && cargo deny --locked check
+	./scripts/dependency-exemptions.sh deny
 
 ## audit: ask the npm registry for advisories against frontend/pnpm-lock.yaml
 #
@@ -1055,11 +1060,27 @@ deny:
 # That step's comment says why development and test dependencies are asked
 # about too; frontend/pnpm-workspace.yaml says how an advisory is allowed. The
 # pnpm that frontend/package.json pins is the one that runs this.
+#
+# It runs through scripts/dependency-exemptions.sh, which also fails the run
+# when an exempted advisory is past its `review-by` date or has no such date,
+# and when one is exempted that the lockfile no longer has an advisory for,
+# which pnpm itself passes over in silence; the script's header says how. That
+# needs jq.
 .PHONY: audit
 audit:
-	cd frontend && pnpm audit
+	./scripts/dependency-exemptions.sh audit
 
-## check: full pre-PR gate — deps + interop + spec-citations + spec-rule-ids (+ its test) + field-numbers-guard (+ its test) + set-workspace-version-test + desktop-dev-sandbox-test + e2e-electron-display-test + desktop-addon-test + container-images-test + shell-lint + backend fmt/build/test/clippy/default check/doc + frontend build/typecheck/test/lint
+## dependency-exemptions-test: show deny and audit refusing an exemption past its review date, one with no or a malformed date, and one that no longer matches
+#
+# `make deny` and `make audit` pass on the tree as it stands, which says nothing
+# about whether they would refuse anything, and they ask the network. The script
+# runs the check against throwaway trees with stand-ins for cargo and pnpm and
+# today's date set, so it answers the same on any day and needs no network.
+.PHONY: dependency-exemptions-test
+dependency-exemptions-test:
+	./scripts/dependency-exemptions-test.sh
+
+## check: full pre-PR gate — deps + interop + spec-citations + spec-rule-ids (+ its test) + field-numbers-guard (+ its test) + set-workspace-version-test + desktop-dev-sandbox-test + e2e-electron-display-test + desktop-addon-test + container-images-test + dependency-exemptions-test + shell-lint + backend fmt/build/test/clippy/default check/doc + frontend build/typecheck/test/lint
 #
 # `cargo check` with warnings denied, beside the clippy run, because the two
 # build different things. Clippy is given `--all-targets`, so the test targets
@@ -1128,6 +1149,6 @@ audit:
 # move without this checkout moving. The `frontend` job in CI runs it, and
 # `make audit` above runs it here.
 .PHONY: check
-check: deps interop spec-citations spec-rule-ids spec-rule-ids-test field-numbers-guard field-numbers-guard-test set-workspace-version-test desktop-dev-sandbox-test e2e-electron-display-test desktop-addon-test container-images-test shell-lint
+check: deps interop spec-citations spec-rule-ids spec-rule-ids-test field-numbers-guard field-numbers-guard-test set-workspace-version-test desktop-dev-sandbox-test e2e-electron-display-test desktop-addon-test container-images-test dependency-exemptions-test shell-lint
 	cd backend && cargo fmt --all -- --check && cargo build --locked && cargo test && cargo clippy --all-targets -- -D warnings && RUSTFLAGS="-D warnings" cargo check --locked --workspace --target-dir target/default-check && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 	cd frontend && pnpm -r build && pnpm -r typecheck && pnpm -r test && pnpm -r lint
