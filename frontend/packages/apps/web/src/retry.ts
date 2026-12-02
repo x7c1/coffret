@@ -74,6 +74,26 @@ export function retryable(
 }
 
 /**
+ * Whether a freeze finished having packed nothing because a file it selected
+ * would make a path both a file and a folder (spec: EP-6, PK-17).
+ *
+ * Not a stopped run, but one the same request can help: its line says to
+ * rename the file, then pack again, and once the name is changed asking for
+ * the same folder packs what the refused run was asked to — the server keeps
+ * its selection, as it keeps a stopped one's (spec: PK-17) — and the files
+ * of the folder no Entry stands at yet, the renamed one among them. Pressed
+ * before the rename, the press is taken up and the freeze it arms meets the
+ * same refusal: that run's line, with its own button, settles this one
+ * (spec: LA-12). A freeze refuses its whole selection, so a finding of that
+ * kind on a finished run is that refusal.
+ */
+export function refusedWhole(run: Freeze | DisplacedFreeze): boolean {
+  return (
+    run.status === 'done' && run.findings.some((finding) => finding.surfaced === 'FileAndFolder')
+  );
+}
+
+/**
  * The kinds of refusal no second attempt of the same run can meet differently,
  * because what they are about is this device or the Library, and not the run.
  */

@@ -103,8 +103,9 @@ pub struct FreezeOutcome {
     pub lapsed: Vec<Lapsed>,
     /// What the commit did, or `None` when the run had nothing to commit.
     pub commit: Option<CommitOutcome>,
-    /// The committed Keyring set the run's read had to step over a position of,
-    /// where nothing later in the run spoke for it (spec: KL-5, KL-15).
+    /// The committed Keyring set the run's check before its scan found a
+    /// position of not valid, where nothing later in the run spoke for it
+    /// (spec: KL-5, KL-11, KL-15).
     ///
     /// A run that committed examined that set and said what it found and put
     /// back — the repair is on [`commit`](Self::commit) — so this is `None`

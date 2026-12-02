@@ -83,8 +83,7 @@ impl ActivityLog {
     pub fn record(&self, ended: Ended) {
         let at = SystemTime::now();
         let mut inner = self.lock();
-        let key = ended.key();
-        settle(&mut inner.entries, &key);
+        settle(&mut inner.entries, |earlier| earlier.settled_by(&ended));
         inner.next += 1;
         let id = inner.next;
         inner.entries.push_front(Logged {
@@ -99,7 +98,10 @@ impl ActivityLog {
     /// Settles the refused fetches of `path`, now that a fetch of it was
     /// answered.
     pub fn fetched(&self, path: &str) {
-        settle(&mut self.lock().entries, &Key::Fetch(path.to_owned()));
+        let key = Key::Fetch(path.to_owned());
+        settle(&mut self.lock().entries, |earlier| {
+            earlier.failed() && earlier.key() == key
+        });
     }
 
     /// Everything the log holds, newest first.
@@ -116,10 +118,11 @@ impl ActivityLog {
     }
 }
 
-/// Marks every standing failure about `key` settled.
-fn settle(entries: &mut VecDeque<Logged>, key: &Key) {
+/// Marks every entry not yet settled that `settles` says is settled (see
+/// [`Ended::settled_by`]).
+fn settle(entries: &mut VecDeque<Logged>, settles: impl Fn(&Ended) -> bool) {
     for entry in entries.iter_mut() {
-        if !entry.settled && entry.ended.failed() && entry.ended.key() == *key {
+        if !entry.settled && settles(&entry.ended) {
             entry.settled = true;
         }
     }
@@ -292,6 +295,56 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    // LA-12: a freeze refused whole because a file and a folder share a path
+    // offers to pack again, and a later freeze of its folder that asks for
+    // every file it did answers it, as one answers a stopped freeze; it was
+    // never a failure, so it never stood. A drop of other files into the same
+    // folder packs those alone, and leaves the offer standing.
+    #[test]
+    fn a_refused_freeze_is_settled_by_a_freeze_that_asks_for_its_files() {
+        let selection = |paths: &[&str]| -> BTreeSet<_> {
+            paths.iter().map(|path| entry_path(*path)).collect()
+        };
+        let freeze = |path: &str, only: Option<BTreeSet<_>>, refused: bool| {
+            let mut run = FreezeRun::starting(crate::freeze::Book {
+                only,
+                ..crate::freeze::Book::whole(folder(path))
+            });
+            run.status = FreezeStatus::Done;
+            if refused {
+                run.findings.push(crate::finding::Finding {
+                    path: Some(format!("{path}/notes")),
+                    message: "nothing was packed".to_owned(),
+                    reason: "surfaced",
+                    surfaced: Some("FileAndFolder"),
+                });
+            }
+            Ended::Freeze(run)
+        };
+        let book = ["books/vol-1/a.png", "books/vol-1/notes"];
+        let log = ActivityLog::new();
+        log.record(freeze("books/vol-1", Some(selection(&book)), true));
+        log.record(freeze("books/vol-2", None, false));
+        log.record(freeze(
+            "books/vol-1",
+            Some(selection(&["books/vol-1/b.png"])),
+            false,
+        ));
+        assert!(
+            log.entries().iter().all(|entry| !entry.settled),
+            "another folder's freeze, and a drop of other files, settle nothing",
+        );
+        assert!(log.entries().iter().all(|entry| !entry.standing()));
+
+        log.record(freeze("books/vol-1", Some(selection(&book)), false));
+        let settled: Vec<(u64, bool)> = log
+            .entries()
+            .iter()
+            .map(|entry| (entry.id, entry.settled))
+            .collect();
+        assert_eq!(settled, [(4, false), (3, false), (2, false), (1, true)]);
     }
 
     // LA-12: a deletion is the same work only where it names the same things.
