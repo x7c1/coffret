@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ActivityPanel, SHORTCUTS, SHOW_FAILURES } from './ActivityPanel';
-import { ANSWER_HOLDS, type Entry, type Running } from './activity';
+import type { Finding, Freeze, Refused } from '@coffret/api';
+
+import { ANSWER_HOLDS, entryOf, type Entry, type Running } from './activity';
 import { LOCKED, UNLOCK, type UnlockOffer } from './Locked';
 import { RAN_OUT, RECONNECTING } from './reconnect';
 import type { Offer } from './ReconnectOffer';
@@ -406,4 +408,86 @@ it("gives the reconnect's lines room above and below, and keeps a one-line row's
   expect(room.parentElement).toBe(row);
   expect(parseFloat(room.style.paddingTop)).toBeGreaterThan(0);
   expect(parseFloat(room.style.paddingBottom)).toBeGreaterThan(0);
+});
+
+/** A freeze of books/vol-1 as the log holds it: stopped by `stopped`, or finished. */
+function loggedFreeze(stopped: Refused | null, findings: Finding[] = []) {
+  const own = {
+    run: 1,
+    folder: 'books/vol-1',
+    packs: 0,
+    entries: 0,
+    findings,
+    step: null,
+    waits: false,
+    waiting: [],
+    discarded: [],
+    displaced: [],
+    stop: null,
+  };
+  const run = (
+    stopped === null
+      ? { ...own, status: 'done', stopped: null }
+      : { ...own, status: 'stopped', stopped }
+  ) as Freeze;
+  return { id: 7, at: '2026-10-30T09:07:00Z', settled: false, kind: 'freeze' as const, run };
+}
+
+const FILE_AND_FOLDER: Finding = {
+  path: 'books/vol-1/notes',
+  message:
+    'nothing was packed, because adding this file would make "books/vol-1/notes" both a ' +
+    'file and a folder; rename the file "notes", then pack again',
+  reason: 'surfaced',
+  surfaced: 'FileAndFolder',
+};
+
+/** The rows of the panel's Earlier list, once it is opened. */
+function earlierRows(): HTMLElement[] {
+  fireEvent.click(toggle());
+  return within(screen.getByRole('region', { name: 'Earlier' })).getAllByRole('listitem');
+}
+
+// A freeze refused because a file and a folder share a path offers "pack
+// again" as a stopped one does, and pressing it asks for that folder's freeze.
+it('offers pack again on a refused freeze and on a stopped one', () => {
+  const onRetry = vi.fn();
+  const refused = entryOf(loggedFreeze(null, [FILE_AND_FOLDER]), false);
+  const stopped = entryOf(
+    loggedFreeze({ kind: 'storage', message: 'Storage did not answer', reason: null, surfaced: null }),
+    false,
+  );
+  for (const one of [refused, stopped]) {
+    panel({ entries: [one], onRetry });
+    const [row] = earlierRows();
+    fireEvent.click(within(row).getByRole('button', { name: 'pack again' }));
+    expect(onRetry).toHaveBeenLastCalledWith(one);
+    expect(one.retry).toEqual({ flow: 'freeze', folder: 'books/vol-1' });
+    cleanup();
+  }
+});
+
+// A freeze stopped by an epoch, a format the app does not read, or a lock
+// offers no button: the same request meets the same refusal.
+it('offers no pack again on a freeze stopped for a kind no second attempt helps', () => {
+  for (const kind of ['epoch', 'library_predates_format', 'locked'] as const) {
+    const one = entryOf(
+      loggedFreeze({ kind, message: 'what remedies this is elsewhere', reason: null, surfaced: null }),
+      false,
+    );
+    panel({ entries: [one] });
+    const [row] = earlierRows();
+    expect(within(row).queryByRole('button', { name: 'pack again' }), kind).toBeNull();
+    cleanup();
+  }
+});
+
+// While the Library is locked, Unlock stands in for the button.
+it('offers Unlock in place of pack again on a refused freeze while locked', () => {
+  const ask = vi.fn();
+  const refused = entryOf(loggedFreeze(null, [FILE_AND_FOLDER]), true);
+  panel({ entries: [refused], locked: { asking: false, said: null, refused: null, ask } });
+  expect(screen.getByRole('button', { name: UNLOCK })).toBeTruthy();
+  expect(refused.retry).toBeNull();
+  expect(screen.queryByRole('button', { name: 'pack again' })).toBeNull();
 });

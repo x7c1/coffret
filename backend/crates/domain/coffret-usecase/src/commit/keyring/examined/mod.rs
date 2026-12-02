@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
+use walked::Found;
+
 use tracing::{debug, warn};
 
 use coffret_model::{Generation, KeyTable, KeyringCommitment, LiveKeyringSegments};
 
-use crate::commit::commit_error::{CommitResult, UnusableReplica};
+use crate::commit::commit_error::{CommitError, CommitResult, UnusableReplica};
 use crate::commit::commit_policy::CommitPolicy;
 use crate::commit::control_keys::ControlKeys;
 use crate::commit::control_listing::ControlListing;
@@ -12,10 +14,13 @@ use crate::commit::keyring_repair::KeyringRepair;
 use crate::device_state::VerifiedReplica;
 use crate::index::Index;
 use crate::object_store::ObjectStore;
+use crate::retry::RetryPolicy;
+
+use super::ShortKeyring;
 
 // The check of one live segment, and the repair of its positions in need.
 mod check_segment;
-use check_segment::{check_segment, Checked};
+use check_segment::{check_segment, walk, Checked};
 
 mod repair;
 
@@ -206,4 +211,106 @@ pub(super) struct LostSegment {
     /// What that position was refused for: absent, unreadable, or not the
     /// replica its name promises.
     pub(super) cause: UnusableReplica,
+}
+
+/// What [`inspect`] found of the live Keyring segments.
+pub(crate) struct Inspected {
+    /// The key table of each live segment the check read, by generation
+    /// (spec: KL-6). A segment every position of which was shown valid by its
+    /// listed digest was not read, and is absent.
+    pub(crate) read: BTreeMap<Generation, KeyTable>,
+    /// One finding per segment the check found short, in generation order
+    /// (spec: KL-5, KL-15).
+    pub(crate) shorts: Vec<ShortKeyring>,
+}
+
+/// The check [`examine`] makes, without its repair: every position of every
+/// live segment shown valid by its listed digest or by reading it (spec:
+/// KL-1, KL-11, KL-15). A freeze makes it before it scans.
+///
+/// The positions it shows valid are kept as the replicas this device has
+/// verified, as the commit's check keeps them, so a set this device has
+/// already verified costs no read of a segment, however many Containers it
+/// maps; and the commit that follows finds them verified rather than reading
+/// them again.
+///
+/// A position in need is said in a [`ShortKeyring`] and handed back for the
+/// run to report unless its commit's examination, which does repair, speaks
+/// for it (see [`ShortReport`](super::ShortReport)). A segment no position of
+/// which is valid is refused as [`CommitError::KeyringUnreadable`], as a read
+/// of it would be: nothing of its key table is known to this check.
+pub(crate) async fn inspect(
+    store: &dyn ObjectStore,
+    index: &dyn Index,
+    keys: &ControlKeys,
+    retry: &RetryPolicy,
+    listing: &ControlListing,
+    live: &LiveKeyringSegments,
+) -> CommitResult<Inspected> {
+    let recorded = index.verified_replicas().await?;
+    let mut verified: BTreeMap<String, VerifiedReplica> = BTreeMap::new();
+    let mut inspected = Inspected {
+        read: BTreeMap::new(),
+        shorts: Vec::new(),
+    };
+    let mut unread = 0usize;
+    let mut reads = 0usize;
+    for segment in live.segments() {
+        let mut walk = walk(store, keys, retry, listing, segment, &recorded).await?;
+        unread += walk.unread;
+        reads += walk.reads;
+        if walk.valid() == 0 {
+            // A segment declares at least one replica (spec: KL-2), so the
+            // walk always leaves a verdict behind; the fallback is what keeps
+            // that invariant from having to be unwrapped.
+            let (replica, cause) = walk
+                .walked
+                .pop()
+                .and_then(|last| last.found.unusable().map(|cause| (last.index_of, cause)))
+                .unwrap_or((0, UnusableReplica::Absent));
+            return Err(CommitError::KeyringUnreadable {
+                generation: segment.generation(),
+                replica,
+                cause,
+            });
+        }
+        if walk.in_need() {
+            let mut lost = 0u16;
+            let mut unfetched = 0u16;
+            for position in &walk.walked {
+                match position.found {
+                    Found::Valid => {}
+                    Found::Lost(_) => lost += 1,
+                    Found::Unfetchable(_) => unfetched += 1,
+                }
+            }
+            inspected.shorts.push(ShortKeyring::new(
+                segment.generation(),
+                segment.replica_count(),
+                lost,
+                unfetched,
+            ));
+        }
+        if let Some(table) = walk.table {
+            inspected.read.insert(segment.generation(), table);
+        }
+        verified.extend(walk.verified);
+    }
+    debug!(
+        segments = live.segments().len(),
+        unread,
+        reads,
+        short = inspected.shorts.len(),
+        "the live Keyring segments were checked before the scan",
+    );
+    if let Err(error) = index.keep_verified_replicas(verified).await {
+        // A cache's bookkeeping, as in the commit's check.
+        warn!(
+            operation = "keep_verified_replicas",
+            %error,
+            "the Keyring replicas this check verified could not be recorded, so the next \
+             check reads them again",
+        );
+    }
+    Ok(inspected)
 }
