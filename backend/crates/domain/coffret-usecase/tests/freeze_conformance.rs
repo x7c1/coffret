@@ -31,3 +31,15 @@ async fn fixture() -> Option<FreezeUnderTest> {
 }
 
 coffret_usecase::freeze_conformance!(fixture().await);
+
+// What a freeze reads of the committed Keyring: the in-memory store lists a
+// digest for every object, which the cases count reads against (spec: KL-11).
+mod keyring_reads {
+    use super::fixture;
+
+    coffret_usecase::freeze_conformance!(@cases fixture().await =>
+        a_freeze_over_a_complete_keyring_reads_no_replica,
+        a_freeze_that_reads_no_replica_still_surfaces_a_key_lost_pack,
+        a_freeze_reports_a_short_keyring_without_reading_it,
+    );
+}

@@ -644,6 +644,68 @@ async fn the_preview_names_what_would_refuse_the_freeze_and_the_run_refuses_it()
     );
 }
 
+// EP-6, PK-17, LA-12: a drop's freeze refused because one of its files would
+// make a path both a file and a folder is packed again from its line once the
+// file is renamed: the drop's pages, and the renamed file beside them — which
+// no drop wrote, but whose line said to rename it and pack again — and not the
+// one-file Entry the folder held before the drop.
+#[tokio::test]
+async fn packing_a_refused_drop_again_takes_the_renamed_file_and_leaves_the_entries() {
+    let served = Served::library().await;
+    served
+        .upload("scans", &[("old.jpg", b"an earlier page")])
+        .await;
+    served.sync_idle().await;
+    served
+        .commit_elsewhere("scans/notes/x.jpg", b"a page under the name")
+        .await;
+
+    let mut parts: Vec<(&str, &[u8])> = BOOK.to_vec();
+    parts.push(("notes", b"what the reader noted down"));
+    let (status, _) = body_of(served.upload_book("scans", &parts).await).await;
+    assert_eq!(status, 200);
+    served.freeze_idle().await;
+    let (_, refused) = body_of(served.get("/api/work").await).await;
+    assert_eq!(freeze(&refused)["folder"], "scans");
+    assert_eq!(freeze(&refused)["packs"], 0, "{refused}");
+    assert_eq!(
+        freeze(&refused)["findings"][0]["surfaced"],
+        "FileAndFolder",
+        "{refused}",
+    );
+
+    std::fs::rename(
+        served.local_path("scans/notes"),
+        served.local_path("scans/notes.txt"),
+    )
+    .expect("the file is renamed on the disk");
+    assert_eq!(served.post("/api/freeze?path=scans").await.status(), 202);
+    served.freeze_idle().await;
+
+    let (_, packed) = body_of(served.get("/api/work").await).await;
+    assert_eq!(freeze(&packed)["status"], "done");
+    assert_eq!(
+        freeze(&packed)["entries"],
+        BOOK.len() + 1,
+        "the pages and the renamed file: {packed}",
+    );
+    let rows = rows_of(&served, "scans").await;
+    for name in BOOK.map(|(name, _)| name).into_iter().chain(["notes.txt"]) {
+        assert!(
+            rows.contains(&(name.to_owned(), "present".to_owned(), "pack".to_owned())),
+            "{name} is packed: {rows:?}",
+        );
+    }
+    assert!(
+        rows.contains(&(
+            "old.jpg".to_owned(),
+            "present".to_owned(),
+            "one-file".to_owned()
+        )),
+        "the Entry the folder held before the drop is still in its own Container",
+    );
+}
+
 // The preview changes nothing: it reaches no Storage — so it answers with
 // Storage gone — writes nothing on this device, and arms nothing.
 #[tokio::test]
