@@ -27,8 +27,10 @@ use tracing::warn;
 /// made of those alone says that whether the set is degraded is not established
 /// rather than overstating it (spec: KL-15).
 ///
-/// The counts are floors rather than tallies: the replicas above the one that
-/// answered are never fetched.
+/// From a read that stops at the first replica that answers, the counts are
+/// floors rather than tallies: the replicas above the one that answered are
+/// never fetched. From a check that walks every position — the one a freeze
+/// makes before it scans (`inspect`) — they are tallies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShortKeyring {
     generation: Generation,
@@ -42,7 +44,9 @@ impl ShortKeyring {
     /// `lost` positions lost and `unfetched` more Storage did not hand over.
     ///
     /// Public so that a caller's own cases can put together the finding an
-    /// outcome carries; a read is the only thing in this crate that makes one.
+    /// outcome carries; a read, and the check a freeze makes before it scans
+    /// (`inspect`), are the only things in this crate that
+    /// make one.
     pub fn new(generation: Generation, replicas: u16, lost: u16, unfetched: u16) -> Self {
         Self {
             generation,
