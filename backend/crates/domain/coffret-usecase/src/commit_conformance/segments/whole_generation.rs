@@ -28,6 +28,7 @@ use crate::index::Index;
 use crate::library_keys::LibraryKeys;
 use crate::object_store::ObjectStore;
 use crate::prune::{prune_journal, PruneRequest};
+use crate::suite_calls::patiently;
 
 use super::{adding, replicas_written};
 
@@ -52,10 +53,12 @@ async fn write_whole_generation(
             &payload,
         ))
         .expect("sealing a replica must succeed");
-        store
-            .put(&name.to_string(), ByteStream::from(object.bytes().to_vec()))
-            .await
-            .expect("storing a replica must succeed");
+        let spelling = name.to_string();
+        patiently("put", || {
+            store.put(&spelling, ByteStream::from(object.bytes().to_vec()))
+        })
+        .await
+        .expect("storing a replica must succeed");
     }
     commitment
 }
@@ -161,10 +164,11 @@ async fn commit_whole_generation(store: &dyn ObjectStore, index: &dyn Index, see
         &encode_journal_record(&record).expect("a record encodes"),
     ))
     .expect("sealing a Journal record must succeed");
-    store
-        .put_if_absent(&commit_slot, ByteStream::from(object.bytes().to_vec()))
-        .await
-        .expect("the record takes the head's slot");
+    patiently("put_if_absent", || {
+        store.put_if_absent(&commit_slot, ByteStream::from(object.bytes().to_vec()))
+    })
+    .await
+    .expect("the record takes the head's slot");
 }
 
 /// FM-15, FM-17, KL-20, CK-9, CK-5: a Library whose live Keyring is one whole

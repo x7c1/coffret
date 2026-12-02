@@ -14,6 +14,7 @@ use crate::generations::generation;
 use crate::index::Index;
 use crate::object_store::ObjectStore;
 use crate::snapshot_pieces::PiecePolicy;
+use crate::suite_calls::patiently;
 
 /// A policy that checkpoints every head and cuts a piece at every Entry, so
 /// that a Library of a handful of Entries is a manifest of as many pieces, and
@@ -162,8 +163,7 @@ pub async fn a_missing_piece_is_written_again_under_its_name(fixture: &CommitUnd
     let lost = before.last().expect("the manifest lists pieces").clone();
     let library = Library::read(store).await;
     for object in library.copies(&lost) {
-        store
-            .trash(object)
+        patiently("trash", || store.trash(object))
             .await
             .expect("trashing a piece must succeed");
     }

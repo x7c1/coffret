@@ -26,7 +26,30 @@ impl RetryPolicy {
     /// `operation` names what was being attempted, for the event emitted if
     /// this gives up; it is the same name the gateways record their own calls
     /// under.
-    pub async fn run<T, A, F>(&self, operation: &'static str, mut attempt: A) -> Result<T>
+    pub async fn run<T, A, F>(&self, operation: &'static str, attempt: A) -> Result<T>
+    where
+        A: FnMut() -> F,
+        F: Future<Output = Result<T>>,
+    {
+        self.run_while(operation, Error::is_retryable, attempt)
+            .await
+    }
+
+    /// [`run`](Self::run), trying again only after a failure `worth_retrying`
+    /// accepts.
+    ///
+    /// For a caller that means to ride out a narrower set of failures than
+    /// every one [`Error::is_retryable`] admits — the contract suites, which
+    /// wait out a provider's throttling of their own reads and want anything
+    /// else to fail the case at once. A failure `worth_retrying` accepts and
+    /// `is_retryable` does not is still not retried: no later attempt could
+    /// succeed at it.
+    pub(crate) async fn run_while<T, A, F>(
+        &self,
+        operation: &'static str,
+        worth_retrying: impl Fn(&Error) -> bool,
+        mut attempt: A,
+    ) -> Result<T>
     where
         A: FnMut() -> F,
         F: Future<Output = Result<T>>,
@@ -40,7 +63,7 @@ impl RetryPolicy {
             };
             made += 1;
 
-            if !error.is_retryable() {
+            if !(error.is_retryable() && worth_retrying(&error)) {
                 return Err(error);
             }
             if made >= self.attempts {

@@ -2,6 +2,7 @@ use crate::byte_stream::ByteStream;
 use crate::conformance::listing_walk::ListingWalk;
 use crate::conformance::store_under_test::StoreUnderTest;
 use crate::object_store::ObjectStore;
+use crate::suite_calls::patiently;
 
 /// Container-shaped names: 32 hex digits and the extension (spec: FM-3).
 ///
@@ -116,8 +117,7 @@ pub async fn list_by_prefix_lists_every_name_the_prefix_starts(fixture: &StoreUn
 
 /// Stores an object whose bytes are its own name, and hands back its reference.
 pub(crate) async fn put_object(store: &dyn ObjectStore, name: &str) -> coffret_model::ObjectRef {
-    store
-        .put(name, ByteStream::from(name.as_bytes()))
+    patiently("put", || store.put(name, ByteStream::from(name.as_bytes())))
         .await
         .expect("putting an object must succeed")
         .object_ref
