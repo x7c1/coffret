@@ -780,7 +780,12 @@ Concept background: [Library](../../concepts/library/),
   fill that may never follow: each numbered and stamped with when it was
   heard, newest first, each said once in the process however many reads find
   it, the oldest dropped past a fixed count, and gone with the process as the
-  log is (LA-12). Its refusal is not logged (LA-12). The explorer reads ahead
+  log is (LA-12). Its refusal is not logged (LA-12). A read that would arm a
+  fill but whose fetch finds its file already placed, or whose Entry is
+  declined, arms none; what that fetch carried of the committed Keyring (KL-15) and
+  the kept parcels it found not held (PK-21) is said in the work answer's own
+  `findings`, as a read ahead's is, and a declined Entry's refusal keeps its
+  one shape, carrying none of it. The explorer reads ahead
   for the first pages of the folder its reader is about to read on into, and
   for the cover of a folder its reader's sheet or its details pane is on
   where this device does not have it, so that walking past a folder fetches

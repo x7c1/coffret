@@ -422,6 +422,11 @@ mod account_tests;
 #[cfg(test)]
 mod catalog_refusal_tests;
 
+// The cases over what an open found of the Keyring, met by each write run:
+// one case each, since each run drops it on its own (spec: KL-15).
+#[cfg(test)]
+mod found_opening_tests;
+
 // What a shell over this crate needs to name and would otherwise have to reach
 // past it for: the values these calls take and hand back. The Recovery Code is
 // what `create_library` produces, `MappingListing` is what `mappings` returns
