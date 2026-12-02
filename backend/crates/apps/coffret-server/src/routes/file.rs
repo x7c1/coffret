@@ -6,7 +6,8 @@ use axum::extract::{Query, State};
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use coffret_device::{
-    EntryFetch, EntryPath, EntryState, Error, FetchError, LocalFile, OpenLibrary, Redacted,
+    EntryFetch, EntryFetchOutcome, EntryPath, EntryState, Error, FetchError, LocalFile,
+    OpenLibrary, Redacted,
 };
 use futures_util::{stream, TryStreamExt};
 use serde::Deserialize;
@@ -223,50 +224,7 @@ async fn answer(
         })
     })
     .await??;
-    match fetched.fetch {
-        // This device did not have the file and does now, which says something
-        // about the folder around it: whoever opened this one is going to open
-        // its neighbours. So the rest of the folder is brought over in the
-        // background from here, because fetching is implicit and there is no
-        // button that asks for it. A fetch having been necessary is one way
-        // the folder shows it is not wholly here; a page that was here already
-        // in a folder that is not is the other (see `fill_unless_whole`).
-        //
-        // A file is what this answers with, so what the fetch read of the
-        // committed Keyring on the way, and the kept parcels it found not held
-        // and read again, go with the fill it arms: that fill never fetches
-        // this Entry again, and its line is where a person who only opens
-        // files hears of them (spec: KL-15, PK-21). A fetch another caller had
-        // already made read nothing, and has nothing to carry.
-        //
-        // A read ahead arms nothing, so no fill's line is there to say what
-        // its fetch found: the work answer says it in its own findings
-        // instead, where it is said whether or not a fill ever follows
-        // (spec: LA-33).
-        EntryFetch::Placed if arms => fill_folder(
-            Arc::clone(&state),
-            Folder::holding(&path),
-            fetched.short,
-            fetched.unheld,
-        ),
-        EntryFetch::Placed => state.read_findings.hear(fetched.short, fetched.unheld),
-        EntryFetch::AlreadyPresent => {}
-        // A declined Entry arms nothing, and what its fetch read of the Keyring
-        // stays in the line the run wrote to the log. Only a locked one read it
-        // at all — the others are declined before the set is reached — and the
-        // person is told it is locked, which is already that something of the
-        // Library is gone. The set stays short until a run that writes
-        // examines and repairs it (spec: KL-13), so the next file opened that
-        // is placed meets it again and says it in the explorer; carrying it
-        // here as well would take a second shape of refusal for a case that
-        // only delays the news.
-        EntryFetch::Surfaced(surfaced) => return Err(ApiError::declined(&surfaced)),
-        // A reader's request is never cancelled: it is asked through `fetch`,
-        // which hands the run nothing that could stop it (spec: PK-21).
-        EntryFetch::Cancelled => {
-            unreachable!("a file request's fetch is asked with no cancellation")
-        }
-    }
+    answered_by(&state, &path, arms, fetched)?;
     // Both answers that reach here say the file was on this device a moment ago:
     // one was just renamed onto its name, and the other was opened to be
     // answered at all. So nothing there is left for this to be a verdict about,
@@ -281,6 +239,66 @@ async fn answer(
         ))
     })?;
     Ok(served(&path, file, "fetched"))
+}
+
+/// What a fetch the file route asked for came to, short of the file itself:
+/// a fill armed, findings heard, or the refusal of a declined Entry.
+fn answered_by(
+    state: &Arc<ServerState>,
+    path: &EntryPath,
+    arms: bool,
+    fetched: EntryFetchOutcome,
+) -> Result<(), ApiError> {
+    match fetched.fetch {
+        // This device did not have the file and does now, which says something
+        // about the folder around it: whoever opened this one is going to open
+        // its neighbours. So the rest of the folder is brought over in the
+        // background from here, because fetching is implicit and there is no
+        // button that asks for it. A fetch having been necessary is one way
+        // the folder shows it is not wholly here; a page that was here already
+        // in a folder that is not is the other (see `fill_unless_whole`).
+        //
+        // A file is what this answers with, so what the fetch read of the
+        // committed Keyring on the way, and the kept parcels it found not held
+        // and read again, go with the fill it arms: that fill never fetches
+        // this Entry again, and its line is where a person who only opens
+        // files hears of them (spec: KL-15, PK-21).
+        //
+        // A read ahead arms nothing, so no fill's line is there to say what
+        // its fetch found: the work answer says it in its own findings
+        // instead, where it is said whether or not a fill ever follows
+        // (spec: LA-33).
+        EntryFetch::Placed if arms => fill_folder(
+            Arc::clone(state),
+            Folder::holding(path),
+            fetched.short,
+            fetched.unheld,
+        ),
+        EntryFetch::Placed => state.read_findings.hear(fetched.short, fetched.unheld),
+        // The file was placed by the time the fetch looked, and nothing is
+        // armed. Where another caller's fetch placed it while this one waited
+        // its turn, nothing was read and nothing is carried. Where the run
+        // itself found it placed, what it carries of the Keyring — the open's
+        // finding among it, where this is the first fetch since the open
+        // (spec: KL-15) — is said in the work answer's findings, as a read
+        // ahead's is (spec: LA-33): taken by this run, it would be said by
+        // nobody else.
+        EntryFetch::AlreadyPresent => state.read_findings.hear(fetched.short, fetched.unheld),
+        // A declined Entry arms nothing, and its refusal keeps the one shape
+        // every declined Entry is answered with, saying only why it was
+        // declined. What its fetch carries of the Keyring is said in the work
+        // answer's findings, as for a file already present.
+        EntryFetch::Surfaced(surfaced) => {
+            state.read_findings.hear(fetched.short, fetched.unheld);
+            return Err(ApiError::declined(&surfaced));
+        }
+        // A reader's request is never cancelled: it is asked through `fetch`,
+        // which hands the run nothing that could stop it (spec: PK-21).
+        EntryFetch::Cancelled => {
+            unreachable!("a file request's fetch is asked with no cancellation")
+        }
+    }
+    Ok(())
 }
 
 /// Arms the fill of the folder holding `path` where some Entry in it is not on
@@ -478,9 +496,12 @@ mod tests {
     use std::io;
     use std::sync::Arc;
 
+    use axum::response::IntoResponse;
+    use coffret_device::Surfaced;
     use coffret_local_fs::UnixFs;
     use coffret_logging::testing::CapturedLogs;
-    use coffret_model::{LibraryId, MasterKey, MasterKeyEpoch};
+    use coffret_model::{Generation, LibraryId, MasterKey, MasterKeyEpoch};
+    use coffret_usecase::commit::ShortKeyring;
     use coffret_usecase::{
         InMemoryIndex, InMemoryStore, LibraryKeys, LocalIoError, LocalOperation,
     };
@@ -543,6 +564,74 @@ mod tests {
             row_outlived_its_entry(&refusal),
             "expected the branch that goes on to read the file to take this, got {refusal:?}",
         );
+    }
+
+    /// What an open that found the set short leaves waiting: a set of three,
+    /// one position of it established as lost (spec: KL-15).
+    fn short() -> ShortKeyring {
+        ShortKeyring::new(Generation::FIRST, 3, 1, 0)
+    }
+
+    /// The reasons of what the work answer's own findings hold.
+    fn heard(state: &ServerState) -> Vec<&'static str> {
+        state
+            .read_findings
+            .listed()
+            .into_iter()
+            .map(|found| found.finding.reason)
+            .collect()
+    }
+
+    // KL-15, LA-33: a fetch that finds the file already placed, where it is
+    // the first since the open, has taken the open's finding; the work
+    // answer says it rather than nobody.
+    #[test]
+    fn what_an_already_present_fetch_carries_is_said() {
+        let state = Arc::new(ServerState::new(None, library_over_an_empty_catalog()));
+        let fetched = EntryFetchOutcome {
+            short: Some(short()),
+            ..EntryFetchOutcome::of(EntryFetch::AlreadyPresent)
+        };
+
+        assert!(
+            answered_by(&state, &entry_path("albums/spring.jpg"), true, fetched).is_ok(),
+            "a file already here is answered",
+        );
+        assert_eq!(heard(&state), ["keyring_degraded"]);
+    }
+
+    // KL-15, LA-33: a declined Entry is refused as every declined Entry is,
+    // and what its fetch carried of the Keyring is said in the work answer.
+    #[tokio::test]
+    async fn what_a_declined_fetch_carries_is_said_beside_the_refusal() {
+        let state = Arc::new(ServerState::new(None, library_over_an_empty_catalog()));
+        let surfaced = Surfaced::LocallyChanged {
+            path: entry_path("albums/spring.jpg"),
+        };
+        let fetched = EntryFetchOutcome {
+            short: Some(short()),
+            ..EntryFetchOutcome::of(EntryFetch::Surfaced(surfaced.clone()))
+        };
+
+        let Err(refusal) = answered_by(&state, &entry_path("albums/spring.jpg"), true, fetched)
+        else {
+            panic!("a declined Entry is refused");
+        };
+        assert_eq!(heard(&state), ["keyring_degraded"]);
+
+        // The one refusal a declined Entry is answered with, and nothing of
+        // the Keyring in it.
+        let (refused, expected) = (
+            refusal.into_response(),
+            ApiError::declined(&surfaced).into_response(),
+        );
+        assert_eq!(refused.status(), expected.status());
+        let body = |answer: Response| async move {
+            axum::body::to_bytes(answer.into_body(), usize::MAX)
+                .await
+                .expect("a refusal's body reads whole")
+        };
+        assert_eq!(body(refused).await, body(expected).await);
     }
 
     // A name is anything EP-2 does not exclude, and EP-2 excludes neither a line
