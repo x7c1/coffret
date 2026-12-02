@@ -35,18 +35,9 @@ const URL_PARTS: &[&str] = &[ENTRY_PATH, "page.jpg", "/api/broken", "path=", "%2
 /// A Library name no event may hold.
 const LIBRARY_NAME: &str = "AUDIT_PRIVATE_LIBRARY";
 
-/// A port that was free a moment ago and that nothing listens on now.
-async fn nobody() -> Upstream {
-    let mut upstream = Upstream::start().await;
-    upstream.address = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a loopback port is free");
-    upstream
-}
-
 #[tokio::test]
 async fn a_request_that_cannot_be_sent_leaves_no_part_of_its_url_in_the_event() {
-    let host = Harness::in_front_of(nobody().await).await;
+    let host = Harness::in_front_of(Upstream::nobody()).await;
     let token = host.token().await;
     let logs = CapturedLogs::capture_target(TARGET);
 
