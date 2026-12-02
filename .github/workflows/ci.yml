@@ -107,8 +107,9 @@ jobs:
   # workspace — it answers from Cargo.lock and a fetched advisory database — and
   # so has no reason to queue behind something that does. It is also the one job
   # here that can turn red with this repository unchanged, when an advisory is
-  # published against something already in the tree, and that deserves to be
-  # legible as itself rather than as "the backend job failed".
+  # published against something already in the tree or an ignored one's review
+  # date passes, and that deserves to be legible as itself rather than as "the
+  # backend job failed".
   #
   # A job that runs is not yet a job that blocks: a new one stops a merge only
   # once it is listed in this repository's required checks, which is a setting
@@ -155,9 +156,12 @@ jobs:
       # `--locked` because this job answers from Cargo.lock without compiling
       # anything: without it, a lockfile a manifest edit has outgrown is
       # rewritten in passing, and the tree that gets checked is not the one
-      # under review. `make deny` runs the same command.
+      # under review. The script runs that command, and also fails when an
+      # ignored advisory in backend/deny.toml is past its `review-by` date or
+      # has none, or (through deny.toml's `unused-ignored-advisory`) matches
+      # nothing in the tree. `make deny` runs the same script.
       - name: Advisories, bans, licenses and sources
-        run: cargo deny --locked check
+        run: ../scripts/dependency-exemptions.sh deny
 
   frontend:
     # See `backend`: a draft release PR is not judged.
@@ -216,13 +220,17 @@ jobs:
       #
       # This is the one step in the job that can turn red with this repository
       # unchanged, when an advisory is published against something already in
-      # the lockfile. It runs last so that such a day still says whether the
-      # frontend builds, typechecks, tests and lints. Without
-      # `--ignore-registry-errors`: a registry that cannot be asked is a run that
-      # did not check, and passing it would be the silence this step exists to
-      # remove. `make audit` runs the same command.
+      # the lockfile, or an exemption's review date passes. It runs last so that
+      # such a day still says whether the frontend builds, typechecks, tests and
+      # lints. Without `--ignore-registry-errors`: a registry that cannot be
+      # asked is a run that did not check, and passing it would be the silence
+      # this step exists to remove. The script runs `pnpm audit`, and also
+      # fails when an exemption in frontend/pnpm-workspace.yaml is past its
+      # `review-by` date or has none, or names an advisory the lockfile no
+      # longer has (which pnpm passes over in silence). `make audit` runs the
+      # same script.
       - name: Audit
-        run: pnpm audit
+        run: ../scripts/dependency-exemptions.sh audit
 
   # The checks `make check` runs on how the spec is cited rather than on the
   # code: a rule is cited with the `spec:` prefix outside the register, every

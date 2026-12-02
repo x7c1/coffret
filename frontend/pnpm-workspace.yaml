@@ -19,9 +19,12 @@ allowBuilds:
 # path and the mode it would need (say, "needs Vitest's UI server listening")
 # and why that does not hold here. Every exemption also carries a line
 # `review-by: YYYY-MM-DD`, 15 days after the day it was exempted or last
-# reviewed; once that date passes, it is reviewed: the dependency is upgraded
-# and the entry dropped, or the path and reason are re-checked and the date
-# moved 15 days on.
+# reviewed; once that date passes, `make audit` and that step fail
+# (scripts/dependency-exemptions.sh) until it is reviewed: the dependency is
+# upgraded and the entry dropped, or the path and reason are re-checked and the
+# date moved 15 days on. An id the lockfile no longer has an advisory for fails
+# them too, naming the entry to remove, so that it cannot stay behind and hide
+# the same advisory should it come back through another path.
 auditConfig:
   ignoreGhsas:
     # minimatch < 11.0.1, globparts amplification (a pattern crafted to blow up
