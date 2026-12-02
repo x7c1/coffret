@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::net::{SocketAddr, TcpListener as StdListener};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,6 +17,7 @@ use axum::Router;
 use coffret_explorer_dev::{host, LaunchKeeper, Settings, Tick, LAUNCH_FILE, REFRESH_AFTER};
 use coffret_explorer_host::launch_file::LaunchDir;
 use coffret_explorer_host::KeyFile;
+use rustix::net;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
@@ -101,6 +103,56 @@ async fn text(response: Response) -> String {
 /// keeper asks of one.
 fn answering() -> StdListener {
     StdListener::bind("127.0.0.1:0").unwrap()
+}
+
+/// A loopback port held by a socket bound to it and never put to listen:
+/// nothing answers on it, and since the socket never set `SO_REUSEADDR`, no
+/// other socket binds it while this lives, nor is it handed out as the free
+/// port another case's listener asks for. A port read from a listener that
+/// was then dropped is free again, and a case running beside this one could
+/// start a server on it, which the keeper would take for this case's server.
+///
+/// Checked on Linux, where CI runs these cases: a connection to the port is
+/// refused, and a second bind to it fails with `EADDRINUSE` whether or not
+/// that socket sets `SO_REUSEADDR`. Not checked on macOS: a BSD kernel may
+/// answer a connection to a socket bound and not listening with a reset or
+/// with nothing at all, but either way the connection is not taken, and the
+/// keeper's probe gives up after its own short timeout, so the keeper sees the
+/// server gone as it does on Linux.
+/// Whether macOS also refuses a second bind to the port is not known either.
+struct HeldPort(OwnedFd);
+
+impl HeldPort {
+    /// A port the kernel picks.
+    fn new() -> Self {
+        Self::at("127.0.0.1:0".parse().unwrap())
+    }
+
+    /// Stops `server` and binds its port again. A listening socket cannot stop
+    /// listening and keep its port, so the port is free between the drop and
+    /// the bind; that is the only moment it is.
+    fn after(server: StdListener) -> Self {
+        let address = server.local_addr().unwrap();
+        drop(server);
+        Self::at(address)
+    }
+
+    fn at(address: SocketAddr) -> Self {
+        let socket = net::socket(net::AddressFamily::INET, net::SocketType::STREAM, None).unwrap();
+        net::bind(&socket, &address).unwrap();
+        Self(socket)
+    }
+
+    fn address(&self) -> SocketAddr {
+        SocketAddr::try_from(net::getsockname(&self.0).unwrap()).unwrap()
+    }
+
+    /// A server of the next run on the same port, which nothing could take in
+    /// between.
+    fn listen(self) -> StdListener {
+        net::listen(&self.0, 128).unwrap();
+        StdListener::from(self.0)
+    }
 }
 
 /// The ticket the launch file at `path` refreshes to.
@@ -263,7 +315,7 @@ fn no_launch_file_stands_while_the_server_is_gone() {
     assert!(path.exists());
 
     // The server goes, and the host fails closed when it finds it gone.
-    drop(server);
+    let gone = HeldPort::after(server);
     keeper.credentials().retire();
     assert_eq!(keeper.tick(now).unwrap(), Tick::Withdrawn);
     assert!(!path.exists());
@@ -272,7 +324,7 @@ fn no_launch_file_stands_while_the_server_is_gone() {
 
     // Its next run publishes another key, and binds the same port.
     checkout.publish("the-next-run's-key");
-    let _server = StdListener::bind(address).unwrap();
+    let _server = gone.listen();
     assert_eq!(keeper.tick(now).unwrap(), Tick::ServerChanged(path.clone()));
     assert!(path.exists());
 
@@ -286,8 +338,9 @@ fn no_launch_file_stands_while_the_server_is_gone() {
 #[test]
 fn a_key_left_by_a_stopped_server_opens_nothing() {
     let checkout = Checkout::new();
-    // A port nothing holds: the listener is dropped as soon as it is bound.
-    let address = answering().local_addr().unwrap();
+    // A port nothing listens on yet, and that no other case can take.
+    let port = HeldPort::new();
+    let address = port.address();
     let mut keeper = keeper(&checkout, address);
     let path = keeper.path();
     let now = Instant::now();
@@ -297,7 +350,7 @@ fn a_key_left_by_a_stopped_server_opens_nothing() {
 
     // The server starts, publishing another key and binding the port.
     checkout.publish("the-next-run's-key");
-    let _server = StdListener::bind(address).unwrap();
+    let _server = port.listen();
     assert_eq!(keeper.tick(now).unwrap(), Tick::Opened(path.clone()));
     assert!(path.exists());
 }
