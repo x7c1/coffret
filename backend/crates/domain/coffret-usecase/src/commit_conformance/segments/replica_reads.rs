@@ -20,6 +20,7 @@ use crate::commit_conformance::hashless_store::HashlessStore;
 use crate::commit_conformance::library::{added, replica_name, Library};
 use crate::error_chains::every_link;
 use crate::object_store::ObjectStore;
+use crate::suite_calls::patiently;
 
 use super::{adding, commit_each, unmerged};
 
@@ -157,10 +158,11 @@ pub async fn every_replica_is_read_where_the_store_reports_no_digest(fixture: &C
 /// holds, as every provider this build reads does but a store wrapped to say
 /// nothing.
 async fn reports_digests(store: &dyn ObjectStore) -> bool {
-    let page = store
-        .list_by_prefix(ControlObjectName::KEYRING_REPLICA_NAME_PREFIX, None)
-        .await
-        .expect("listing the replicas must succeed");
+    let page = patiently("list", || {
+        store.list_by_prefix(ControlObjectName::KEYRING_REPLICA_NAME_PREFIX, None)
+    })
+    .await
+    .expect("listing the replicas must succeed");
     page.objects.iter().any(|object| object.hash.is_some())
 }
 
@@ -179,8 +181,7 @@ async fn reseal_replica(store: &dyn ObjectStore, segment: &KeyringCommitment, in
     .unwrap_or_else(|error| panic!("{spelling:?} must open: {}", every_link(&error)));
     let table = decode_keyring(&decoded.payload).expect("a valid replica decodes");
     for object in library.copies(&name) {
-        store
-            .trash(object)
+        patiently("trash", || store.trash(object))
             .await
             .expect("removing the replica must succeed");
     }
@@ -192,8 +193,9 @@ async fn reseal_replica(store: &dyn ObjectStore, segment: &KeyringCommitment, in
         &payload,
     ))
     .expect("sealing a replica must succeed");
-    store
-        .put(&spelling, ByteStream::from(object.bytes().to_vec()))
-        .await
-        .expect("storing the resealed replica must succeed");
+    patiently("put", || {
+        store.put(&spelling, ByteStream::from(object.bytes().to_vec()))
+    })
+    .await
+    .expect("storing the resealed replica must succeed");
 }

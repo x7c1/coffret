@@ -5,6 +5,7 @@ use crate::conformance::listing_walk::ListingWalk;
 use crate::conformance::store_under_test::StoreUnderTest;
 use crate::error::Error;
 use crate::object_store::ObjectStore;
+use crate::suite_calls::patiently;
 
 /// Trashing takes an object out of the listing and leaves its neighbours alone.
 pub async fn trash_hides_an_object_from_list(fixture: &StoreUnderTest) {
@@ -86,8 +87,7 @@ pub async fn purge_is_idempotent(fixture: &StoreUnderTest) {
 
 /// Stores an object whose bytes are its own name, and hands back its reference.
 async fn put_object(store: &dyn ObjectStore, name: &str) -> ObjectRef {
-    store
-        .put(name, ByteStream::from(name.as_bytes()))
+    patiently("put", || store.put(name, ByteStream::from(name.as_bytes())))
         .await
         .expect("putting an object must succeed")
         .object_ref
@@ -102,8 +102,7 @@ async fn assert_gone(store: &dyn ObjectStore, object: &ObjectRef) {
         walk.names()
     );
 
-    let error = store
-        .get(object, None)
+    let error = patiently("get", || store.get(object, None))
         .await
         .expect_err("a purged object must not be readable");
 
