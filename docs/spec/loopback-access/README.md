@@ -13,8 +13,8 @@ attached, the one authority it answers to, the **browser token** it admits a
 browser by, and the one-time **launch ticket** a browser exchanges for that
 token.
 
-LA-1 to LA-12, with LA-30 and LA-31 for the move of files and folders and
-LA-46 for the preview of a deletion, are
+LA-1 to LA-12, with LA-30 and LA-31 for the move of files and folders,
+LA-46 for the preview of a deletion and LA-49 for that of a freeze, are
 the contract of the server itself, LA-13 to LA-21 the
 contract of the explorer host, LA-22 to LA-25 that of the desktop app's
 **Passphrase door**: a listener of the app's own that serves the page a
@@ -338,6 +338,53 @@ Concept background: [Library](../../concepts/library/),
   still pending as a `409 conflict` saying a move of them is under way
   (LA-31); and a selection under which the Library holds no current Entry as
   `404`. *(Form: test)*
+- **LA-49.** A freeze's preview (`GET /api/freeze`) names its folder by
+  `path`, as the freeze (`POST /api/freeze`) does, and counts what that freeze
+  would pack, with the freeze's own scan of the files under the folder at
+  every depth and the same selection: where runs or drops are still kept for
+  the folder, only the files they were asked to pack (PK-17). It counts out of
+  this device's catalog as it stands and changes nothing in the Library or on
+  the device, arming nothing: it catches nothing up, reads no file's content,
+  and asks Storage nothing, so it answers while Storage cannot be reached. It
+  answers:
+  - `folder` — the folder, as the freeze would name it;
+  - `files` and `bytes` — how many files the freeze would pack, and the bytes
+    they come to on this device;
+  - `in_pack` — how many files under the folder a Pack already holds and
+    that have not moved on this device since it last saw them, which the
+    freeze leaves alone (PK-1, PK-2), and `changed_in_pack`, how many
+    Pack-held files under the folder have moved since then, which it leaves
+    to `update` (PK-14); a file is counted in one of the two, not both;
+  - `not_here` — how many Entries under the folder this device has no file of
+    its own for (EP-10);
+  - `receiving` — how many paths under the folder a drop still being
+    received, or one cut off part way, has reserved, which no freeze selects
+    until that drop has finished receiving (PK-17), and which are counted
+    nowhere else;
+  - `system_files` and `system_folders` — how many files an operating system
+    keeps the scan left out, and how many folders of that kind it left out
+    unentered (EP-17);
+  - `unavailable` — how many of the mappings the folder lies under this device
+    cannot reach right now, under which nothing is counted, not even as not
+    here (EP-12);
+  - `file_and_folder` — how many of the files it would pack would each make a
+    path both a file and a folder, and `in_the_way`, the first five of them in
+    Entry Path order, each its `path` and a `message` saying what it would make
+    both and what to rename. Where there is any, the freeze is refused whole
+    and packs none of `files` (EP-6); the preview names no other refusal;
+  - `after_current` — whether a freeze is running, so this one would wait its
+    turn, and `already_packing`, whether the freeze under way packs every
+    file this one would, or this folder waits its turn already, so the freeze
+    would arm no run of its own.
+
+  Where the folder and the catalog do not change between the two, the freeze
+  packs what its preview counted. A folder with nothing to pack is answered
+  with zero and the counts that say why, not refused. The preview is refused
+  exactly where the freeze is, before anything is counted: a `path` that is
+  not an Entry Path, and one absent or empty that names the Library root with
+  no selection kept for it, as `400 bad_path`; a locked Library as every keyed
+  route refuses it (DK-2); and a folder no mapping of this device reaches as
+  `409` with the reason `unmapped` (EP-9). *(Form: test)*
 
 ### The explorer host
 

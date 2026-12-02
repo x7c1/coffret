@@ -497,13 +497,13 @@ async fn packing_a_stopped_drop_again_packs_only_what_it_carried() {
     );
 }
 
-// PK-1, PK-2, EP-10, PK-17: the preview counts exactly what the freeze of the
-// same folder then packs, at every depth — and leaves out, in its three groups,
-// what the freeze leaves out. The folder holds every shape a scan tells apart:
-// one-file Entries (one of them changed here, which is still packed: PK-13), a
-// Pack whose pages this device has (one of them changed here), an Entry this
-// device does not have, a file on disk this device never placed, and a file
-// the Library has never seen, one folder down.
+// LA-49, PK-1, PK-2, EP-10, PK-17: the preview counts exactly what the freeze
+// of the same folder then packs, at every depth — and leaves out, in its three
+// groups, what the freeze leaves out. The folder holds every shape a scan tells
+// apart: one-file Entries (one of them changed here, which is still packed:
+// PK-13), a Pack whose pages this device has (one of them changed here), an
+// Entry this device does not have, a file on disk this device never placed,
+// and a file the Library has never seen, one folder down.
 #[tokio::test]
 async fn the_preview_counts_exactly_what_the_freeze_of_the_folder_packs() {
     let served = Served::library().await;
@@ -597,11 +597,11 @@ async fn the_preview_counts_exactly_what_the_freeze_of_the_folder_packs() {
     );
 }
 
-// EP-6: where a file the freeze would pack would make a path both a file and
-// a folder, the preview says so, naming the file and what to rename, and the
-// freeze then asked for anyway packs nothing and says the same in the Activity
-// panel. `scans/notes` is an Entry another device committed, and a file this
-// device has under a folder of that name would make it both.
+// LA-49, EP-6: where a file the freeze would pack would make a path both a
+// file and a folder, the preview says so, naming the file and what to rename,
+// and the freeze then asked for anyway packs nothing and says the same in the
+// Activity panel. `scans/notes` is an Entry another device committed, and a
+// file this device has under a folder of that name would make it both.
 #[tokio::test]
 async fn the_preview_names_what_would_refuse_the_freeze_and_the_run_refuses_it() {
     let served = Served::library().await;
@@ -706,7 +706,7 @@ async fn packing_a_refused_drop_again_takes_the_renamed_file_and_leaves_the_entr
     );
 }
 
-// The preview changes nothing: it reaches no Storage — so it answers with
+// LA-49: the preview changes nothing: it reaches no Storage — so it answers with
 // Storage gone — writes nothing on this device, and arms nothing.
 #[tokio::test]
 async fn the_preview_changes_nothing() {
@@ -732,9 +732,9 @@ async fn the_preview_changes_nothing() {
     assert_eq!(work["sync"], serde_json::Value::Null);
 }
 
-// A folder with nothing to pack is answered with zero and the reasons, rather
-// than refused: it is a folder a freeze could be asked for, and what it would
-// do is nothing.
+// LA-49: a folder with nothing to pack is answered with zero and the reasons,
+// rather than refused: it is a folder a freeze could be asked for, and what it
+// would do is nothing.
 #[tokio::test]
 async fn a_folder_already_in_packs_previews_nothing_to_pack_and_says_why() {
     let served = Served::library().await;
@@ -757,8 +757,8 @@ async fn a_folder_already_in_packs_previews_nothing_to_pack_and_says_why() {
     );
 }
 
-// While a freeze is running, the preview says the one asked for would wait its
-// turn — what the `POST` does with it.
+// LA-49: while a freeze is running, the preview says the one asked for would
+// wait its turn — what the `POST` does with it.
 #[tokio::test]
 async fn the_preview_says_a_freeze_would_wait_for_the_one_running() {
     let served = Served::library().await;
@@ -782,9 +782,9 @@ async fn the_preview_says_a_freeze_would_wait_for_the_one_running() {
     assert_eq!(preview["already_packing"], false);
 }
 
-// And the folder being packed, or already waiting its turn, is said to be so
-// rather than promised a run after the current one: the `POST` arms nothing
-// more for it.
+// LA-49: and the folder being packed, or already waiting its turn, is said to
+// be so rather than promised a run after the current one: the `POST` arms
+// nothing more for it.
 #[tokio::test]
 async fn the_preview_says_a_folder_running_or_waiting_is_being_packed_already() {
     let served = Served::library().await;
@@ -819,8 +819,8 @@ async fn the_preview_says_a_folder_running_or_waiting_is_being_packed_already() 
     );
 }
 
-// The preview is refused where the freeze is (spec: EP-9, PK-17), because a
-// count of what a refused call would pack is a count of nothing.
+// LA-49: the preview is refused where the freeze is (spec: EP-9, PK-17),
+// because a count of what a refused call would pack is a count of nothing.
 #[tokio::test]
 async fn the_preview_is_refused_where_the_freeze_is() {
     let unmapped = Served::mapping_only("albums").await;
