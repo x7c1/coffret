@@ -152,8 +152,9 @@ Concept background: [Keyring](../../concepts/keyring/),
     an earlier read under the same live segments does not read the
     Keyring again, and carries the finding that earlier read made. A finding
     that the set was short is kept only until this process next catches up
-    or runs a write (sync, freeze, delete); either one forgets it, so the
-    next run reads the set again and reports only what that read finds.
+    or runs a write (sync, rename, freeze, delete, repack); either one forgets
+    it, so the next run reads the set again and reports only what that read
+    finds.
   - A catch-up a device makes as a step of another flow rather than as a run of
     its own — the one a join ends with, or the one an open makes to read the
     Library's name from a catalog that holds none — keeps the entries it read
