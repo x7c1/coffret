@@ -85,6 +85,39 @@ pub struct FreezeRun {
 }
 
 impl FreezeRun {
+    /// Whether the run finished having packed nothing because a file it
+    /// selected would make a path both a file and a folder (spec: EP-6, PK-17).
+    ///
+    /// A freeze is refused whole, so a finding of that kind on a finished run
+    /// says the whole selection is still to pack: once the name is changed,
+    /// asking for that selection again is what carries it in.
+    pub fn refused(&self) -> bool {
+        matches!(self.status, FreezeStatus::Done)
+            && self
+                .findings
+                .iter()
+                .any(|finding| finding.surfaced == Some("FileAndFolder"))
+    }
+
+    /// Whether this run asked for every file `earlier` asked for: the same
+    /// folder, and a selection holding the other's, or none at all.
+    pub fn covers(&self, earlier: &FreezeRun) -> bool {
+        self.asked().covers(&earlier.asked())
+    }
+
+    /// What the run was asked to pack, as a book a second attempt asks for
+    /// again: its folder and its selection, without the adds that carried it,
+    /// which ended with it.
+    pub(super) fn asked(&self) -> Book {
+        Book {
+            folder: self.folder.clone(),
+            only: self.only.clone(),
+            adds: Default::default(),
+            requested: true,
+            withdrawn: false,
+        }
+    }
+
     /// A freeze that has been armed and has packed nothing yet.
     pub(crate) fn starting(book: Book) -> Self {
         Self {

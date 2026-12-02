@@ -128,6 +128,13 @@ impl Freezes {
         self.progress.borrow().again(folder)
     }
 
+    /// Whether what packing `folder` again asks for holds a run refused whole
+    /// because a file and a folder shared a path (spec: EP-6). See
+    /// `Progress::refused`.
+    pub fn refused(&self, folder: &Folder) -> bool {
+        self.progress.borrow().refused(folder)
+    }
+
     /// The next book to pack, or nothing — in which case the worker is done
     /// and stops. See [`Progress::take_next`].
     pub(super) fn take_next(&self) -> Option<Book> {

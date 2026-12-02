@@ -1,9 +1,10 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use coffret_device::FreezePreview;
+use coffret_device::{EntryPath, FreezePreview, OpenLibrary};
 use serde::Serialize;
 
 use crate::api_error::ApiError;
@@ -33,6 +34,13 @@ use super::work::WorkDto;
 /// Where nothing is kept it is the whole folder — and that is the one shape the
 /// Library root cannot take, since a freeze narrowed to nothing would pack the
 /// whole Library.
+///
+/// A drop's freeze refused whole because a file it selected would make a path
+/// both a file and a folder (spec: EP-6) is asked for again the same way, by
+/// its kept selection — together with the files under the folder that this
+/// device has and no Entry stands at, outside any other drop's reservation,
+/// since the file its line asks to rename stands at a path the selection never
+/// named (see [`held_nowhere`]).
 ///
 /// It takes the folder as `?path=`, the spelling every route here names a place
 /// in the Library with, for the reason
@@ -111,16 +119,78 @@ async fn armable(state: &ServerState, query: PathQuery) -> Result<Book, ApiError
     // parameter left out would pack the whole Library — the command line's own
     // run, arrived at by omission, and one no drop can ask for. A device that
     // maps the Library root has nothing else standing between the two.
-    let book = state.freezes.again(Folder::named(query.folder()?));
+    let mut book = state.freezes.again(Folder::named(query.folder()?));
     if book.is_whole_library() {
         return Err(ApiError::bad_path(
             "it names no folder, and a freeze is of one folder rather than of the whole Library",
         ));
     }
-    if !state.unlocked()?.mapped(book.folder.listed()).await? {
+    let library = state.unlocked()?;
+    if !library.mapped(book.folder.listed()).await? {
         return Err(ApiError::no_folder_here());
     }
+    // The renamed file of a refused run (spec: EP-6) is among the files that
+    // no Entry stands at yet; a one-file Entry of the folder is not, and no
+    // drop asked to have it packed (spec: PK-17).
+    if state.freezes.refused(&book.folder) {
+        if let Some(only) = book.only.as_mut() {
+            let beside = held_nowhere(&library, book.folder.listed(), only).await?;
+            only.extend(beside);
+        }
+    }
     Ok(book)
+}
+
+/// The files under `folder` that this device has and no Entry stands at, as
+/// a retry of a refused freeze takes in beside its `selected` paths.
+///
+/// Read one folder at a time, as the listing reads them (see
+/// [`added_locally`](OpenLibrary::added_locally)), and not the whole subtree:
+/// the folder itself, every folder under it holding a selected path, and every
+/// folder found there that the Library does not have, all of whose files are
+/// ones no Entry stands at. A renamed file stands where the file it was did, so
+/// it is in one of them. A file another drop's reservation names is left to
+/// that drop, whose own freeze packs it with the rest of its book.
+async fn held_nowhere(
+    library: &OpenLibrary,
+    folder: Option<&EntryPath>,
+    selected: &BTreeSet<EntryPath>,
+) -> Result<BTreeSet<EntryPath>, ApiError> {
+    let reserved = library.reserved_paths().await?;
+    let within = |path: &EntryPath| folder.is_none_or(|folder| path.is_under(folder));
+    let mut to_read: Vec<Option<EntryPath>> = vec![folder.cloned()];
+    for path in selected {
+        let mut up = path.parent();
+        while let Some(dir) = up.filter(|dir| within(dir) && Some(dir) != folder) {
+            up = dir.parent();
+            to_read.push(Some(dir));
+        }
+    }
+    let mut read = BTreeSet::new();
+    let mut found = BTreeSet::new();
+    while let Some(dir) = to_read.pop() {
+        if !read.insert(dir.clone()) {
+            continue;
+        }
+        let added = library.added_locally(dir.as_ref()).await?;
+        found.extend(
+            added
+                .files
+                .into_iter()
+                .map(|file| file.path)
+                .filter(|path| selected.contains(path) || !reserved.contains(path)),
+        );
+        for name in added.folders {
+            match EntryPath::parse(name) {
+                Ok(name) => to_read.push(Some(match &dir {
+                    Some(dir) => dir.below(&name),
+                    None => name,
+                })),
+                Err(error) => tracing::debug!(%error, "a folder on disk names no Entry Path"),
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// What a freeze of one folder would pack, as the explorer asks before it
