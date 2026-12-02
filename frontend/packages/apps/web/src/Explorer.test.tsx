@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -582,7 +582,9 @@ it.each([
 
   expect(await screen.findByText(shown)).toBeTruthy();
   expect(heldToken()).toBeNull();
-  expect(desktop.sessionEnded).toHaveBeenCalled();
+  // The app is told from an effect that runs after the render that shows the
+  // text, so the call is waited for rather than expected on that render.
+  await waitFor(() => expect(desktop.sessionEnded).toHaveBeenCalledTimes(1));
   expect(desktop.listening()).toBe(0);
 });
 
@@ -601,7 +603,9 @@ it('tells the desktop app when its session ends, or never came', async () => {
     await getLibrary().catch(() => undefined);
   });
   expect(await screen.findByText(ENDED)).toBeTruthy();
-  expect(desktop.sessionEnded).toHaveBeenCalledTimes(1);
+  // The app is told from an effect that runs after the render that shows the
+  // text, so the call is waited for rather than expected on that render.
+  await waitFor(() => expect(desktop.sessionEnded).toHaveBeenCalledTimes(1));
   cleanup();
 
   const never = desktopWindow();
@@ -614,7 +618,7 @@ it('tells the desktop app when its session ends, or never came', async () => {
     />,
   );
   expect(await screen.findByText(NO_SESSION)).toBeTruthy();
-  expect(never.sessionEnded).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(never.sessionEnded).toHaveBeenCalledTimes(1));
 });
 
 // No string the page shows calls the explorer a tab: it is a window in the
