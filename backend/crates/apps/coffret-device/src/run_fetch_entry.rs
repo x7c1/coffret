@@ -108,6 +108,7 @@ impl OpenLibrary {
             catalog = if memory.is_some() { "as it stands" } else { "caught up" },
             "fetching one Entry"
         );
+        let heard = self.found_opening.heard_by(publication);
         let request = FetchEntryRequest::new(
             self.store.as_ref(),
             self.index.as_ref(),
@@ -120,15 +121,16 @@ impl OpenLibrary {
         )
         .watched_by(progress)
         .cancelled_by(cancellation)
-        .heard_by(publication);
+        .heard_by(&heard);
         let request = match memory {
             Some(memory) => request.remembering(memory),
             None => request,
         };
         let mut outcome = fetch_entry(request).await?;
-        // Read-only, as a folder fetch is: what the open found is said here
+        // Read-only, as a folder fetch is: what the open found is said here,
+        // with the Entry's answer where it is published before the run ends
         // (spec: KL-15).
-        outcome.short = self.found_opening.said_with(outcome.short);
+        outcome.short = heard.said_with(outcome.short);
         Ok(outcome)
     }
 }

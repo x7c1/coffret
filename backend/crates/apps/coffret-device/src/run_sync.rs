@@ -80,6 +80,10 @@ impl OpenLibrary {
         )
         .await;
         self.fetch_memory.forget_key_table();
+        // A write run examines the committed Keyring and repairs it, so what
+        // the open found of the set may be repaired by now; the reads after
+        // this one read it afresh and say what they find (spec: KL-15).
+        let _superseded = self.found_opening.take();
         Ok(outcome?)
     }
 }
