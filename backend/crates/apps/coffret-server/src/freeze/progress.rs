@@ -59,6 +59,17 @@ pub(super) struct Progress {
     /// overwritten the moment the queue is taken up — see
     /// [`displace`](Self::displace).
     displaced: Vec<Displaced<FreezeRun>>,
+    /// The books of runs refused whole because a file they selected would make
+    /// a path both a file and a folder (spec: EP-6), that a later run took the
+    /// record from without asking for every file they did.
+    ///
+    /// Kept for [`again`](Self::again) alone, and never joined into a later
+    /// arming as [`kept`](Self::kept) books are: a drop into the same folder
+    /// that took the refused selection in would meet the same refusal until
+    /// the name is changed, and be refused whole for a file it never carried.
+    /// A book leaves this list once a run is armed that asks for every file it
+    /// asked for — its second attempt, or one that covers it.
+    refused: Vec<Book>,
     /// How many runs this flow has taken up since the process started.
     ///
     /// What a screen tells one book's account of itself from the next's. It is
@@ -115,6 +126,7 @@ impl Progress {
         }
         self.discarded.retain(|kept| kept.folder != folder);
         self.displaced.retain(|kept| kept.run.folder != folder);
+        self.refused.retain(|kept| !book.covers(kept));
         // Not into a run asked to stop: that run packs nothing, and what a
         // person asks for after pressing Stop is a request of its own.
         if joins_running && self.is_pending(&book) && !self.is_stopping() {
@@ -152,6 +164,7 @@ impl Progress {
             // Numbered as the run it is about to become: nothing is running, so
             // the next `take_next` takes this very folder and counts it.
             self.displace(&folder);
+            self.keep_refused(&book);
             self.on_record = Some(self.announce(self.runs + 1, book.clone()));
         }
         self.waiting.push_back(book);
@@ -168,8 +181,55 @@ impl Progress {
     /// (spec: PK-17). Where nothing is kept — a process started since, say —
     /// there is no selection to ask with, and it is the whole folder, as a
     /// retry always was.
+    ///
+    /// A run refused whole because a file and a folder shared a path
+    /// (spec: EP-6) is asked for again the same way, by its own selection, so a
+    /// one-file Entry the folder also holds is not drawn into it either. The
+    /// file its line asks to rename is then at a path the selection no longer
+    /// names: the route that arms the retry adds the folder's files that no
+    /// Entry stands at yet, the renamed file among them.
     pub(super) fn again(&self, folder: Folder) -> Book {
-        self.kept(&folder).unwrap_or_else(|| Book::whole(folder))
+        let mut owed = self.kept(&folder);
+        for book in self.refused_of(&folder) {
+            match owed.as_mut() {
+                Some(owed) => owed.join(book),
+                None => owed = Some(book),
+            }
+        }
+        owed.unwrap_or_else(|| Book::whole(folder))
+    }
+
+    /// Whether a book of `folder` refused whole (spec: EP-6) is still to be
+    /// asked for again, which [`again`](Self::again) then asks for.
+    pub(super) fn refused(&self, folder: &Folder) -> bool {
+        !self.refused_of(folder).is_empty()
+    }
+
+    /// The books of `folder` refused whole (spec: EP-6) and still to be
+    /// asked for again: the run on record where it is one, and those a later
+    /// run took the record from.
+    fn refused_of(&self, folder: &Folder) -> Vec<Book> {
+        self.on_record
+            .iter()
+            .filter(|run| run.refused())
+            .map(FreezeRun::asked)
+            .chain(self.refused.iter().cloned())
+            .filter(|book| &book.folder == folder)
+            .collect()
+    }
+
+    /// Keeps the run on record where it was refused whole (spec: EP-6), now
+    /// that `taken` is taking the record from it, unless `taken` asks for
+    /// every file it did — see [`refused`](Self::refused).
+    fn keep_refused(&mut self, taken: &Book) {
+        let Some(run) = self.on_record.as_ref().filter(|run| run.refused()) else {
+            return;
+        };
+        let asked = run.asked();
+        if taken.covers(&asked) || self.refused.contains(&asked) {
+            return;
+        }
+        self.refused.push(asked);
     }
 
     /// Every book of `folder` still owed a pack, as one: the run on record
@@ -186,16 +246,9 @@ impl Progress {
             .filter(|run| matches!(run.status, FreezeStatus::Stopped(_)))
             .chain(self.displaced.iter().map(|kept| &kept.run))
             .filter(|run| &run.folder == folder)
-            .map(|run| Book {
-                folder: run.folder.clone(),
-                only: run.only.clone(),
-                // A stopped run's adds ended with it: what is owed is its
-                // files, not its adds, and owed whatever becomes of the
-                // adds of a drop that joins it.
-                adds: Default::default(),
-                requested: true,
-                withdrawn: false,
-            })
+            // What is owed is its files, not its adds, and owed whatever
+            // becomes of the adds of a drop that joins it.
+            .map(FreezeRun::asked)
             .chain(
                 self.discarded
                     .iter()
@@ -227,6 +280,7 @@ impl Progress {
                     .is_some_and(|run| run.run == self.runs && run.stop.asked());
                 self.current = Some(book.clone());
                 self.displace(&book.folder);
+                self.keep_refused(&book);
                 let mut taken = self.announce(self.runs, book.clone());
                 if asked {
                     taken.stop.ask();
@@ -995,6 +1049,68 @@ mod tests {
             progress.again(folder("books/vol-3")),
             book("books/vol-3"),
             "a folder nothing is kept for is asked for whole, as a retry was",
+        );
+    }
+
+    /// What the flow does with a book a file and a folder at one path refused:
+    /// finishes it, packing nothing, with the finding that says so
+    /// (spec: EP-6).
+    fn refuses(progress: &mut Progress) {
+        if let Some(run) = progress.on_record.as_mut() {
+            run.status = FreezeStatus::Done;
+            run.findings.push(crate::finding::Finding {
+                path: Some(format!("{}/notes", run.folder.as_str())),
+                message: "nothing was packed".to_owned(),
+                reason: "surfaced",
+                surfaced: Some("FileAndFolder"),
+            });
+        }
+    }
+
+    // PK-17: packing a refused book again asks for the files the drop carried,
+    // not the folder: a one-file Entry beside them is not drawn into it — and
+    // a drop of other files into the folder meanwhile neither takes the
+    // refused selection in, which would be refused again for a file it never
+    // carried, nor takes the offer away. The second attempt itself does.
+    #[test]
+    fn packing_a_refused_book_again_asks_for_its_own_selection() {
+        let mut progress = Progress::default();
+        let first = dropped(&["books/vol-1/a.png", "books/vol-1/notes"]);
+        progress.arm(first.clone());
+        progress.take_next();
+        refuses(&mut progress);
+        let asked = Book {
+            requested: true,
+            ..first
+        };
+        assert_eq!(
+            progress.again(folder("books/vol-1")),
+            asked,
+            "asked for by its selection while it is the run on record",
+        );
+
+        let other = dropped(&["books/vol-1/b.png"]);
+        progress.arm(other.clone());
+        assert_eq!(
+            progress.take_next(),
+            Some(other),
+            "the drop packs its own files alone",
+        );
+        finishes(&mut progress, FreezeStatus::Done);
+        assert_eq!(
+            progress.again(folder("books/vol-1")),
+            asked,
+            "and the refused book is still asked for by its selection",
+        );
+
+        let again = progress.again(folder("books/vol-1"));
+        progress.arm(again);
+        progress.take_next();
+        finishes(&mut progress, FreezeStatus::Done);
+        assert_eq!(
+            progress.again(folder("books/vol-1")),
+            book("books/vol-1"),
+            "the second attempt packed it, so nothing is owed",
         );
     }
 

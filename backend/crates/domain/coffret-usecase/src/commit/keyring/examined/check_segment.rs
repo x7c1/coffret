@@ -52,17 +52,57 @@ pub(super) enum Checked {
     },
 }
 
-/// Checks one live segment, repairing the positions in need (see
-/// [`examine`](super::examine)).
-pub(super) async fn check_segment(
+/// What the walk of one live segment found, before anything is decided about
+/// it: each position as the walk left it, and what reading some of them yielded.
+pub(super) struct Walk {
+    /// Every position the segment declares, in position order.
+    pub(super) walked: Vec<Walked>,
+    /// The key table, where a position was read.
+    pub(super) table: Option<KeyTable>,
+    /// How many elements the segment holds, where a position was read or this
+    /// device recorded it when it verified one.
+    pub(super) elements: Option<u64>,
+    /// The positions shown valid by reading them, or carried over unread, with
+    /// the digest each was listed under.
+    pub(super) verified: BTreeMap<String, VerifiedReplica>,
+    /// How many positions were shown valid by their listed digest alone.
+    pub(super) unread: usize,
+    /// How many positions were read.
+    pub(super) reads: usize,
+}
+
+impl Walk {
+    /// How many positions the walk found valid.
+    pub(super) fn valid(&self) -> usize {
+        self.walked
+            .iter()
+            .filter(|position| matches!(position.found, Found::Valid))
+            .count()
+    }
+
+    /// Whether any position is not valid.
+    pub(super) fn in_need(&self) -> bool {
+        self.walked
+            .iter()
+            .any(|position| !matches!(position.found, Found::Valid))
+    }
+}
+
+/// Walks every position of one live segment, showing each valid by its listed
+/// digest where the listing holds it unchanged since this device verified it,
+/// and by reading it otherwise (see [`examine`](super::examine)).
+///
+/// It decides nothing and repairs nothing: what the walk found is the caller's
+/// to act on — the check before a commit repairs it, and the check a freeze
+/// makes before it scans reports it (spec: KL-11, KL-15).
+pub(super) async fn walk(
     store: &dyn ObjectStore,
     keys: &ControlKeys,
-    policy: &CommitPolicy,
+    retry: &RetryPolicy,
     listing: &ControlListing,
     segment: &KeyringCommitment,
     recorded: &BTreeMap<String, VerifiedReplica>,
-) -> CommitResult<SegmentCheck> {
-    let generation = segment.generation();
+) -> CommitResult<Walk> {
     let names = (0..segment.replica_count())
         .map(|index_of| replica_name(segment, index_of))
         .collect::<CommitResult<Vec<_>>>()?;
@@ -93,15 +133,8 @@ pub(super) async fn check_segment(
                 match unchanged {
                     Some(_) => None,
                     None => Some(
-                        read_position(
-                            store,
-                            keys,
-                            &policy.retry,
-                            listing,
-                            name,
-                            segment.set_digest(),
-                        )
-                        .await,
+                        read_position(store, keys, retry, listing, name, segment.set_digest())
+                            .await,
                     ),
                 }
             }),
@@ -134,11 +167,39 @@ pub(super) async fn check_segment(
         };
         walked.push(Walked::at(index_of, name, found));
     }
+    Ok(Walk {
+        walked,
+        table,
+        elements,
+        verified,
+        unread,
+        reads: read_count,
+    })
+}
 
-    let valid = walked
-        .iter()
-        .filter(|position| matches!(position.found, Found::Valid))
-        .count();
+/// Checks one live segment, repairing the positions in need (see
+/// [`examine`](super::examine)).
+pub(super) async fn check_segment(
+    store: &dyn ObjectStore,
+    keys: &ControlKeys,
+    policy: &CommitPolicy,
+    listing: &ControlListing,
+    segment: &KeyringCommitment,
+    recorded: &BTreeMap<String, VerifiedReplica>,
+) -> CommitResult<SegmentCheck> {
+    let generation = segment.generation();
+    let walk = walk(store, keys, &policy.retry, listing, segment, recorded).await?;
+    let valid = walk.valid();
+    let in_need = walk.in_need();
+    let Walk {
+        mut walked,
+        table,
+        elements,
+        verified,
+        unread,
+        reads: read_count,
+    } = walk;
+
     if valid == 0 {
         let lost = walked
             .iter()
@@ -171,9 +232,6 @@ pub(super) async fn check_segment(
         });
     }
 
-    let in_need = walked
-        .iter()
-        .any(|position| !matches!(position.found, Found::Valid));
     if !in_need {
         return Ok(SegmentCheck {
             outcome: Checked::Complete {

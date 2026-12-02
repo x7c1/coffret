@@ -87,11 +87,12 @@ pub(crate) struct LiveTables {
 ///
 /// Crate-visible, for the reason [`catch_up`](crate::commit::catch_up()) is:
 /// reading the committed Keyring is not the commit's alone. A fetch reads it
-/// to open the Containers it pulled back, and a freeze reads it to learn which
-/// Containers have no key (spec: KL-7, RV-3) — the same routine, against the
-/// same walk of Storage, answering the same rule. The commit reads the live
-/// segments through [`examine`](super::examine) instead, which is this walk
-/// made exhaustive and followed by the repair it is allowed to perform.
+/// to open the Containers it pulled back (spec: KL-7, RV-3) — the same routine,
+/// against the same walk of Storage, answering the same rule. The commit reads
+/// the live segments through [`examine`](super::examine) instead, which is this
+/// walk made exhaustive and followed by the repair it is allowed to perform,
+/// and a freeze through [`inspect`](super::inspect), the same walk without the
+/// repair.
 pub(crate) async fn read_committed(
     store: &dyn ObjectStore,
     index: &dyn Index,

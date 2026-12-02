@@ -211,6 +211,15 @@ Concept background: [Pack](../../concepts/pack/),
     Where the server kept none — a server started since the run stopped, say — the
     retry asks for the folder, with no selection; the drop's own reservation, below,
     is what takes its files up without being asked.
+    A retry of a freeze refused whole because a file it selected would make a
+    path both a file and a folder (EP-6) asks for that freeze's selection
+    again, as a retry of a stopped drop's does, together with the files this
+    device has and no Entry stands at in the folder, in each folder under it
+    holding a selected path, and in each folder the Library does not have
+    found in one of those, and so on down — the renamed file among them —
+    outside any other drop's reservation. A one-file Entry the folder holds is
+    not among them. Where the server kept no selection — a server started
+    since, say — the retry asks for the folder, with no selection.
   - A drop that asks for a Pack records that choice on the device before the
     first of its files lands: a **reservation** of the folder it was made onto,
     naming each Entry Path the drop writes before that file lands, so no file of

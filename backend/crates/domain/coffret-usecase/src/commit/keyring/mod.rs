@@ -26,6 +26,7 @@ use crate::retry::RetryPolicy;
 // The walk a commit makes over the committed set before it writes, and the
 // repair it performs there (spec: KL-11, KL-13).
 mod examined;
+pub(crate) use examined::inspect;
 pub(super) use examined::{examine, Examined};
 
 // Whether the committed set is complete, for a flow that needs it to be

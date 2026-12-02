@@ -78,6 +78,16 @@ pub use interruption::{
     an_unfinished_pack_spool_is_disposed_with_its_row,
 };
 
+// Cases about what a freeze reads of the committed Keyring, which count the
+// replicas a run fetched. They rest on a provider that lists a digest for each
+// object, so a backend declares them apart from the suite (spec: KL-11).
+mod keyring_reads;
+pub use keyring_reads::{
+    a_freeze_over_a_complete_keyring_reads_no_replica,
+    a_freeze_reports_a_short_keyring_without_reading_it,
+    a_freeze_that_reads_no_replica_still_surfaces_a_key_lost_pack,
+};
+
 mod progress;
 pub use progress::a_pack_on_its_way_up_is_seen_part_way;
 
