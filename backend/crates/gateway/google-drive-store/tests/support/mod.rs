@@ -120,8 +120,8 @@ fn master_key() -> MasterKey {
 /// when Drive is not configured.
 ///
 /// `configure` adjusts the settings before the gateway is built — the
-/// conformance suite shrinks the page size, an observation case takes the
-/// defaults.
+/// conformance suite shrinks the page size for its pagination cases, every other
+/// case takes the defaults.
 ///
 /// What comes back trashes its folder when the case ends, so a run against a
 /// real account leaves it as it found it.
@@ -224,6 +224,14 @@ pub struct CaseFolder {
 }
 
 impl CaseFolder {
+    /// How many objects one listing page of this case's store holds.
+    //
+    // Only the conformance target asks; to the others it is dead code.
+    #[allow(dead_code)]
+    pub fn page_size(&self) -> usize {
+        usize::try_from(self.settings.page_size()).expect("a page size is positive")
+    }
+
     /// The call layer on the run's account, and the id of the case's folder.
     ///
     /// For an observation case that asks Drive a question the port has no

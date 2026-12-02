@@ -9,6 +9,7 @@ use crate::byte_stream::ByteStream;
 use crate::control_head::ControlHead;
 use crate::index::Index;
 use crate::object_store::ObjectStore;
+use crate::suite_calls::patiently;
 
 /// Commits a record renaming `renames` on top of the head `index` stands at,
 /// the way another device's rename would land: into the slot that head
@@ -71,8 +72,9 @@ pub(crate) async fn commit_renames_in(
         &encode_journal_record(&record).expect("a renaming record encodes"),
     ))
     .expect("sealing a Journal record must succeed");
-    store
-        .put_if_absent(&commit_slot, ByteStream::from(object.bytes().to_vec()))
-        .await
-        .expect("the renaming record takes the head's slot");
+    patiently("put_if_absent", || {
+        store.put_if_absent(&commit_slot, ByteStream::from(object.bytes().to_vec()))
+    })
+    .await
+    .expect("the renaming record takes the head's slot");
 }

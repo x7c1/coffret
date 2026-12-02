@@ -1,11 +1,15 @@
 use crate::object_page::ObjectPage;
 use crate::object_store::ObjectStore;
+use crate::suite_calls::patiently;
 
 /// A listing read to its end, kept page by page.
 ///
 /// The cases care about more than the set of objects: that the walk terminated,
 /// how many pages it took, and whether any object turned up twice are all part
 /// of the contract, so the pages are kept rather than flattened away.
+///
+/// A page Storage refuses as throttling is asked for again after a wait:
+/// throttling says nothing about whether the listing keeps its contract.
 pub struct ListingWalk {
     pages: Vec<ObjectPage>,
 }
@@ -34,10 +38,11 @@ impl ListingWalk {
         let mut pages: Vec<ObjectPage> = Vec::new();
         let mut token = None;
         loop {
-            let page = match prefix {
-                None => store.list(token.as_ref()).await,
-                Some(prefix) => store.list_by_prefix(prefix, token.as_ref()).await,
-            }
+            let page = patiently("list", || match prefix {
+                None => store.list(token.as_ref()),
+                Some(prefix) => store.list_by_prefix(prefix, token.as_ref()),
+            })
+            .await
             .expect("listing a store must succeed");
 
             token = page.next.clone();

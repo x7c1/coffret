@@ -15,6 +15,7 @@ use crate::byte_stream::ByteStream;
 use crate::commit_conformance::fixtures::{container_id, envelope, purpose_key};
 use crate::error_chains::every_link;
 use crate::object_store::ObjectStore;
+use crate::suite_calls::patiently;
 
 /// What Storage holds, read the way a device with no Index would read it.
 ///
@@ -23,6 +24,10 @@ use crate::object_store::ObjectStore;
 /// that decodes to the batch, a Keyring set that is complete and valid, a
 /// checkpoint under the one name its head gives it. Every check here goes
 /// through the format layer with keys derived independently of the flow.
+///
+/// Every Storage call here is the suite's own rather than the flow's, so each
+/// waits out throttling before it fails the case
+/// ([`patiently`](crate::suite_calls::patiently)).
 pub(super) struct Library {
     /// Every live object Storage listed under each name, in listing order. One,
     /// everywhere a Library is sound but for a Keyring replica a repair wrote
@@ -41,8 +46,7 @@ impl Library {
         let mut token = None;
         let mut pages = 0;
         loop {
-            let page = store
-                .list(token.as_ref())
+            let page = patiently("list", || store.list(token.as_ref()))
                 .await
                 .expect("listing a store must succeed");
             for object in page.objects {
@@ -123,8 +127,7 @@ impl Library {
 
     /// The bytes of one object Storage listed under `name`.
     async fn bytes_of(store: &dyn ObjectStore, name: &str, object: &ObjectRef) -> Vec<u8> {
-        store
-            .get(object, None)
+        patiently("get", || store.get(object, None))
             .await
             .unwrap_or_else(|error| {
                 panic!("reading {name:?} back must succeed: {}", every_link(&error))
@@ -362,13 +365,15 @@ impl Library {
     /// something the protocol forbids. What the cases need is an object at the
     /// name, so that a removal has something to trash.
     pub(super) async fn upload_container(store: &dyn ObjectStore, container_id: ContainerId) {
-        store
-            .put(
-                &container_id.object_name(),
+        let name = container_id.object_name();
+        patiently("put", || {
+            store.put(
+                &name,
                 ByteStream::from(format!("ciphertext of {container_id}").into_bytes()),
             )
-            .await
-            .expect("storing a Container must succeed");
+        })
+        .await
+        .expect("storing a Container must succeed");
     }
 }
 
@@ -457,8 +462,7 @@ async fn remove_every_copy(store: &dyn ObjectStore, name: &ControlObjectName) {
     let copies = library.copies(name);
     assert!(!copies.is_empty(), "{name} must be in Storage");
     for object in copies {
-        store
-            .trash(object)
+        patiently("trash", || store.trash(object))
             .await
             .unwrap_or_else(|error| panic!("removing {name} must succeed: {}", every_link(&error)));
     }
@@ -482,13 +486,15 @@ pub(super) async fn mangle_replica(
 ) {
     let name = replica_name(commitment, index);
     remove_every_copy(store, &name).await;
-    store
-        .put(
-            &name.to_string(),
+    let spelling = name.to_string();
+    patiently("put", || {
+        store.put(
+            &spelling,
             ByteStream::from(b"not a Keyring replica at all".to_vec()),
         )
-        .await
-        .unwrap_or_else(|error| panic!("overwriting {name} must succeed: {}", every_link(&error)));
+    })
+    .await
+    .unwrap_or_else(|error| panic!("overwriting {name} must succeed: {}", every_link(&error)));
 }
 
 /// Replaces one replica with a Keyring that opens and carries another key table.
@@ -529,8 +535,10 @@ pub(super) async fn misdigest_replica(
     ))
     .expect("framing a Keyring replica must succeed");
     remove_every_copy(store, &name).await;
-    store
-        .put(&name.to_string(), ByteStream::from(object.bytes().to_vec()))
-        .await
-        .unwrap_or_else(|error| panic!("overwriting {name} must succeed: {}", every_link(&error)));
+    let spelling = name.to_string();
+    patiently("put", || {
+        store.put(&spelling, ByteStream::from(object.bytes().to_vec()))
+    })
+    .await
+    .unwrap_or_else(|error| panic!("overwriting {name} must succeed: {}", every_link(&error)));
 }
