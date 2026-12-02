@@ -1,6 +1,7 @@
 use crate::byte_stream::ByteStream;
 use crate::conformance::listing_walk::ListingWalk;
 use crate::conformance::store_under_test::StoreUnderTest;
+use crate::suite_calls::patiently;
 
 /// An empty store lists nothing and offers nowhere to continue.
 ///
@@ -28,10 +29,11 @@ pub async fn list_walks_every_page_exactly_once(fixture: &StoreUnderTest) {
     let mut expected: Vec<String> = Vec::with_capacity(count);
     for index in 0..count {
         let name = format!("head-{index}.cfrt");
-        store
-            .put(&name, ByteStream::from(name.clone().into_bytes()))
-            .await
-            .expect("putting an object must succeed");
+        patiently("put", || {
+            store.put(&name, ByteStream::from(name.clone().into_bytes()))
+        })
+        .await
+        .expect("putting an object must succeed");
 
         expected.push(name);
     }

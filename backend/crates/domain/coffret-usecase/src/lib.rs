@@ -177,6 +177,12 @@ pub mod conformance;
 #[cfg(feature = "conformance")]
 mod conformance_library;
 
+// The Storage calls the contract suites make for themselves — reading back what
+// a case left, uploading a fixture — which wait out a provider's throttling
+// rather than fail the case over it.
+#[cfg(feature = "conformance")]
+mod suite_calls;
+
 mod control_head;
 pub use control_head::ControlHead;
 
