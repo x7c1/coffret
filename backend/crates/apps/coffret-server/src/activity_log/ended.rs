@@ -87,6 +87,30 @@ impl Ended {
         }
     }
 
+    /// Whether `later`, an entry logged after this one, settles it:
+    ///
+    /// - where this is a freeze refused whole because a file and a folder
+    ///   shared a path (spec: EP-6, see [`FreezeRun::refused`]), a later
+    ///   freeze of the same folder that asked for every file this one did. A
+    ///   refusal is no failure, but it is offered the same second attempt;
+    /// - where this is a failure, any later entry about the same work.
+    ///
+    /// Not every freeze of its folder settles a refused one: a later drop of
+    /// other files into it packs those alone, and the refused book's pages are
+    /// still waiting for their Pack, so its line keeps its *pack again*.
+    pub(super) fn settled_by(&self, later: &Ended) -> bool {
+        if self.key() != later.key() {
+            return false;
+        }
+        match (self, later) {
+            (Self::Freeze(refused), Self::Freeze(again)) if refused.refused() => {
+                again.covers(refused)
+            }
+            (Self::Freeze(refused), _) if refused.refused() => false,
+            _ => self.failed(),
+        }
+    }
+
     /// The work this entry is about, which a later entry about the same work
     /// settles.
     ///

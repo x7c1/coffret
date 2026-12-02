@@ -20,14 +20,18 @@ const AS_PACKS = /^Packs/;
 
 /**
  * Answers the confirmation a drop of the book `name` onto the album brings up:
- * it says where it lands — the album — names the folder with its count,
- * marked as a folder the Library does not have there yet, and goes as Packs
- * on Add.
+ * it says where it lands — the album — names the folder with its count of
+ * `files`, the book's pages unless a journey added to them, marked as a folder
+ * the Library does not have there yet, and goes as Packs on Add.
  */
-export async function addAsAPack(page: Page, name: string): Promise<void> {
+export async function addAsAPack(
+  page: Page,
+  name: string,
+  files: number = setting.importPages,
+): Promise<void> {
   const question = page.getByRole('dialog', { name: `Add to ${setting.album}` });
   const incoming = question.getByRole('list', { name: 'incoming' });
-  await expect(incoming).toContainText(`📁 ${name} — ${setting.importPages} files`);
+  await expect(incoming).toContainText(`📁 ${name} — ${files} files`);
   await expect(incoming).toContainText('New folder');
   await expect(question.getByRole('radio', { name: AS_PACKS })).toBeChecked();
   await question.getByRole('button', { name: 'Add', exact: true }).click();
