@@ -254,13 +254,8 @@ async fn an_unreadable_key_fails_closed() {
 // LA-15: a server that stopped is the end of every session.
 #[tokio::test]
 async fn a_server_that_stopped_revokes_every_session() {
-    // A port that was free a moment ago and that nothing listens on now.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .unwrap();
-    let mut upstream = support::Upstream::start().await;
-    upstream.address = gone;
-    let host = Harness::in_front_of(upstream).await;
+    let host = Harness::in_front_of(support::Upstream::nobody()).await;
+    let gone = host.upstream.address;
     let token = host.token().await;
 
     let answer = get(&host, "/api/list", &token).await;

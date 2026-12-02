@@ -26,6 +26,10 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# A port a case holds without listening on it, and later listens on as the
+# server of a next run, with nothing able to take it in between: the standard
+# library binds and listens in one call.
+rustix = { workspace = true, features = ["net"] }
 # The build and the key file a case's host reads, in directories of its own.
 tempfile = { workspace = true }
 # `oneshot`, which drives the host's router as the service it is.

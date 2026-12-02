@@ -18,6 +18,7 @@ use crate::commit_conformance::fixtures::{
 };
 use crate::commit_conformance::library::{added, change, mapped, Library};
 use crate::error_chains::every_link;
+use crate::index::Index;
 use crate::object_store::ObjectStore;
 
 use super::{adding, commit_each, replicas_written, unmerged};
@@ -61,22 +62,22 @@ pub async fn small_segments_are_merged_in_the_record_that_adds_a_segment(
     );
 }
 
-/// FM-15, KL-20: a segment more than half of whose elements are no longer
-/// current is rebuilt out of its current elements, carried by the record that
-/// adds the batch's segment.
-pub async fn a_mostly_stale_segment_is_rebuilt_in_the_record_that_adds_a_segment(
-    fixture: &CommitUnderTest,
-) {
-    let store = fixture.store();
-    let index = fixture.index();
-    let keys = control_keys();
+/// Uploads the Containers seeds 1 to 4 name and commits them in one batch under
+/// `policy`, answering the Keyring commitment of the one segment that commit
+/// adds, which maps all four.
+async fn commit_four(
+    store: &dyn ObjectStore,
+    index: &dyn Index,
+    keys: &ControlKeys,
+    policy: CommitPolicy,
+) -> KeyringCommitment {
     for seed in 1..=4 {
         Library::upload_container(store, container_id(seed)).await;
     }
     let first = commit_batch(request_under(
         store,
         index,
-        &keys,
+        keys,
         PreparedBatch::adding(
             (1..=4)
                 .map(|seed| {
@@ -88,11 +89,23 @@ pub async fn a_mostly_stale_segment_is_rebuilt_in_the_record_that_adds_a_segment
                 })
                 .collect(),
         ),
-        unmerged(),
+        policy,
     ))
     .await
     .expect("the first commit must succeed");
-    let four = added(&first.record).clone();
+    added(&first.record).clone()
+}
+
+/// FM-15, KL-20: a segment more than half of whose elements are no longer
+/// current is rebuilt out of its current elements, carried by the record that
+/// adds the batch's segment.
+pub async fn a_mostly_stale_segment_is_rebuilt_in_the_record_that_adds_a_segment(
+    fixture: &CommitUnderTest,
+) {
+    let store = fixture.store();
+    let index = fixture.index();
+    let keys = control_keys();
+    let four = commit_four(store, index, &keys, unmerged()).await;
 
     Library::upload_container(store, container_id(5)).await;
     let outcome = commit_batch(request_under(
@@ -297,29 +310,9 @@ pub async fn a_commit_carries_over_at_most_the_cap_from_rebuilds_and_merges(
     let index = fixture.index();
     let keys = control_keys();
     let unmerged = six_a_segment(usize::MAX);
-    for seed in 1..=4 {
-        Library::upload_container(store, container_id(seed)).await;
-    }
-    let four = commit_batch(request_under(
-        store,
-        index,
-        &keys,
-        PreparedBatch::adding(
-            (1..=4)
-                .map(|seed| {
-                    prepared(
-                        seed,
-                        ContainerKind::OneFile,
-                        &[&format!("albums/{seed}.jpg")],
-                    )
-                })
-                .collect(),
-        ),
-        unmerged.clone(),
-    ))
-    .await
-    .expect("the first commit must succeed");
-    let four = added(&four.record).generation();
+    let four = commit_four(store, index, &keys, unmerged.clone())
+        .await
+        .generation();
     let singles = commit_each(store, index, &[5, 6, 7, 8, 9, 10], &unmerged).await;
     let single: Vec<Generation> = singles
         .iter()
@@ -382,29 +375,7 @@ pub async fn a_commit_adding_no_container_leaves_a_stale_segment_live(fixture: &
     let store = fixture.store();
     let index = fixture.index();
     let keys = control_keys();
-    for seed in 1..=4 {
-        Library::upload_container(store, container_id(seed)).await;
-    }
-    let first = commit_batch(request_under(
-        store,
-        index,
-        &keys,
-        PreparedBatch::adding(
-            (1..=4)
-                .map(|seed| {
-                    prepared(
-                        seed,
-                        ContainerKind::OneFile,
-                        &[&format!("albums/{seed}.jpg")],
-                    )
-                })
-                .collect(),
-        ),
-        unmerged(),
-    ))
-    .await
-    .expect("the first commit must succeed");
-    let four = added(&first.record).clone();
+    let four = commit_four(store, index, &keys, unmerged()).await;
 
     let counting = CountingStore::around(store);
     let outcome = commit_batch(request_under(

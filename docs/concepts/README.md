@@ -47,9 +47,9 @@ device, the Master Key is protected by a
 Which Containers are current is tracked by control Storage Objects, not by
 Containers themselves. Each batch — the unit a [Journal](journal/) commits all
 at once or not at all — appends a Journal record listing the Containers it
-added and removed and selecting, in the same commit, the
-[Keyring](keyring/) generation whose key table covers exactly the resulting
-Container set. Replaying the Journal yields the current Container set, so even
+added and removed and, in the same commit, the [Keyring](keyring/) segments
+it added and removed, so that the live segments' key tables together cover
+exactly the resulting Container set. Replaying the Journal yields the current Container set, so even
 an interrupted replacement or deletion is unambiguous. This committed shared
 state is the [Catalog](catalog/). Locally, the [Index](index/) caches it beside
 the device's own mappings, materialization records, and pending work. An

@@ -166,7 +166,7 @@ fn canonical_sorts_a_record_and_then_holds_to_the_same_rule() {
     .expect("the same record, handed over sorted");
     assert_eq!(sorted, expected);
 
-    let duplicated = JournalRecord::<KeyringSegmentChange>::canonical(
+    let duplicated = JournalRecord::canonical(
         generation(1),
         Some(generation(0)),
         master_key_epoch(),

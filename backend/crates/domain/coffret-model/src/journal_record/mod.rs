@@ -35,15 +35,14 @@ mod tests;
 /// under a purpose key, and framed as a control object is the format layer's
 /// business (spec: CP-12, FM-11).
 ///
-/// `K` is what the record says about the Keyring: the
-/// [`KeyringSegmentChange`] its commit made, the segments it added and removed
-/// (spec: FM-15).
+/// What the record says about the Keyring is the [`KeyringSegmentChange`] its
+/// commit made: the segments it added and removed (spec: FM-15).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JournalRecord<K = KeyringSegmentChange> {
+pub struct JournalRecord {
     generation: Generation,
     prev: Option<Generation>,
     master_key_epoch: MasterKeyEpoch,
-    keyring: K,
+    keyring: KeyringSegmentChange,
     next_commit_slot: Option<String>,
     snapshot_slot: Option<String>,
     additions: Vec<ContainerAddition>,
@@ -76,9 +75,7 @@ impl JournalRecord {
             before.after(&self.keyring)?,
         ))
     }
-}
 
-impl<K> JournalRecord<K> {
     /// The head-chain generation this record becomes on committing
     /// (spec: CP-2, FM-13).
     pub const fn generation(&self) -> Generation {
@@ -102,24 +99,19 @@ impl<K> JournalRecord<K> {
     }
 
     /// What this commit did to the live Keyring segments (spec: FM-15).
-    pub const fn keyring(&self) -> &K {
+    pub const fn keyring(&self) -> &KeyringSegmentChange {
         &self.keyring
     }
 
-    /// The same record, saying what `map` makes of its Keyring.
-    pub fn map_keyring<L>(self, map: impl FnOnce(K) -> L) -> JournalRecord<L> {
-        JournalRecord {
-            generation: self.generation,
-            prev: self.prev,
-            master_key_epoch: self.master_key_epoch,
-            keyring: map(self.keyring),
-            next_commit_slot: self.next_commit_slot,
-            snapshot_slot: self.snapshot_slot,
-            additions: self.additions,
-            removals: self.removals,
-            renames: self.renames,
-            library_name: self.library_name,
-        }
+    /// The same record, saying what `map` makes of what its commit did to the
+    /// Keyring.
+    #[must_use]
+    pub fn map_keyring(
+        mut self,
+        map: impl FnOnce(KeyringSegmentChange) -> KeyringSegmentChange,
+    ) -> Self {
+        self.keyring = map(self.keyring);
+        self
     }
 
     /// The slot this record's own successor is committed into, as Storage's

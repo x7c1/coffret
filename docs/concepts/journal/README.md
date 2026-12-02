@@ -214,7 +214,8 @@ materialization record and stays pending for a later run (spec: EP-10).
 - [Storage Object](../storage-object/) — the broader object category a
   Journal record belongs to
 - [Index Snapshot](../index-snapshot/) — the Journal's checkpoint
-- [Keyring](../keyring/) — owns the envelopes and is selected by a Journal
+- [Keyring](../keyring/) — owns the envelopes; each Journal record adds and
+  removes its live segments, naming each segment it adds by its exact Keyring
   commitment
 - [Storage](../storage/) — where the Journal lives
 - [Specification register](../../spec/) — the behavioral rules cited by ID
