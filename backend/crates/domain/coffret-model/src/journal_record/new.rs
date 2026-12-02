@@ -5,10 +5,11 @@ use crate::container_id::ContainerId;
 use crate::entry_rename::EntryRename;
 use crate::error::{Error, Result};
 use crate::generation::Generation;
+use crate::keyring_segment_change::KeyringSegmentChange;
 use crate::library_name::LibraryName;
 use crate::master_key_epoch::MasterKeyEpoch;
 
-impl<K> JournalRecord<K> {
+impl JournalRecord {
     /// The record a commit writes, or a refusal where it is not one a commit
     /// could have written.
     ///
@@ -34,7 +35,7 @@ impl<K> JournalRecord<K> {
         generation: Generation,
         prev: Option<Generation>,
         master_key_epoch: MasterKeyEpoch,
-        keyring: K,
+        keyring: KeyringSegmentChange,
         next_commit_slot: Option<String>,
         snapshot_slot: Option<String>,
         additions: Vec<ContainerAddition>,
@@ -112,7 +113,7 @@ impl<K> JournalRecord<K> {
         generation: Generation,
         prev: Option<Generation>,
         master_key_epoch: MasterKeyEpoch,
-        keyring: K,
+        keyring: KeyringSegmentChange,
         next_commit_slot: Option<String>,
         snapshot_slot: Option<String>,
         mut additions: Vec<ContainerAddition>,

@@ -1,6 +1,7 @@
-//! Everything a Journal record carries but its two schema numbers and what it
-//! says about the Keyring (spec: FM-15), which [`super::segments`] spells as
-//! the segments a commit added and removed.
+//! The fields of a Journal record (spec: FM-15): all of them when read, the
+//! two schema numbers included, and all but those two when written, with what
+//! it says about the Keyring spelled by [`super::keyring`] as the segments a
+//! commit added and removed.
 
 use ciborium::Value;
 use coffret_model::{
@@ -8,7 +9,7 @@ use coffret_model::{
     LibraryName,
 };
 
-use super::rename;
+use super::{keyring, rename};
 use super::{
     ADDITIONS, ENTRIES, LIBRARY_NAME, LOWEST_READ_SCHEMA, NEXT_COMMIT_SLOT, PREV, REMOVALS,
     RENAMES, REQUIRED_SCHEMA, SCHEMA, SNAPSHOT_SLOT,
@@ -22,8 +23,7 @@ use crate::error::{Error, MalformedDetail, Result};
 use crate::field_numbers;
 
 /// Parses a Journal record out of the payload a control object carried
-/// (spec: FM-15), reading what the record says about the Keyring with
-/// `keyring`.
+/// (spec: FM-15).
 ///
 /// The generation is the one the object's own header declared: a record does
 /// not repeat it, so the caller passes what the framing authenticated
@@ -50,11 +50,7 @@ use crate::field_numbers;
 /// know ignored (spec: FM-9, FM-15). A record that names none there, or one
 /// below the lowest schema a reader accepts, is malformed, since every writer
 /// of a record this build reads names one at least that high.
-pub(super) fn read<K>(
-    payload: &ControlPayload,
-    generation: Generation,
-    keyring: impl FnOnce(&Fields<'_>) -> Result<K>,
-) -> Result<JournalRecord<K>> {
+pub(super) fn read(payload: &ControlPayload, generation: Generation) -> Result<JournalRecord> {
     let value = read_body(
         &payload.body,
         malformed_detail,
@@ -100,7 +96,7 @@ pub(super) fn read<K>(
         .transpose()?;
 
     let prev = fields.optional_generation(PREV)?;
-    let keyring = keyring(&fields)?;
+    let keyring = keyring::read(&fields)?;
     JournalRecord::new(
         generation,
         prev,
@@ -116,8 +112,8 @@ pub(super) fn read<K>(
     .map_err(refused_record)
 }
 
-/// Serializes everything a record carries but `schema`, `required_schema`, and
-/// what it says about the Keyring into `map` (spec: FM-15).
+/// Serializes everything a record carries but `schema` and `required_schema`
+/// into `map` (spec: FM-15), what it says about the Keyring first.
 ///
 /// `additions`, `removals`, and `renames` are written in the order the record
 /// holds them, which is the order FM-15 fixes: putting them in it is
@@ -126,7 +122,8 @@ pub(super) fn read<K>(
 /// here would make this a second statement of that rule. `renames` is left out
 /// where the record renames nothing, so a record without renames costs nothing
 /// for them, and `library_name` where the record names nothing.
-pub(super) fn write<K>(map: &mut MapBuilder, record: &JournalRecord<K>) -> Result<()> {
+pub(super) fn write(map: &mut MapBuilder, record: &JournalRecord) -> Result<()> {
+    keyring::write(map, record.keyring());
     map.optional_uint(PREV, record.prev().map(|generation| generation.get()))
         .optional_text(NEXT_COMMIT_SLOT, record.next_commit_slot())
         .optional_text(SNAPSHOT_SLOT, record.snapshot_slot())
