@@ -143,7 +143,7 @@ pub(super) async fn scan(
         refreshed: Vec::new(),
         unavailable: unavailable_roots(&walked),
         closing: Vec::new(),
-        refused: Vec::new(),
+        file_and_folder: Vec::new(),
     };
     // `found` is keyed by Entry Path, so this walk is already the order
     // segmentation needs (spec: EP-3, PK-3).
@@ -177,8 +177,8 @@ pub(super) async fn scan(
         .iter()
         .map(|selected| (&selected.source.path, selected.absorbs))
         .collect();
-    survey.refused = files_and_folders(index, &selection).await?;
-    if survey.refused.is_empty() {
+    survey.file_and_folder = files_and_folders(index, &selection).await?;
+    if survey.file_and_folder.is_empty() {
         survey.closing = closing(
             index,
             Walk {
@@ -207,7 +207,7 @@ pub(super) async fn scan(
         selected = survey.selected.len(),
         packed_already = survey.packed_already,
         surfaced = survey.surfaced.len(),
-        refused = survey.refused.len(),
+        file_and_folder = survey.file_and_folder.len(),
         unavailable = survey.unavailable.len(),
         "scanned a folder for freezing",
     );
@@ -505,7 +505,7 @@ pub(super) async fn preview(
     }
     // The run's own question, over the run's own selection in the same order
     // (spec: EP-6): a file it names refuses the whole freeze.
-    preview.refused = files_and_folders(index, &selection).await?;
+    preview.file_and_folder = files_and_folders(index, &selection).await?;
     preview.not_here += index
         .entries_under(scope.prefix)
         .await?
@@ -540,7 +540,7 @@ pub(super) async fn preview(
         mappings,
         selection = scope.only.map(BTreeSet::len),
         selected = preview.files,
-        refused = preview.refused.len(),
+        file_and_folder = preview.file_and_folder.len(),
         in_pack = preview.in_pack,
         changed_in_pack = preview.changed_in_pack,
         not_here = preview.not_here,

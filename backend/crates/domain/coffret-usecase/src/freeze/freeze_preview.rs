@@ -63,7 +63,7 @@ pub struct FreezePreview {
     /// [`files`](Self::files): it is these that stand in the way, and renaming
     /// them — or the folder each names, where no top-level mapping is mapped
     /// at it — is what lets it run (spec: EP-6, EP-9).
-    pub refused: Vec<FileAndFolder>,
+    pub file_and_folder: Vec<FileAndFolder>,
 }
 
 /// Counts what [`freeze_folder`](super::freeze_folder) would select under

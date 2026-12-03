@@ -279,20 +279,20 @@ impl PreviewDto {
             system_files: preview.system_files,
             system_folders: preview.system_folders,
             unavailable: preview.unavailable.len(),
-            file_and_folder: preview.refused.len(),
+            file_and_folder: preview.file_and_folder.len(),
             in_the_way: preview
-                .refused
+                .file_and_folder
                 .iter()
                 .take(IN_THE_WAY_NAMED)
                 // Ending as the Activity panel's line for the refused run
                 // does: the dialog that shows it offers only Close, so what
                 // the person does next is ask for the Pack again.
-                .map(|refused| InTheWayDto {
-                    path: refused.path.as_str().to_owned(),
+                .map(|file| InTheWayDto {
+                    path: file.path.as_str().to_owned(),
                     message: file_and_folder(
                         "adding this file would make",
-                        &refused.both,
-                        refused.mapped,
+                        &file.both,
+                        file.mapped,
                         "pack again",
                     ),
                 })

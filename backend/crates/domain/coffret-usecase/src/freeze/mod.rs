@@ -54,9 +54,9 @@
 //!    and a folder (spec: EP-4, EP-6): where adding any selected file would make
 //!    one, the run is refused whole — nothing is packed, nothing is committed,
 //!    no reservation is decided — and every such file is reported in
-//!    [`FreezeOutcome::refused`]. A sync leaves such a file out and carries on;
-//!    a freeze cannot, because the Pack is one book, and a file left out of it
-//!    could not be put into it once it is committed.
+//!    [`FreezeOutcome::file_and_folder`]. A sync leaves such a file out and
+//!    carries on; a freeze cannot, because the Pack is one book, and a file
+//!    left out of it could not be put into it once it is committed.
 //! 5. **Segment** (spec: PK-3, PK-4, PK-5, PK-6). Sort the selection by Entry
 //!    Path and append the next Entry while the resulting pre-padding Container
 //!    footprint stays at or below the target, closing the current non-empty Pack
