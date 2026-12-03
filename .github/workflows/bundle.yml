@@ -121,7 +121,9 @@ jobs:
         run: rustup show
 
       # Keyed apart from ci.yml's: the release profile differs from its debug
-      # builds, so sharing its cache would only evict it.
+      # builds, so sharing its cache would only evict it. No restore key, as
+      # in ci.yml's backend job: the cache holds what this Cargo.lock builds
+      # and nothing an older one left behind.
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -130,8 +132,6 @@ jobs:
             ~/.cargo/git
             backend/target
           key: ${{ runner.os }}-bundle-${{ hashFiles('backend/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-bundle-
 
       # A restored target may hold builds of this workspace newer than the
       # checkout; scripts/forget-workspace-builds.sh says why that matters.
