@@ -13,6 +13,9 @@
 #   - An exemption past its review date. Every exemption carries a line
 #     `# review-by: YYYY-MM-DD` in the comment block above it; entries that
 #     follow one another with no comment between them share that block's line.
+#     A list written on one line — `ignore = [ "RUSTSEC-…" ]`, or the YAML flow
+#     form `ignoreGhsas: [GHSA-…]` — takes the block right above that line,
+#     and ends at its closing bracket, so `ignore = []` holds nothing.
 #     The run fails when today (UTC) is after the date, or when the block has no
 #     such line, more than one, or one that is not a date. Each failure names
 #     the exemption, its date and what to do about it.
@@ -60,56 +63,118 @@ fail() {
 # the id, a tab, and what its comment block says of its review date — the date
 # as written, `none` where the block has no review-by line, `many` where it has
 # more than one, or `malformed:<the line>` where the line is not
-# `# review-by: <date>`.
+# `# review-by: <date>`. A review-by line is a comment line whose text begins
+# with `review-by`, so a comment that only mentions the word is not one.
+#
+# The list is read in either form. Written over several lines, an entry takes
+# the comment block above it among the list's lines. Written with entries on
+# the line that opens it — `ignore = [ "RUSTSEC-…" ]` in TOML, or the YAML
+# flow form `ignoreGhsas: [GHSA-…]` — those entries take the comment block
+# right above that line. Either way the list ends at its closing bracket, on
+# whichever line that is (`ignore = []` ends where it starts), or, for the YAML
+# block form, at the first line indented no deeper than the key that is not an
+# item. Only what is outside comments counts as an entry, and in TOML only a
+# quoted string that is an id as a whole, so an id named in a `reason` or a
+# comment is not taken for one.
 exemptions() {
   awk -v format="$1" '
     function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
-    function reset() { date = "none"; dates = 0 }
-    BEGIN { inside = 0; section = ""; reset(); after_entry = 0 }
+    function reset() { date = "none"; dates = 0; after_entry = 0 }
+    # A comment line: starts a new block where it follows an entry, and is
+    # the block'"'"'s review-by line where its text begins with review-by.
+    function note(line) {
+      if (after_entry) reset()
+      if (line !~ /^[ \t]*#[ \t]*review-by/) return
+      dates++
+      if (dates > 1) {
+        date = "many"
+      } else if (line ~ /^[ \t]*#[ \t]*review-by: [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/) {
+        date = line
+        sub(/^[ \t]*#[ \t]*review-by: /, "", date)
+        sub(/[ \t]*$/, "", date)
+      } else {
+        date = line
+        sub(/^[ \t]*/, "", date)
+        date = "malformed:" date
+      }
+    }
+    # The part of s before a comment or the closing bracket of the list,
+    # quoted strings kept whole; sets closed where it meets the bracket.
+    function code(s,   out, c, i, j) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\"" || c == "\047") {
+          j = index(substr(s, i + 1), c)
+          if (j == 0) return out substr(s, i)
+          out = out substr(s, i, j + 1)
+          i += j
+        } else if (c == "#") {
+          break
+        } else if (c == "]") {
+          closed = 1
+          break
+        } else {
+          out = out c
+        }
+      }
+      return out
+    }
+    # Prints each entry in s, a stretch of the list, with the block'"'"'s
+    # date, and says whether there was one.
+    function entries(s,   id, found) {
+      s = code(s)
+      found = 0
+      while (match(s, format == "toml" ? id_quoted : id_plain)) {
+        id = substr(s, RSTART, RLENGTH)
+        gsub(/["\047]/, "", id)
+        print id "\t" date
+        found = 1
+        s = substr(s, RSTART + RLENGTH)
+      }
+      if (found) after_entry = 1
+      return found
+    }
+    BEGIN {
+      id_plain = "(RUSTSEC|GHSA|CVE)-[A-Za-z0-9-]+"
+      id_quoted = "\"" id_plain "\"|\047" id_plain "\047"
+      inside = 0; flow = 0; section = ""; reset()
+    }
     {
       line = $0
-      if (!inside) {
-        if (format == "toml") {
-          if (line ~ /^[ \t]*\[[^]]*\][ \t]*$/) {
-            section = line
-            gsub(/[ \t\[\]]/, "", section)
-          } else if (section == "advisories" && line ~ /^[ \t]*ignore[ \t]*=[ \t]*\[/) {
-            inside = 1
-          }
-        } else if (line ~ /^[ \t]*ignoreGhsas:[ \t]*$/) {
-          inside = 1
-          key_indent = indent(line)
-        }
-        next
-      }
-      if (format == "toml" && line ~ /^[ \t]*\]/) { inside = 0; next }
       if (line ~ /^[ \t]*$/) next
-      if (format == "yaml" && indent(line) <= key_indent && line !~ /^[ \t]*-/) {
+      if (inside && format == "yaml" && !flow && indent(line) <= key_indent && line !~ /^[ \t]*-/) {
         inside = 0
+      }
+      if (line ~ /^[ \t]*#/) { note(line); next }
+      closed = 0
+      if (inside) {
+        entries(line)
+        if (closed && (format == "toml" || flow)) inside = 0
         next
       }
-      if (line ~ /^[ \t]*#/) {
-        if (after_entry) { reset(); after_entry = 0 }
-        if (line ~ /review-by/) {
-          dates++
-          if (dates > 1) {
-            date = "many"
-          } else if (line ~ /^[ \t]*#[ \t]*review-by: [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][ \t]*$/) {
-            date = line
-            sub(/^[ \t]*#[ \t]*review-by: /, "", date)
-            sub(/[ \t]*$/, "", date)
-          } else {
-            date = line
-            sub(/^[ \t]*/, "", date)
-            date = "malformed:" date
-          }
+      opens = 0
+      if (format == "toml") {
+        if (line ~ /^[ \t]*\[[^]]*\][ \t]*$/) {
+          section = line
+          gsub(/[ \t\[\]]/, "", section)
+        } else if (section == "advisories" && match(line, /^[ \t]*ignore[ \t]*=[ \t]*\[/)) {
+          opens = 1
+          rest = substr(line, RSTART + RLENGTH)
         }
-        next
+      } else if (match(line, /^[ \t]*ignoreGhsas:[ \t]*/)) {
+        rest = substr(line, RSTART + RLENGTH)
+        key_indent = indent(line)
+        if (rest ~ /^\[/) {
+          opens = 1; flow = 1; rest = substr(rest, 2)
+        } else if (rest ~ /^(#.*)?$/) {
+          opens = 1; flow = 0; rest = ""
+        }
       }
-      if (match(line, /(RUSTSEC|GHSA|CVE)-[A-Za-z0-9-]+/)) {
-        print substr(line, RSTART, RLENGTH) "\t" date
-        after_entry = 1
-      }
+      if (!opens) { reset(); next }
+      inside = 1
+      if (!entries(rest)) reset()
+      if (closed) inside = 0
     }
   ' "$2"
 }
