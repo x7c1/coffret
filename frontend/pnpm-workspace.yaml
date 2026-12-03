@@ -65,7 +65,7 @@ auditConfig:
     # turns off (`npmRebuild: false`, `nodeGypRebuild: false`; the addon is
     # built by cargo). None is a production dependency (`pnpm why tar --prod`
     # names nothing). Drop these entries once electron-builder moves to tar 8.
-    # review-by: 2026-12-17
+    # review-by: 2026-12-19
     - GHSA-25mm-r35j-6hgm
     - GHSA-mhqm-9wj8-w7r4
     - GHSA-jmj2-9c5q-vw73
@@ -83,6 +83,8 @@ auditConfig:
     - GHSA-ffhw-4r4q-5cwv
     - GHSA-7c32-79xj-j3jp
     - GHSA-72fp-85cc-g945
+    - GHSA-xm6h-2993-3ch9
+    - GHSA-9hmx-4f52-v64x
 
 # global-agent 3, which the Electron download inside electron-builder asks for
 # (and calls only behind a proxy, ELECTRON_GET_USE_PROXY), carries roarr 2 and
