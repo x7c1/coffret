@@ -14,6 +14,8 @@ use futures_util::{stream, StreamExt};
 use serde_json::{json, Map, Value};
 use tokio::net::TcpListener;
 
+use super::UnansweredPort;
+
 /// A server on a port of its own that counts the connections made to it, and
 /// answers
 ///
@@ -26,6 +28,9 @@ use tokio::net::TcpListener;
 pub struct Upstream {
     pub address: SocketAddr,
     connections: Arc<AtomicUsize>,
+    /// The port of [`Upstream::nobody`], held for as long as the case keeps
+    /// this.
+    _held: Option<UnansweredPort>,
 }
 
 impl Upstream {
@@ -70,6 +75,18 @@ impl Upstream {
         Self {
             address,
             connections,
+            _held: None,
+        }
+    }
+
+    /// An upstream that nothing answers at: every connection to its address is
+    /// refused, for as long as the case keeps it.
+    pub fn nobody() -> Self {
+        let held = UnansweredPort::hold();
+        Self {
+            address: held.address(),
+            connections: Arc::new(AtomicUsize::new(0)),
+            _held: Some(held),
         }
     }
 

@@ -18,8 +18,13 @@ use crate::prune::unremoved_record::UnremovedRecord;
 
 /// Removes the Journal records the Snapshot of the current head covers, all
 /// but the head itself, then the Keyring generations that head superseded, and
-/// then the Snapshots older than it and the pieces it does not list
-/// (spec: CK-4, CK-5, CK-6, CK-8, KL-18).
+/// then the ordinary Snapshots older than it and the pieces of a generation at
+/// or below the head that it does not list (spec: CK-4, CK-5, CK-6, CK-8,
+/// KL-18).
+///
+/// An activation Snapshot is no ordinary one and stays, and a piece of a
+/// generation past the head stays as well, since a device checkpointing a
+/// newer head may be about to list it (spec: CK-6).
 ///
 /// The steps, and the rule each answers to, are listed in the
 /// [module documentation](crate::prune).

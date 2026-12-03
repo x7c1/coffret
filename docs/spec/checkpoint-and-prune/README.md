@@ -123,7 +123,12 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
   covered remain replayable — and the next qualifying moment writes one.
   *(Form: test for the moments and the failure behaviour; the threshold's value
   is a design decision recorded outside this register; not yet implemented: the
-  Snapshot written at epoch activation)*
+  Snapshot written at epoch activation. How its pieces are handled is to be
+  decided together with CK-6 when it is: an activation Snapshot stays through
+  `prune`, but were it written as a manifest, `prune` would trash the pieces it
+  lists that the Snapshot `prune` rests on does not, since those are of a
+  generation at or below that one's head, and leave it naming pieces that are
+  gone)*
   - An ordinary Snapshot is written as a manifest and its pieces (FM-16),
     pieces first. The device cuts afresh only the ranges its Index marks
     changed since the pieces it keeps — those of the latest manifest it wrote

@@ -13,6 +13,9 @@ pub use key_double::KeyDouble;
 mod lock_double;
 pub use lock_double::LockDouble;
 
+mod unanswered_port;
+pub use unanswered_port::UnansweredPort;
+
 mod upstream;
 pub use upstream::Upstream;
 

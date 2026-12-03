@@ -15,12 +15,14 @@
 //! whole [`ControlPayload`](crate::ControlPayload), and [`decode()`] is told
 //! the generation the header carried.
 //!
-//! What a record says about the Keyring is the Keyring segments the commit
-//! added and removed ([`segments`]); everything else it carries is [`body`]'s.
+//! [`codec`] encodes and decodes the whole record and writes its two schema
+//! numbers. What a record says about the Keyring is the Keyring segments the
+//! commit added and removed ([`keyring`]); everything else it carries is
+//! [`body`]'s.
 //! A record of a schema below 6, which named one Keyring tuple in place of the
 //! segments, is a form this build no longer reads (spec: FM-15).
 //!
-//! Neither half of this module states the order `additions`, `removals`, and
+//! None of these modules states the order `additions`, `removals`, and
 //! `renames` are written in: [`JournalRecord`](coffret_model::JournalRecord)
 //! holds them in it, so the encoder writes them out as they stand and the
 //! decoder hands what it read to that constructor. A payload out of order is
@@ -29,8 +31,10 @@
 
 mod body;
 
-mod segments;
-pub use segments::{decode, encode};
+mod codec;
+pub use codec::{decode, encode};
+
+mod keyring;
 
 mod rename;
 
