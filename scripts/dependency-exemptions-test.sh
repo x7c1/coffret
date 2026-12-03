@@ -125,6 +125,53 @@ EOF
   printf '%s\n' "$dir"
 }
 
+# A tree whose backend/deny.toml writes `[advisories] ignore` on one line as
+# $2, under a comment block reviewed by the date $3, and names advisory ids
+# after it, in comments and beside values of later sections, none of which is
+# an exemption.
+deny_one_line_tree() {
+  local dir="$work/$1"
+  mkdir -p "$dir/backend"
+  cat >"$dir/backend/deny.toml" <<EOF
+[advisories]
+# The rule, which mentions review-by: YYYY-MM-DD without being one.
+# Why anything below is here.
+# review-by: $3
+$2
+# RUSTSEC-2026-0097 is named here without being ignored.
+unused-ignored-advisory = "deny"
+
+[licenses]
+# Neither is RUSTSEC-2026-0098.
+allow = [
+  "MIT", # nor RUSTSEC-2026-0099
+]
+
+[bans]
+deny = []
+EOF
+  printf '%s\n' "$dir"
+}
+
+# A tree whose frontend/pnpm-workspace.yaml exempts two advisories in the YAML
+# flow form, on the key's own line, under a comment reviewed by the date $2.
+audit_flow_tree() {
+  local dir="$work/$1"
+  mkdir -p "$dir/frontend"
+  printf '{"name":"fixture","private":true}\n' >"$dir/frontend/package.json"
+  printf "lockfileVersion: '9.0'\n" >"$dir/frontend/pnpm-lock.yaml"
+  cat >"$dir/frontend/pnpm-workspace.yaml" <<EOF
+auditConfig:
+  # Why both are here.
+  # review-by: $2
+  ignoreGhsas: [GHSA-aaaa-aaaa-aaaa, 'GHSA-bbbb-bbbb-bbbb'] # not GHSA-eeee-eeee-eeee
+
+overrides:
+  some-package: 1.0.0
+EOF
+  printf '%s\n' "$dir"
+}
+
 # Writes, in file $1, the text $3 on lines of its own after the line $2.
 insert_after() {
   awk -v at="$2" -v text="$3" '{ print } $0 == at { print text }' "$1" >"$1.new"
@@ -198,6 +245,14 @@ expect "deny: an unmatched ignore that would only warn is refused" deny "$unmatc
 expect "deny: cargo deny failing fails the run" deny "$(deny_tree deny-cargo-fails 2026-12-17)" 1 \
   "cargo deny failed" STUB_STATUS=1
 
+expect "deny: an empty one-line ignore list ends there, taking no id named after it" deny \
+  "$(deny_one_line_tree deny-one-line-empty 'ignore = []' 2026-12-01)" 0 ""
+one_line="$(deny_one_line_tree deny-one-line-entry 'ignore = [ { id = "RUSTSEC-2026-0003", reason = "the one" } ]' 2026-12-01)"
+expect "deny: an exemption in a one-line ignore list takes its block's review date" deny "$one_line" 1 \
+  "backend/deny.toml: RUSTSEC-2026-0003 was to be reviewed by 2026-12-01"
+expect "deny: a one-line ignore list ends at its bracket, taking no id named after it" deny "$one_line" 0 "" \
+  COFFRET_EXEMPTIONS_TODAY=2026-11-30
+
 # audit
 
 expect "audit: a review date in the future passes" audit "$(audit_tree audit-future 2026-12-17)" 0 ""
@@ -226,6 +281,15 @@ expect "audit: no report from pnpm is a failure, not a pass" audit "$unmatched" 
   "gave no report of advisories" STUB_FOUND=garbled
 expect "audit: pnpm audit failing fails the run" audit "$(audit_tree audit-pnpm-fails 2026-12-17)" 1 \
   "pnpm audit failed" STUB_STATUS=1
+
+flow="$(audit_flow_tree audit-flow 2026-12-01)"
+expect "audit: exemptions in the flow form take their block's review date" audit "$flow" 1 \
+  "frontend/pnpm-workspace.yaml: GHSA-bbbb-bbbb-bbbb was to be reviewed by 2026-12-01"
+expect "audit: the flow form takes no id from a comment beside it" audit "$flow" 0 "" \
+  COFFRET_EXEMPTIONS_TODAY=2026-11-30 STUB_FOUND="GHSA-aaaa-aaaa-aaaa GHSA-bbbb-bbbb-bbbb"
+expect "audit: an exempted id in the flow form the lockfile no longer reports fails" audit "$flow" 1 \
+  "GHSA-aaaa-aaaa-aaaa is exempted, but pnpm audit no longer reports it" \
+  COFFRET_EXEMPTIONS_TODAY=2026-11-30 STUB_FOUND="GHSA-bbbb-bbbb-bbbb"
 
 if [ "$failures" -gt 0 ]; then
   echo "dependency-exemptions.sh did not answer as expected in $failures case(s)"
