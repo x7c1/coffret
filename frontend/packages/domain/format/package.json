@@ -19,12 +19,12 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@noble/ciphers": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "cborg": "^7.0.0",
     "hash-wasm": "^4.13.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.12"
   }
 }
