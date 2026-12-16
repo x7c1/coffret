@@ -18,7 +18,7 @@ pub struct Frozen {
     /// How many files would each have made a path both a file and a folder,
     /// for which the run packed and committed nothing; `0` where it was not
     /// refused (spec: EP-6).
-    refused: usize,
+    file_and_folder: usize,
 }
 
 impl From<&FreezeOutcome> for Frozen {
@@ -30,7 +30,7 @@ impl From<&FreezeOutcome> for Frozen {
             packed_already: outcome.packed_already,
             committed_head: committed_head(outcome.commit.as_ref()),
             mappings: outcome.mappings,
-            refused: outcome.refused.len(),
+            file_and_folder: outcome.file_and_folder.len(),
         }
     }
 }

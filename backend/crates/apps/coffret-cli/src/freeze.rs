@@ -126,7 +126,7 @@ fn summary(outcome: &FreezeOutcome) -> Vec<String> {
 /// once the names are changed — each file, the path it would make both and
 /// what to rename are its finding's, printed below.
 fn refused(outcome: &FreezeOutcome) -> Option<String> {
-    let files = match outcome.refused.len() {
+    let files = match outcome.file_and_folder.len() {
         0 => return None,
         1 => "1 file".to_owned(),
         n => format!("{n} files"),
@@ -172,7 +172,7 @@ mod tests {
             packed_already: 0,
             mappings,
             surfaced: Vec::new(),
-            refused: Vec::new(),
+            file_and_folder: Vec::new(),
             unavailable: Vec::new(),
             commit: None,
             short: None,
@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn a_refused_run_says_that_nothing_was_frozen() {
         let refused = |files: &[&str]| FreezeOutcome {
-            refused: files
+            file_and_folder: files
                 .iter()
                 .map(|file| FileAndFolder {
                     path: EntryPath::parse(*file).expect("a valid Entry Path"),
