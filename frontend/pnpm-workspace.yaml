@@ -35,7 +35,7 @@ auditConfig:
     # only patterns written in this repository's own configs and
     # electron-builder's own defaults, never input from outside it. Drop the
     # entry once electron-builder moves to minimatch 11.
-    # review-by: 2026-12-17
+    # review-by: 2026-12-31
     - GHSA-g3hv-75wg-m249
     # minimatch >= 7.4.0 <= 11.0.7, `minimatch.escape()` returning a pattern
     # that matches more or less than the literal string it was given. Only
@@ -46,8 +46,28 @@ auditConfig:
     # and the patterns they match come from this repository's
     # electron-builder.config.js and electron-builder's own defaults. Drop the
     # entry once electron-builder moves to minimatch 11.0.8 or later.
-    # review-by: 2026-12-17
+    # review-by: 2026-12-31
     - GHSA-c859-jr93-m5j4
+    # glob 7.2.3, an absolute `ignore` pattern that is silently not applied.
+    # Only 14.0.6 clears it. Every copy here is pinned by electron-builder's
+    # packaging: @electron/asar 3.4.1 (which app-builder-lib asks for exactly,
+    # and electron-winstaller and @electron/universal also carry) and rimraf 2
+    # under temp. None is a production dependency (`pnpm why glob --prod`
+    # names nothing), and the patterns they pass come from this repository's
+    # electron-builder.config.js and electron-builder's own defaults, never
+    # input from outside it. Drop the entry once electron-builder moves to an
+    # @electron/asar that takes glob 14.
+    # review-by: 2026-12-31
+    - GHSA-c6wh-w8c3-cv3g
+    # semver 7.7.4, a regular expression that backtracks on a crafted version
+    # or range string. Only 7.8.6 clears it, and app-builder-lib, its only
+    # holder here, asks for ~7.7.3. It needs a version string from outside;
+    # app-builder-lib parses only the versions in this repository's
+    # package.json files and in Electron's own releases. Not a production
+    # dependency (`pnpm why semver --prod` names nothing). Drop the entry once
+    # app-builder-lib accepts semver 7.8.6 or later.
+    # review-by: 2026-12-31
+    - GHSA-rfgr-cjwv-66j6
     # tar 7, in app-builder-lib and in node-gyp under
     # @electron/rebuild, both pinned by electron-builder, which asks for ^7:
     # symlink and path containment bypasses, PAX and ustar header parsing
@@ -65,7 +85,7 @@ auditConfig:
     # turns off (`npmRebuild: false`, `nodeGypRebuild: false`; the addon is
     # built by cargo). None is a production dependency (`pnpm why tar --prod`
     # names nothing). Drop these entries once electron-builder moves to tar 8.
-    # review-by: 2026-12-17
+    # review-by: 2026-12-31
     - GHSA-25mm-r35j-6hgm
     - GHSA-mhqm-9wj8-w7r4
     - GHSA-jmj2-9c5q-vw73
@@ -83,6 +103,11 @@ auditConfig:
     - GHSA-ffhw-4r4q-5cwv
     - GHSA-7c32-79xj-j3jp
     - GHSA-72fp-85cc-g945
+    - GHSA-343g-5v7x-x325
+    - GHSA-5qxq-cgm8-6j7r
+    - GHSA-9239-v992-p74f
+    - GHSA-9hmx-4f52-v64x
+    - GHSA-xm6h-2993-3ch9
 
 # global-agent 3, which the Electron download inside electron-builder asks for
 # (and calls only behind a proxy, ELECTRON_GET_USE_PROXY), carries roarr 2 and

@@ -47,26 +47,7 @@ all-features = false
 # date moved 15 days on. An entry that matches nothing in the tree fails the run
 # too (`unused-ignored-advisory` below), so a waiver cannot sit here once it has
 # stopped applying, hiding the same advisory should it come back another way.
-ignore = [
-  # pin-utils is unmaintained, which is not a known vulnerability in it. It is
-  # not a dependency of ours: it comes in only through the AWS SDK
-  # (aws-smithy-http, aws-smithy-runtime, aws-smithy-types), and no SDK release
-  # drops it yet. Take this out once the SDK does; the run fails when this
-  # entry stops matching anything.
-  # review-by: 2026-12-17
-  { id = "RUSTSEC-2026-0441", reason = "unmaintained, not vulnerable; reaches us only through the AWS SDK" },
-  # chrono is unmaintained, which is not a known vulnerability in it either. It
-  # is not a dependency of ours, and nothing that ships reaches it: it comes in
-  # only through the test clients the S3 cases are answered from
-  # (aws-smithy-http-client's `test-util`, a dev-dependency, via
-  # aws-smithy-protocol-test and cbor-diag), and no SDK release drops it yet.
-  # The trash crate, which used to bring it into the shipping tree for the
-  # deletion date it writes, now does that with jiff. Take this out once the
-  # SDK's test clients stop pulling chrono in; the run fails when this entry
-  # stops matching anything.
-  # review-by: 2026-12-17
-  { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; reaches us only through the AWS SDK's test clients" },
-]
+ignore = []
 # An entry above that the tree no longer reports is an error rather than the
 # default warning, which nobody reads on a run that passes.
 unused-ignored-advisory = "deny"
