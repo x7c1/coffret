@@ -117,17 +117,18 @@ impl From<&FreezeOutcome> for Findings {
         });
         // First, because they are the reason the run packed nothing, and
         // each one says so (spec: EP-6).
-        let refused = outcome
-            .refused
-            .iter()
-            .map(|FileAndFolder { path, both, mapped }| Finding::Surfaced {
-                path: path.clone(),
-                reason: FindingReason::FileAndFolder {
-                    both: both.clone(),
-                    mapped: *mapped,
-                    froze_nothing: true,
-                },
-            });
+        let file_and_folder =
+            outcome
+                .file_and_folder
+                .iter()
+                .map(|FileAndFolder { path, both, mapped }| Finding::Surfaced {
+                    path: path.clone(),
+                    reason: FindingReason::FileAndFolder {
+                        both: both.clone(),
+                        mapped: *mapped,
+                        froze_nothing: true,
+                    },
+                });
 
         let lapsed = outcome
             .lapsed
@@ -139,7 +140,7 @@ impl From<&FreezeOutcome> for Findings {
         let settled = outcome.settled.iter().cloned().map(Finding::Settled);
 
         Self(
-            refused
+            file_and_folder
                 .chain(surfaced)
                 .chain(lapsed)
                 .chain(unavailable(&outcome.unavailable))
@@ -707,7 +708,7 @@ mod tests {
             commit: None,
             retained_keyrings: Vec::new(),
         };
-        let freeze = |refused| FreezeOutcome {
+        let freeze = |file_and_folder| FreezeOutcome {
             settled: Vec::new(),
             released: 0,
             lapsed: Vec::new(),
@@ -716,7 +717,7 @@ mod tests {
             packed_already: 0,
             mappings: 2,
             surfaced: Vec::new(),
-            refused,
+            file_and_folder,
             unavailable: Vec::new(),
             commit: None,
             short: None,
@@ -1185,7 +1186,7 @@ mod tests {
             packed_already: 0,
             mappings: 1,
             surfaced: Vec::new(),
-            refused: Vec::new(),
+            file_and_folder: Vec::new(),
             unavailable: Vec::new(),
             commit: Some(unfinished_commit(container_id)),
             short: None,
@@ -1224,7 +1225,7 @@ mod tests {
             packed_already: 0,
             mappings: 1,
             surfaced: Vec::new(),
-            refused: Vec::new(),
+            file_and_folder: Vec::new(),
             unavailable: Vec::new(),
             commit: None,
             short: None,
@@ -1469,7 +1470,7 @@ mod tests {
             packed_already: 2,
             mappings: 1,
             surfaced: Vec::new(),
-            refused: Vec::new(),
+            file_and_folder: Vec::new(),
             unavailable: Vec::new(),
             commit: None,
             short: Some(short_keyring(1, 0)),
@@ -1578,7 +1579,7 @@ mod tests {
             packed_already: 0,
             mappings: 1,
             surfaced: Vec::new(),
-            refused: Vec::new(),
+            file_and_folder: Vec::new(),
             unavailable: Vec::new(),
             commit: Some(repaired()),
             short: None,

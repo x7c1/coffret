@@ -94,7 +94,7 @@ pub async fn a_freeze_is_refused_whole_where_a_file_would_make_a_path_both_a_fil
         .await
         .expect("the preview must succeed");
     assert_eq!(
-        preview.refused,
+        preview.file_and_folder,
         vec![stands_in_the_way()],
         "the preview names the file that stands in the way, as the run will",
     );
@@ -102,13 +102,13 @@ pub async fn a_freeze_is_refused_whole_where_a_file_would_make_a_path_both_a_fil
     let outcome = freeze(fixture, &keys, TARGET, 1).await;
 
     assert_eq!(
-        outcome.refused,
+        outcome.file_and_folder,
         vec![stands_in_the_way()],
         "the run names the file, and the path it would make both, which the folder of the \
          two is mapped at",
     );
     assert_eq!(
-        outcome.refused, preview.refused,
+        outcome.file_and_folder, preview.file_and_folder,
         "the run refuses exactly what the preview said it would",
     );
     assert!(outcome.packs.is_empty(), "nothing is packed");
@@ -154,7 +154,7 @@ pub async fn a_reservation_is_kept_through_a_refused_freeze_and_packed_once_the_
 
     let refused = freeze(fixture, &keys, TARGET, 1).await;
 
-    assert_eq!(refused.refused, vec![stands_in_the_way()]);
+    assert_eq!(refused.file_and_folder, vec![stands_in_the_way()]);
     assert_eq!(refused.released, 0, "no reservation is decided");
     assert_eq!(refused.lapsed, Vec::new(), "and none lapses");
     assert_eq!(
@@ -172,7 +172,11 @@ pub async fn a_reservation_is_kept_through_a_refused_freeze_and_packed_once_the_
 
     let packed = freeze(fixture, &keys, TARGET, 2).await;
 
-    assert_eq!(packed.refused, Vec::new(), "nothing stands in the way");
+    assert_eq!(
+        packed.file_and_folder,
+        Vec::new(),
+        "nothing stands in the way"
+    );
     assert_eq!(packed.frozen_entries(), 3, "every file is packed");
     for path in ["notes.txt", "top.jpg", "notes/x.pdf"] {
         assert!(held(fixture, path).await, "{path} is in the Library");

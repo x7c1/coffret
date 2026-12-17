@@ -37,7 +37,7 @@ pub(super) struct Survey {
     ///
     /// Where there is any, [`selected`](Self::selected) is empty: the run
     /// packs nothing and commits nothing.
-    pub(super) refused: Vec<FileAndFolder>,
+    pub(super) file_and_folder: Vec<FileAndFolder>,
 }
 
 /// What a run makes of one reservation all of whose paths it considered
