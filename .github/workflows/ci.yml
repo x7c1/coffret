@@ -51,6 +51,15 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
+      # No restore key: a run whose Cargo.lock matches no saved cache starts
+      # cold and saves what that lockfile builds. A pull request's runs can
+      # restore main's caches but main's cannot restore a pull request's, so
+      # a lockfile change starts cold once on its pull request and once more
+      # on main after the merge. Restoring an older lockfile's cache instead
+      # would carry its builds of versions no longer in the lockfile into the
+      # new one, since cargo never removes them, so the cache would grow with
+      # every lockfile change. An exact hit saves nothing, so a key's cache
+      # never grows after it is first saved.
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -58,11 +67,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             backend/target
-          # `-backend-`, so that the restore key below cannot match the other
-          # jobs' keys, which share the `-cargo-` prefix.
           key: ${{ runner.os }}-cargo-backend-${{ hashFiles('backend/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-backend-
 
       # A restored target may hold builds of this workspace newer than the
       # checkout; scripts/forget-workspace-builds.sh says why that matters.
@@ -314,6 +319,8 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
+      # See the backend job: no restore key, so that the cache holds what this
+      # Cargo.lock builds and nothing an older one left behind.
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -322,8 +329,6 @@ jobs:
             ~/.cargo/git
             backend/target
           key: ${{ runner.os }}-cargo-interop-${{ hashFiles('backend/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-interop-
 
       # A restored target may hold builds of this workspace newer than the
       # checkout; scripts/forget-workspace-builds.sh says why that matters.
@@ -369,6 +374,8 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
+      # See the backend job: no restore key, so that the cache holds what this
+      # Cargo.lock builds and nothing an older one left behind.
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -377,8 +384,11 @@ jobs:
             ~/.cargo/git
             backend/target
           key: ${{ runner.os }}-cargo-s3-store-${{ hashFiles('backend/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-s3-store-
+
+      # A restored target may hold builds of this workspace newer than the
+      # checkout; scripts/forget-workspace-builds.sh says why that matters.
+      - name: Rebuild the workspace's own crates
+        run: scripts/forget-workspace-builds.sh backend
 
       - name: Conformance suite against MinIO
         run: make s3-store-it
@@ -409,6 +419,8 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
+      # See the backend job: no restore key, so that the cache holds what this
+      # Cargo.lock builds and nothing an older one left behind.
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -417,8 +429,6 @@ jobs:
             ~/.cargo/git
             backend/target
           key: ${{ runner.os }}-cargo-e2e-${{ hashFiles('backend/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-e2e-
 
       # A restored target may hold builds of this workspace newer than the
       # checkout; scripts/forget-workspace-builds.sh says why that matters. Here
