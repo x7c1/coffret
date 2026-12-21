@@ -273,7 +273,7 @@ function recentOn() {
 }
 
 describe('a name', () => {
-  it('keeps matched folders closed under their folders drawn dimmed, and a matched file alone', async () => {
+  it('keeps matched folders closed under their folders drawn open, and a matched file alone', async () => {
     await opened();
     await typed('star', 'folder:comics/Starfall');
     await waitFor(() => expect(keys()).toContain('file:novels/スターフォール/表紙.jpg'));
@@ -285,9 +285,10 @@ describe('a name', () => {
       'file:novels/スターフォール/表紙.jpg',
     ]);
     expect(status().textContent).toContain('2 matches');
-    // The folders above a match, dimmed and open; the match itself closed.
-    expect(inked('folder:comics')).toBe(COLOR.faint);
-    expect(inked('folder:novels/スターフォール')).toBe(COLOR.faint);
+    // The folders above a match, open and in the same colour as the match;
+    // the match itself closed.
+    expect(inked('folder:comics')).toBe(COLOR.text);
+    expect(inked('folder:novels/スターフォール')).toBe(COLOR.text);
     expect(inked('folder:comics/Starfall')).toBe(COLOR.text);
     expect(tree().getByLabelText('collapse comics')).toBeTruthy();
     expect(tree().getByLabelText('expand Starfall')).toBeTruthy();

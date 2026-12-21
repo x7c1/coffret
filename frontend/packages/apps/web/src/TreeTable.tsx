@@ -165,8 +165,8 @@ import { NOTHING_AT_THIS_PATH, type Tried } from './unmapped';
  * has not committed, dimmed. A prepared path's row offers "Forget this folder".
  *
  * While a filter is on, the rows are the ones it kept, with the folders above
- * them drawn open and dimmed (see [`treeRows`](./tree)), and a line over them
- * says how many matched and offers Clear.
+ * them drawn open (see [`treeRows`](./tree)), and a line over them says how
+ * many matched and offers Clear.
  */
 export function TreeTable({
   rows,
@@ -1312,9 +1312,7 @@ function Row({
                   : folder !== null
                   ? folder.prospective || folder.stranded
                     ? COLOR.accentDeep
-                    : folder.above === true
-                      ? COLOR.faint
-                      : COLOR.text
+                    : COLOR.text
                   : row.kind === 'file' && !row.file.openable
                     ? COLOR.dim
                     : COLOR.text,
