@@ -447,29 +447,28 @@ function FolderMark() {
   );
 }
 
-/** Three sheets fanned behind one another, and how many rows are selected on the front one. */
+/**
+ * Three sheets, each set a step down and to the right of the one before it as
+ * the reader's cover stack is, and how many rows are selected on the front one.
+ */
 function StackedSheets({ count }: { count: number }) {
   return (
     <svg aria-hidden width={96} height={96} viewBox="0 0 48 48">
-      {[
-        { x: 14, y: 6, turn: 8 },
-        { x: 12, y: 8, turn: -6 },
-      ].map(({ x, y, turn }) => (
+      {[6, 3].map((offset) => (
         <rect
-          key={turn}
-          x={x}
-          y={y}
+          key={offset}
+          x={10 + offset}
+          y={6 + offset}
           width={22}
           height={30}
           rx={2}
-          transform={`rotate(${turn} 24 24)`}
           fill={COLOR.panel}
-          stroke={COLOR.border}
+          stroke={COLOR.dim}
           strokeWidth={1}
         />
       ))}
-      <rect x={13} y={10} width={22} height={30} rx={2} fill={COLOR.ground} stroke={COLOR.dim} strokeWidth={1} />
-      <text x={24} y={29} textAnchor="middle" fontSize={11} fontWeight={600} fill={COLOR.text}>
+      <rect x={10} y={6} width={22} height={30} rx={2} fill={COLOR.ground} stroke={COLOR.dim} strokeWidth={1} />
+      <text x={21} y={25} textAnchor="middle" fontSize={11} fontWeight={600} fill={COLOR.text}>
         {count}
       </text>
     </svg>
