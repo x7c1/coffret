@@ -5,6 +5,7 @@ import type { ListedFile, ListedFolder, Listing } from '@coffret/api';
 import { size } from './humanize';
 import {
   aheadIn,
+  coverSheetSize,
   counterOf,
   NO_IMAGES,
   READ_ON_WITHIN,
@@ -247,5 +248,25 @@ describe('the sheet in the URL', () => {
       fileKey('shelf/vol-1/p1.jpg'),
     );
     expect(sheetKey({ folder: 'shelf', open: null })).toBeNull();
+  });
+});
+
+describe('coverSheetSize', () => {
+  it('is shaped as a page where no cover shapes it', () => {
+    expect(coverSheetSize(null)).toEqual({ width: 231, height: 308 });
+  });
+
+  it('is shaped as the cover drawn on it, its longer side the same either way', () => {
+    expect(coverSheetSize({ width: 3000, height: 2000 })).toEqual({ width: 308, height: 205 });
+    expect(coverSheetSize({ width: 1000, height: 1414 })).toEqual({ width: 218, height: 308 });
+  });
+
+  it('is never more than twice as long one way as the other', () => {
+    expect(coverSheetSize({ width: 5000, height: 500 })).toEqual({ width: 308, height: 154 });
+    expect(coverSheetSize({ width: 500, height: 5000 })).toEqual({ width: 154, height: 308 });
+  });
+
+  it('is shaped as a page for a picture that has no size', () => {
+    expect(coverSheetSize({ width: 0, height: 0 })).toEqual({ width: 231, height: 308 });
   });
 });

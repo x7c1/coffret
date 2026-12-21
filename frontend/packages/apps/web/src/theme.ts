@@ -153,17 +153,20 @@ export const SHEET_COLOR = {
   dim: '#a3a8b0',
   /** Its lines and frames: a step off the ground, as `border` is on the screen. */
   border: '#2a2d33',
-  /** What stands on its ground — its buttons, the sheets fanned behind a cover — as `panel` does on the screen. */
+  /** What stands on its ground — its buttons — as `panel` does on the screen. */
   raised: '#1b1d21',
   /** A refusal said on the sheet: `refused` lightened to be read on its ground. */
   refused: '#f97066',
   /**
-   * The two sheets fanned behind a folder's cover, the farther the darker:
-   * light enough against the ground to read as paper under the cover rather
-   * than as part of the dark.
+   * The sheet a folder's cover stands on, and the two set behind it, the
+   * farther the lighter: each a step off the ground, so the stack reads as
+   * paper over the dark and the cover's sheet as the top of it.
    */
-  stackFar: '#4a4f58',
-  stackNear: '#646a74',
+  stackFront: '#1f2126',
+  stackNear: '#2c2f35',
+  stackFar: '#3a3e46',
+  /** The edge of every sheet of the stack: what keeps the cover's sheet apart from the ground and the sheets apart from one another. */
+  stackEdge: '#4a4f58',
 } as const;
 
 /** The shadows, named for what casts them: each one is a colour too. */

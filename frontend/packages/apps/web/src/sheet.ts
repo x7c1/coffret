@@ -236,3 +236,33 @@ export function aheadIn(listing: Listing, next: string, count: number): string[]
         .slice(0, count)
         .map((page) => page.path);
 }
+
+/** The width and height of what a picture drew, in its own pixels. */
+export interface Shape {
+  width: number;
+  height: number;
+}
+
+/**
+ * The size of the sheet a folder's cover stands on, for what it holds: shaped
+ * as the cover drawn on it, its longer side `COVER_SHEET_LONG`, and shaped as a
+ * page — taller than wide — where nothing is drawn yet or nothing is to be. Whatever the cover is, the
+ * sheet is never more than twice as long one way as the other, so a strip of
+ * a picture still stands on a sheet rather than on a line.
+ */
+export function coverSheetSize(shape: Shape | null): Shape {
+  const ratio =
+    shape === null || shape.width <= 0 || shape.height <= 0
+      ? COVER_SHEET_PAGE_RATIO
+      : Math.min(COVER_SHEET_MOST_RATIO, Math.max(1 / COVER_SHEET_MOST_RATIO, shape.width / shape.height));
+  return ratio >= 1
+    ? { width: COVER_SHEET_LONG, height: Math.round(COVER_SHEET_LONG / ratio) }
+    : { width: Math.round(COVER_SHEET_LONG * ratio), height: COVER_SHEET_LONG };
+}
+
+/** The longer side of the cover's sheet: about half a page's height on a laptop's screen. */
+const COVER_SHEET_LONG = 308;
+/** The cover's sheet's width over its height where no cover shapes it: a page's, taller than wide. */
+const COVER_SHEET_PAGE_RATIO = 3 / 4;
+/** How much longer one side of the cover's sheet may be than the other, whatever the cover's shape. */
+const COVER_SHEET_MOST_RATIO = 2;

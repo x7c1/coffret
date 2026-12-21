@@ -10,11 +10,13 @@ import { ReconnectOffer, type Offer } from './ReconnectOffer';
 import { refusedAsRanOut } from './ranOut';
 import {
   aheadIn,
+  coverSheetSize,
   readsOnFrom,
   sheetShows,
   sheetWanted,
   UNSUPPORTED,
   type Counter,
+  type Shape,
   type Sheeted,
   type SheetShows,
 } from './sheet';
@@ -402,31 +404,7 @@ function Body({
         />
       );
     case 'folder':
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, maxWidth: '100%' }}>
-          <Stack>
-            {shows.cover !== null ? (
-              <Picture
-                shown={shown}
-                name={shows.cover.name}
-                alt={`cover of ${row.name}`}
-                remote={shows.cover.state === 'remote'}
-                onRetry={onRetry}
-                reconnect={reconnect}
-                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }}
-              />
-            ) : (
-              <span style={{ color: SHEET_COLOR.dim, fontSize: 13, textAlign: 'center', padding: 12 }}>
-                {shows.refused ?? shows.note}
-              </span>
-            )}
-          </Stack>
-          <div style={{ textAlign: 'center' }}>
-            <p style={{ margin: 0, fontSize: 15, fontWeight: 600, overflowWrap: 'anywhere' }}>{row.name}</p>
-            <p style={{ margin: '4px 0 0', fontSize: 13, color: SHEET_COLOR.dim }}>{shows.caption}</p>
-          </div>
-        </div>
-      );
+      return <FolderCover row={row} shows={shows} shown={shown} onRetry={onRetry} reconnect={reconnect} />;
     case 'unsupported':
       return (
         <div style={{ textAlign: 'center', padding: 16 }}>
@@ -437,22 +415,81 @@ function Body({
   }
 }
 
-/**
- * The cover's place: two sheets fanned behind a third, which holds the cover
- * — or the line saying there is none. Smaller than a page is drawn, so a
- * folder is never taken for the first page in it.
- */
-function Stack({ children }: { children: ReactNode }) {
+/** A folder on the sheet: its cover on a stack of sheets, and under it its name and what it holds. */
+function FolderCover({
+  row,
+  shows,
+  shown,
+  onRetry,
+  reconnect,
+}: {
+  row: Sheeted;
+  shows: Extract<SheetShows, { kind: 'folder' }>;
+  shown: Shown;
+  onRetry: () => void;
+  reconnect: Offer | null;
+}) {
+  // The shape of what the cover drew, kept with the address it was drawn from
+  // so that the cover of the folder before never shapes this one's stack.
+  const [drawn, setDrawn] = useState<{ url: string; shape: Shape } | null>(null);
+  const url = shows.cover !== null && shown.status === 'ready' ? shown.url : null;
+  const shape = drawn !== null && drawn.url === url ? drawn.shape : null;
   return (
-    <div style={{ position: 'relative', width: STACK_WIDTH, height: STACK_HEIGHT, maxWidth: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, maxWidth: '100%' }}>
+      <Stack shape={shape}>
+        {shows.cover !== null ? (
+          <Picture
+            shown={shown}
+            name={shows.cover.name}
+            alt={`cover of ${row.name}`}
+            remote={shows.cover.state === 'remote'}
+            onRetry={onRetry}
+            reconnect={reconnect}
+            onShape={(drawnShape) => url !== null && setDrawn({ url, shape: drawnShape })}
+            style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }}
+          />
+        ) : (
+          <span style={{ color: SHEET_COLOR.dim, fontSize: 13, textAlign: 'center', padding: 12 }}>
+            {shows.refused ?? shows.note}
+          </span>
+        )}
+      </Stack>
+      <div style={{ textAlign: 'center' }}>
+        <p style={{ margin: 0, fontSize: 15, fontWeight: 600, overflowWrap: 'anywhere' }}>{row.name}</p>
+        <p style={{ margin: '4px 0 0', fontSize: 13, color: SHEET_COLOR.dim }}>{shows.caption}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The cover's place: a sheet holding the cover — or the line saying there is
+ * none — with two more behind it, each set a step down and to the right, so
+ * the edges showing below and beside it read as a stack of pages. None is
+ * turned: sheets fanned at angles read as a shape of their own before they
+ * read as paper. The sheets take the cover's shape, wide for a wide one (see
+ * [`coverSheetSize`](./sheet)). Smaller than a page is drawn, so a folder is
+ * never taken for the first page in it.
+ */
+function Stack({ shape, children }: { shape: Shape | null; children: ReactNode }) {
+  const sheet = coverSheetSize(shape);
+  return (
+    <div
+      style={{
+        position: 'relative',
+        width: sheet.width + 2 * STACK_STEP,
+        height: sheet.height + 2 * STACK_STEP,
+        maxWidth: '100%',
+      }}
+    >
       {[
-        { turn: 6, ink: SHEET_COLOR.stackFar },
-        { turn: -4, ink: SHEET_COLOR.stackNear },
-      ].map(({ turn, ink }) => (
+        { offset: 2 * STACK_STEP, ink: SHEET_COLOR.stackFar },
+        { offset: STACK_STEP, ink: SHEET_COLOR.stackNear },
+      ].map(({ offset, ink }) => (
         <div
-          key={turn}
+          key={offset}
           aria-hidden
-          style={{ ...STACK_SHEET, background: ink, borderColor: ink, transform: `rotate(${turn}deg)` }}
+          style={{ ...STACK_SHEET, background: ink, transform: `translate(${offset}px, ${offset}px)` }}
         />
       ))}
       <div
@@ -462,7 +499,7 @@ function Stack({ children }: { children: ReactNode }) {
           alignItems: 'center',
           justifyContent: 'center',
           overflow: 'hidden',
-          background: SHEET_COLOR.ground,
+          background: SHEET_COLOR.stackFront,
         }}
       >
         {children}
@@ -479,6 +516,7 @@ function Picture({
   remote,
   onRetry,
   reconnect,
+  onShape,
   style,
 }: {
   shown: Shown;
@@ -488,6 +526,8 @@ function Picture({
   remote: boolean;
   onRetry: () => void;
   reconnect: Offer | null;
+  /** Told the shape of the picture once it is drawn. */
+  onShape?: (shape: Shape) => void;
   style: CSSProperties;
 }) {
   switch (shown.status) {
@@ -538,7 +578,16 @@ function Picture({
         </div>
       );
     case 'ready':
-      return <img src={shown.url} alt={alt} style={style} />;
+      return (
+        <img
+          src={shown.url}
+          alt={alt}
+          style={style}
+          onLoad={(event) =>
+            onShape?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
+          }
+        />
+      );
   }
 }
 
@@ -573,9 +622,8 @@ function FileMark() {
  */
 export const SHEET_LEFT = 'max(64px, min(380px, calc(100% - 480px)))';
 
-/** The cover's stack: about half a page's height on a laptop's screen. */
-const STACK_WIDTH = 240;
-const STACK_HEIGHT = 320;
+/** How far each sheet behind the cover is set down and to the right of the one before it. */
+const STACK_STEP = 6;
 
 const SHEET: CSSProperties = {
   position: 'absolute',
@@ -632,12 +680,15 @@ const BODY: CSSProperties = {
   padding: 12,
 };
 
+/** One sheet of the stack, leaving room on the right and below for the two set behind it. */
 const STACK_SHEET: CSSProperties = {
   position: 'absolute',
-  inset: 0,
+  top: 0,
+  left: 0,
+  right: 2 * STACK_STEP,
+  bottom: 2 * STACK_STEP,
   borderRadius: 3,
-  border: `1px solid ${SHEET_COLOR.border}`,
-  background: SHEET_COLOR.raised,
+  border: `1px solid ${SHEET_COLOR.stackEdge}`,
 };
 
 /** Whether a read failed because it was withdrawn, rather than refused. */
