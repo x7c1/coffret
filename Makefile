@@ -197,7 +197,9 @@ s3-store-it:
 # finds without pressing anything because the server was restarted in between,
 # a book's pages dropped into a folder made in the browser and packed
 # together, the reader reading off the end of the album into the book, and the
-# book's folder dragged into the album and renamed there from its row's menu.
+# book's folder dragged into the album and renamed there from its row's menu,
+# and — last, since it waits out a one-minute idle interval for real — the
+# Library locking itself under an open page, which then says why.
 #
 # What it needs: Docker, and a browser it downloads on the first run (a couple
 # of hundred megabytes, kept in Playwright's own cache and reused afterwards).

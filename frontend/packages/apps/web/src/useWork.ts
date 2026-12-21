@@ -15,6 +15,7 @@ import {
   type Freeze,
   type FoundByRead,
   type LibraryState,
+  type LockReason,
   type Logged,
   type PendingMove,
   type Reconnect,
@@ -80,6 +81,12 @@ export function useWork(readerOpen: boolean): {
    * reading its first answer as a lock that just landed.
    */
   library: LibraryState | null;
+  /**
+   * Why the Library is locked, as the last answer said, and `null` where it
+   * is open, locked for a cause the server did not say, or not told yet
+   * (spec: DK-4).
+   */
+  lock: LockReason | null;
   /**
    * How this device's catalog stands with the Library, and `null` until an
    * answer has said.
@@ -159,6 +166,7 @@ export function useWork(readerOpen: boolean): {
   const [log, setLog] = useState<readonly Logged[]>([]);
   const [findings, setFindings] = useState<readonly FoundByRead[]>([]);
   const [library, setLibrary] = useState<LibraryState | null>(null);
+  const [lock, setLock] = useState<LockReason | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [reconnect, setReconnect] = useState<Reconnect | null>(null);
   const [adds, setAdds] = useState<readonly AddUnderWay[]>([]);
@@ -198,6 +206,7 @@ export function useWork(readerOpen: boolean): {
     setLog(work.log);
     setFindings(work.findings);
     setLibrary(work.library);
+    setLock(work.lock);
     setCatalog(work.catalog);
     setReconnect(work.reconnect);
     setAdds(work.adds);
@@ -387,6 +396,7 @@ export function useWork(readerOpen: boolean): {
     log,
     findings,
     library,
+    lock,
     catalog,
     reconnect,
     trouble: standing,

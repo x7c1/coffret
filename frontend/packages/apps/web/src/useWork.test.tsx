@@ -73,6 +73,7 @@ function answer(fill: Fill | null): Work {
   return {
     server: 'one-process',
     library: 'unlocked',
+    lock: null,
     catalog: { state: 'caught_up', stopped: null },
     turn: null,
     fill,

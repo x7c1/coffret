@@ -61,6 +61,7 @@ vi.mock('@coffret/api', async (actual) => ({
 const IDLE: Work = {
   server: 'one-process',
   library: 'unlocked',
+  lock: null,
   catalog: { state: 'caught_up', stopped: null },
   turn: null,
   fill: null,

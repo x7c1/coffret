@@ -1,5 +1,5 @@
 import { authUrl, requested, requestedJson } from './request';
-import type { LibraryState } from './work';
+import { lockReasonOf, type LibraryState, type LockReason } from './work';
 
 /**
  * What an exchange of a launch ticket answers with — `POST /auth/launch`
@@ -23,6 +23,12 @@ export interface SessionStanding {
   expires_in: number;
   /** Whether the Library behind the host is locked. */
   library: LibraryState;
+  /**
+   * Why it is locked, while it is and where the server behind the host knows,
+   * and `null` otherwise (spec: DK-4) — what the work answer would say, which
+   * the host does not forward while the Library is locked.
+   */
+  lock: LockReason | null;
 }
 
 /**
@@ -46,16 +52,25 @@ export function launch(ticket: string, signal?: AbortSignal): Promise<Launched> 
 /**
  * Asks whether `token` still stands, and whether the Library is locked.
  *
+ * And, while it is locked, why where that is known: a reason this client does
+ * not know is read as none (spec: DK-4).
+ *
  * Answered by the host and never by the server, so asking it keeps nothing
  * unlocked (spec: DK-4): it is what a page whose Library locked asks until it
  * is unlocked again, rather than anything under `/api`. A refusal is the
  * caller's to read, since the token asked about may not be the one held.
  */
-export function checkSession(token: string, signal?: AbortSignal): Promise<SessionStanding> {
-  return requestedJson<SessionStanding>(authUrl('session'), {
-    signal,
-    authorization: `Bearer ${token}`,
-  });
+export async function checkSession(token: string, signal?: AbortSignal): Promise<SessionStanding> {
+  const sent = await requestedJson<{ expires_in: number; library: LibraryState; lock?: unknown }>(
+    authUrl('session'),
+    { signal, authorization: `Bearer ${token}` },
+  );
+  return {
+    expires_in: sent.expires_in,
+    library: sent.library,
+    // Narrowed as the work answer's is, and only where the state says locked.
+    lock: sent.library === 'locked' ? lockReasonOf(sent.lock) : null,
+  };
 }
 
 /**

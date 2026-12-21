@@ -178,6 +178,10 @@ async fn a_library_unlocked_in_place_is_served_and_locks_again() {
     assert_eq!(status, 200, "the request after the unlock is served");
     let (_, work) = body_of(served.get("/api/work").await).await;
     assert_eq!(work["library"], "unlocked");
+    assert!(
+        work["lock"].is_null(),
+        "and gives no reason for a lock that is over: {work}"
+    );
 
     tokio::time::advance(QUIET / 2).await;
     tokio::task::yield_now().await;
@@ -497,6 +501,58 @@ async fn a_device_that_locked_itself_says_so_when_asked_what_it_is_doing() {
     let (status, refusal) = route(&served, "GET", "/api/folders").await;
     assert_eq!(status, 423, "which is the state the keyed routes are in");
     assert_eq!(refusal["error"], "locked");
+}
+
+// DK-4: a device that locked itself through the idle interval says
+// that was why, with the interval it was running with, so that whoever comes
+// back to the window learns what happened. Asking why is no more activity than
+// asking whether: the answer is polled across the whole interval and the lock
+// lands under it all the same.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_locked_itself_says_it_was_the_idle_interval_and_how_long() {
+    let served = Served::library().await;
+    served.watch_idle(QUIET).await;
+
+    let (_, work) = body_of(served.get("/api/work").await).await;
+    assert!(
+        work["lock"].is_null(),
+        "an open Library gives no reason: {work}"
+    );
+
+    for _ in 0..4 {
+        tokio::time::advance(QUIET / 4).await;
+        let (status, _) = body_of(served.get("/api/work").await).await;
+        assert_eq!(status, 200);
+    }
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+
+    let (status, work) = body_of(served.get("/api/work").await).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        work["library"], "locked",
+        "the asking did not defer the lock"
+    );
+    assert_eq!(work["lock"]["cause"], "idle");
+    assert_eq!(
+        work["lock"]["idle_seconds"],
+        QUIET.as_secs(),
+        "and names the interval this server runs with",
+    );
+}
+
+// DK-4: a lock this server cannot vouch for the making of says no
+// reason at all rather than a guessed one — the device is locked, and that is
+// all the answer says.
+#[tokio::test]
+async fn a_lock_of_unknown_cause_gives_no_reason() {
+    let served = Served::library().await;
+    served.lock();
+
+    let (status, work) = body_of(served.get("/api/work").await).await;
+    assert_eq!(status, 200);
+    assert_eq!(work["library"], "locked");
+    assert!(work["lock"].is_null(), "{work}");
 }
 
 // DK-4, and the span rather than the moment: the interval is quiet since

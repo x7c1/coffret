@@ -47,6 +47,7 @@ import type {
   FreezePreview,
   FreezeStatus,
   LibraryState,
+  LockReason,
   Phase,
   Reconnect,
   ReconnectState,
@@ -237,6 +238,7 @@ const CATALOG_STATES: Literals<CatalogState> = {
   behind: true,
 };
 const LIBRARY_STATES: Literals<LibraryState> = { locked: true, unlocked: true };
+const LOCK_CAUSES: Literals<LockReason['cause']> = { idle: true };
 const RECONNECT_STATES: Literals<ReconnectState> = {
   waiting: true,
   renewed: true,
@@ -680,6 +682,7 @@ function work(value: unknown, where: string): Work {
   const fields = object(value, where, [
     'server',
     'library',
+    'lock',
     'catalog',
     'turn',
     'fill',
@@ -695,6 +698,7 @@ function work(value: unknown, where: string): Work {
   return {
     server: string(fields.server, `${where}.server`),
     library: one(LIBRARY_STATES, fields.library, `${where}.library`),
+    lock: nullable(fields.lock, (value) => lockReason(value, `${where}.lock`)),
     catalog: catalog(fields.catalog, `${where}.catalog`),
     turn: nullable(fields.turn, (value) => one(TURN_TAKERS, value, `${where}.turn`)),
     fill: nullable(fields.fill, (value) => fill(value, `${where}.fill`)),
@@ -706,6 +710,14 @@ function work(value: unknown, where: string): Work {
     log: list(fields.log, `${where}.log`, logged),
     adds: list(fields.adds, `${where}.adds`, addUnderWay),
     findings: list(fields.findings, `${where}.findings`, foundByRead),
+  };
+}
+
+function lockReason(value: unknown, where: string): LockReason {
+  const fields = object(value, where, ['cause', 'idle_seconds']);
+  return {
+    cause: one(LOCK_CAUSES, fields.cause, `${where}.cause`),
+    idle_seconds: number(fields.idle_seconds, `${where}.idle_seconds`),
   };
 }
 
@@ -1059,6 +1071,7 @@ it('reads every work answer the server sends through the Work type', () => {
     PHASES,
     CATALOG_STATES,
     LIBRARY_STATES,
+    LOCK_CAUSES,
     FINDING_REASONS,
     RECONNECT_STATES,
   ]) {

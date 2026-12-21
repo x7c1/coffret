@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   addFiles,
@@ -120,7 +120,7 @@ import type { Edits, Numbering } from './renumber';
 import { askWhatIsNew, catalogLine, catchUpLanded } from './refresh';
 import { RemoteHeadLooks } from './remoteHead';
 import { counterOf, sheetKey, sheetOn } from './sheet';
-import { LockedScreen } from './Locked';
+import { HostLockReason, LockedScreen } from './Locked';
 import { Region } from './Region';
 import { heldAfter, strandedFolders } from './stranded';
 import { useRunReloads } from './runReloads';
@@ -535,6 +535,13 @@ export function App() {
   // and it comes back of itself once the unlock lands and the questions are
   // asked again.
   const locked = custody === 'locked' || refusedLocked;
+  // Why it locked, where something said (spec: DK-4): the work answer, where
+  // it was answered locked, or — behind the explorer host, which refuses the
+  // work answer while the Library is locked — the host's session answer, which
+  // the page holding the session provides. Nothing is guessed: with neither,
+  // the locked screen draws no reason.
+  const hostLockReason = useContext(HostLockReason);
+  const lockReason = (custody === 'locked' ? work.lock : null) ?? hostLockReason;
   useEffect(() => setFilterOpen(!locked), [locked]);
   // Whether the Library has anything this device has not caught up with, which
   // is what draws the sync icon as waiting. Looked at as the page comes up,
@@ -2233,7 +2240,7 @@ export function App() {
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         <main style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           {locked ? (
-            <LockedScreen unlock={unlockOffer} />
+            <LockedScreen unlock={unlockOffer} reason={lockReason} />
           ) : (
             <>
               {/* Why the rows below may not be the Library. Every listing comes out

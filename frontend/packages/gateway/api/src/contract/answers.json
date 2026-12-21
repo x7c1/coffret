@@ -308,6 +308,7 @@
       "findings": [],
       "freeze": null,
       "library": "unlocked",
+      "lock": null,
       "log": [],
       "moves": [
         {

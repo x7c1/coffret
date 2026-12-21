@@ -24,7 +24,7 @@ function host(admitted: string[] = []): Asking & {
     ),
     checkSession: vi.fn((token: string): Promise<SessionStanding> =>
       admitted.includes(token)
-        ? Promise.resolve({ expires_in: 600, library: 'unlocked' })
+        ? Promise.resolve({ expires_in: 600, library: 'unlocked', lock: null })
         : Promise.reject(new Refusal('authentication_required', 401, 'no session')),
     ),
   };

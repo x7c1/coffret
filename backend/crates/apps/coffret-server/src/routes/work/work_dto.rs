@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+use crate::lock::LockDto;
 use crate::pending_rows::TurnTaker;
 use crate::state::ServerState;
 
@@ -61,6 +62,14 @@ pub struct WorkDto {
     /// Which of the two states this device holds the Library in, in the words
     /// DK-1 uses: `locked` or `unlocked`.
     pub(super) library: &'static str,
+    /// Why the Library is locked, while it is and where this server knows —
+    /// `{"cause": "idle", "idle_seconds": …}` after the idle interval ran out
+    /// — and `null` while it is open or locked for a cause it cannot tell
+    /// (spec: DK-4).
+    ///
+    /// Read beside the state for the state's own reason: it takes no key, and
+    /// so asking it is no part of the activity that defers the lock.
+    pub(super) lock: Option<LockDto>,
     /// How this device's catalog stands with the Library.
     pub(super) catalog: CatalogDto,
     /// Which flow's run holds this device's pending rows right now — `sync`,
@@ -156,6 +165,7 @@ impl WorkDto {
             } else {
                 "locked"
             },
+            lock: state.locked_by().map(LockDto::of),
             catalog: CatalogDto::of(&state.catalog.standing()),
             turn: turn.map(TurnTaker::as_str),
             fill: state.fills.reported().as_ref().map(FillDto::of),

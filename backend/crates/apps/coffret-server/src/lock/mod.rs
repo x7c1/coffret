@@ -50,7 +50,9 @@
 //! for a reader whose pages nobody is turning is not soon. So it reads the state
 //! out of the question it is already asking and gives the plaintext up. Reading
 //! it takes no key and so is not activity — the interval runs out under the very
-//! polling that reports it.
+//! polling that reports it. Beside the state it carries why, where the server
+//! knows: a lock the idle interval made says so, with the interval, and
+//! [`LockCause`] is that; a lock of any other making says nothing about why.
 //!
 //! The look at the remote head is silent too, though it reaches Storage: it
 //! reads object names and no object, so it needs no key, and the explorer asks
@@ -86,6 +88,9 @@ pub(crate) use idle::Idle;
 
 mod key_handle;
 pub(crate) use key_handle::KeyHandle;
+
+mod lock_cause;
+pub use lock_cause::{LockCause, LockDto};
 
 mod lock_when_idle;
 pub use lock_when_idle::lock_when_idle;

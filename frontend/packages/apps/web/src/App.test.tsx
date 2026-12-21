@@ -37,7 +37,7 @@ import { parseHash, toHash } from './hash';
 import { size, time } from './humanize';
 import { ADD } from './packChoice';
 import { FORGET_FOLDER, PROSPECTIVE } from './prospective';
-import { LOCKED, LOCKED_HEADING, LOCKED_LINES, UNLOCK } from './Locked';
+import { LOCKED, LOCKED_HEADING, UNLOCK } from './Locked';
 import { CHECKING } from './refresh';
 import { DROPPED_PAUSES_MS } from './patience';
 import { NO_IMAGES } from './sheet';
@@ -75,6 +75,7 @@ vi.mock('@coffret/api', async (actual) => ({
 const IDLE: Work = {
   server: 'one-process',
   library: 'unlocked',
+  lock: null,
   catalog: { state: 'caught_up', stopped: null },
   turn: null,
   fill: null,
@@ -1564,6 +1565,23 @@ describe('the locked Library', () => {
     return within(screen.getByRole('contentinfo', { name: 'Activity' }));
   }
 
+  // DK-4: a server that locked itself after the idle interval says so in the
+  // work answer, and the locked screen says it in one line, with the interval.
+  it('says why the Library locked where the work answer gives the idle interval', async () => {
+    answers = library({ '': ['comics/'] });
+    lockedServer();
+    vi.mocked(getWork).mockResolvedValue({
+      ...IDLE,
+      library: 'locked',
+      lock: { cause: 'idle', idle_seconds: 30 * 60 },
+    });
+    render(<App />);
+
+    expect(await tree().findByText('Locked after 30 minutes without use.')).toBeTruthy();
+    expect(tree().getByRole('heading', { name: LOCKED_HEADING })).toBeTruthy();
+    expect(tree().getByRole('button', { name: UNLOCK })).toBeTruthy();
+  });
+
   // One locked state, in the main area and the Activity row, and nothing in
   // a refusal's words: no "try again", no tab or window, no bar under the screen.
   it('draws one locked state in place of the tree, with Unlock in the main area and the Activity row', async () => {
@@ -1572,9 +1590,8 @@ describe('the locked Library', () => {
     render(<App />);
 
     expect(await tree().findByRole('heading', { name: LOCKED_HEADING })).toBeTruthy();
-    for (const line of LOCKED_LINES) {
-      expect(tree().getByText(line)).toBeTruthy();
-    }
+    // The answer gave no reason for the lock, so none is drawn (spec: DK-4).
+    expect(tree().queryByText(/^Locked after/)).toBeNull();
     expect(tree().getByRole('button', { name: UNLOCK })).toBeTruthy();
     expect(tree().queryByTitle('comics')).toBeNull();
     expect(screen.queryByRole('tree')).toBeNull();

@@ -392,6 +392,10 @@ async fn while_locked_only_the_unlock_and_the_session_pass() {
     assert_eq!(session.status(), StatusCode::OK);
     let session: Value = json_of(session).await;
     assert_eq!(session["library"], "locked");
+    assert!(
+        session["lock"].is_null(),
+        "a lock whose cause is not known says none: {session}"
+    );
 
     host.lock.set(false);
     let read = host
@@ -402,4 +406,44 @@ async fn while_locked_only_the_unlock_and_the_session_pass() {
         )
         .await;
     assert_eq!(read.status(), StatusCode::OK);
+}
+
+// DK-4, LA-16: behind the host, where every route under `/api` is refused while
+// the Library is locked, the session answer is what says why it locked — the
+// idle interval, with how long it was — and says no reason once it is open
+// again.
+#[tokio::test]
+async fn the_session_says_the_library_locked_itself_after_the_idle_interval() {
+    let host = Harness::start().await;
+    let token = host.token().await;
+    host.lock.lock_because(coffret_server::LockCause::Idle {
+        interval: std::time::Duration::from_secs(45 * 60),
+    });
+
+    let session = host
+        .send(
+            host.with_token(Method::GET, "/auth/session", &token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(session.status(), StatusCode::OK);
+    let session: Value = json_of(session).await;
+    assert_eq!(session["library"], "locked");
+    assert_eq!(session["lock"]["cause"], "idle");
+    assert_eq!(session["lock"]["idle_seconds"], 45 * 60);
+
+    host.lock.set(false);
+    let session: Value = json_of(
+        host.send(
+            host.with_token(Method::GET, "/auth/session", &token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(session["library"], "unlocked");
+    assert!(session["lock"].is_null(), "{session}");
+    assert_eq!(host.upstream.connections(), 0, "and asked no server");
 }

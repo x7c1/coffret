@@ -2,6 +2,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use coffret_device::OpenLibrary;
 
+use super::LockCause;
+
 /// Where the unlocked Library is kept, and the one thing that can be emptied —
 /// and filled again.
 ///
@@ -17,20 +19,38 @@ use coffret_device::OpenLibrary;
 /// the cell's own reference away, the work that already has one finishes, and
 /// the keys are wiped by the last handle to go (spec: DK-7).
 pub(crate) struct Custody {
-    library: RwLock<Option<Arc<OpenLibrary>>>,
+    cell: RwLock<Cell>,
+}
+
+/// What the cell holds: the open Library, or — once it is emptied — why it
+/// was, where that is known.
+///
+/// One value behind one lock, so the state and the reason for it move
+/// together: nothing reading the cell sees a Library open beside a reason for
+/// its being locked, or a locked Library without the reason it was locked for
+/// (spec: DK-4).
+struct Cell {
+    /// The open Library, and `None` once it is locked.
+    library: Option<Arc<OpenLibrary>>,
+    /// Why it was locked, while it is, and `None` while it is open or where
+    /// whatever locked it did not say.
+    locked_by: Option<LockCause>,
 }
 
 impl Custody {
     /// Holds a Library the Passphrase has just opened (spec: DK-1).
     pub(crate) fn holding(library: OpenLibrary) -> Self {
         Self {
-            library: RwLock::new(Some(Arc::new(library))),
+            cell: RwLock::new(Cell {
+                library: Some(Arc::new(library)),
+                locked_by: None,
+            }),
         }
     }
 
     /// A handle on the open Library, and nothing at all once it is locked.
     pub(crate) fn unlocked(&self) -> Option<Arc<OpenLibrary>> {
-        self.read().clone()
+        self.read().library.clone()
     }
 
     /// Whether it still holds one, which is the whole of the state
@@ -42,22 +62,42 @@ impl Custody {
     /// the device is in — neither keeps the keys alive for the length of its
     /// answer nor is counted as somebody wanting the Library (spec: DK-4).
     pub(crate) fn holds(&self) -> bool {
-        self.read().is_some()
+        self.read().library.is_some()
     }
 
-    /// Empties it, which is the lock (spec: DK-1, DK-4).
+    /// Why it is locked, where the lock said why, and `None` while it is open
+    /// or where the cause is not known (spec: DK-4).
+    ///
+    /// Hands nothing out and takes no handle, for the reason
+    /// [`holds`](Self::holds) takes none: asking why is not wanting the
+    /// Library.
+    pub(crate) fn locked_by(&self) -> Option<LockCause> {
+        let cell = self.read();
+        match cell.library {
+            Some(_) => None,
+            None => cell.locked_by,
+        }
+    }
+
+    /// Empties it, which is the lock (spec: DK-1, DK-4), keeping `cause` as
+    /// why — or no reason at all, where whatever locked it cannot say.
     ///
     /// It has taken effect when this returns: the cell is empty before the
     /// guard is let go, so nothing that asks after this point is handed a key.
     /// What was taken is dropped outside the guard, because dropping it runs
     /// every gateway's own teardown and none of that belongs inside a lock this
     /// narrow.
-    pub(crate) fn lock(&self) {
-        let taken = self
-            .library
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+    pub(crate) fn lock(&self, cause: Option<LockCause>) {
+        let taken = {
+            let mut cell = self.cell.write().unwrap_or_else(PoisonError::into_inner);
+            // A lock landing on a Library already locked keeps the reason the
+            // first one gave: the second found nothing to take, so it is not
+            // why the Library is locked.
+            if cell.library.is_some() {
+                cell.locked_by = cause;
+            }
+            cell.library.take()
+        };
         drop(taken);
     }
 
@@ -77,13 +117,14 @@ impl Custody {
     /// What is refused is dropped outside the guard, for the reason
     /// [`lock`](Self::lock) drops what it takes there.
     pub(crate) fn unlock(&self, library: OpenLibrary) -> bool {
-        let mut cell = self.library.write().unwrap_or_else(PoisonError::into_inner);
-        if cell.is_some() {
+        let mut cell = self.cell.write().unwrap_or_else(PoisonError::into_inner);
+        if cell.library.is_some() {
             drop(cell);
             drop(library);
             return false;
         }
-        *cell = Some(Arc::new(library));
+        cell.library = Some(Arc::new(library));
+        cell.locked_by = None;
         true
     }
 
@@ -91,12 +132,12 @@ impl Custody {
     ///
     /// A lock is poisoned by a panic under its own guard and by nothing else,
     /// and nothing inside any of these can panic — a clone of an `Arc`, a
-    /// `take`, and a write into an empty cell. So this is a state that cannot
-    /// be reached rather than one that is handled, and recovering rather than
-    /// unwrapping is how that is said: what is behind the lock is a whole `Option` either way, and a
-    /// server that refused to read its own cell ever again would answer nothing
-    /// and could not even be locked.
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Option<Arc<OpenLibrary>>> {
-        self.library.read().unwrap_or_else(PoisonError::into_inner)
+    /// `take`, and a write of a value into the cell. So this is a state that
+    /// cannot be reached rather than one that is handled, and recovering
+    /// rather than unwrapping is how that is said: what is behind the lock is
+    /// a whole value either way, and a server that refused to read its own
+    /// cell ever again would answer nothing and could not even be locked.
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Cell> {
+        self.cell.read().unwrap_or_else(PoisonError::into_inner)
     }
 }

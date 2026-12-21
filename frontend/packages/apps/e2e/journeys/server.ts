@@ -72,8 +72,12 @@ export class CoffretServer {
    * The Passphrase goes in over standard input and the input is closed behind
    * it: one process is one unlock, and there is nothing else the server ever
    * reads from there.
+   *
+   * `idleMinutes` sets the idle interval it locks itself after (spec: DK-4),
+   * for the journey about that lock; otherwise it runs with the interval the
+   * environment sets, or the server's own default where it sets none.
    */
-  async start(): Promise<void> {
+  async start({ idleMinutes }: { idleMinutes?: number } = {}): Promise<void> {
     if (this.running !== null) {
       throw new Error('the server is already running');
     }
@@ -95,6 +99,7 @@ export class CoffretServer {
           ...process.env,
           COFFRET_STATE_DIR: this.environment.stateDir,
           COFFRET_LOG_DIR: this.environment.logDir,
+          ...(idleMinutes === undefined ? {} : { COFFRET_IDLE_MINUTES: String(idleMinutes) }),
         },
         stdio: ['pipe', 'pipe', 'pipe'],
       },

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
@@ -15,7 +15,7 @@ import {
 } from '@coffret/api';
 
 import { ENDED, Explorer, HOW_TO_OPEN, LOCKED_POLL_MS, NO_SESSION } from './Explorer';
-import { LOCKED_HEADING, UNLOCK } from './Locked';
+import { HostLockReason, LOCKED_HEADING, UNLOCK } from './Locked';
 import { ReaderView } from './ReaderView';
 import { establish, KEPT_PREFIX, shelf, type DesktopSession, type Opened } from './session';
 import { fileKey, type FileRow } from './tree';
@@ -44,6 +44,8 @@ let launched: () => Response = () =>
   Response.json({ token: RENEWED, expires_in: 43_200, instance_id: 'host.1' });
 /** The Library's state as the host's session route says it. */
 let library: 'locked' | 'unlocked' = 'unlocked';
+/** Why it is locked, as the host's session route says it. */
+let lock: { cause: string; idle_seconds: number } | null = null;
 /** What everything under `/api` is answered with. */
 let api: () => Response = () => Response.json({ name: 'main', library_id: '1', provider: 's3' });
 
@@ -56,6 +58,7 @@ beforeEach(() => {
   carried = [];
   launched = () => Response.json({ token: RENEWED, expires_in: 43_200, instance_id: 'host.1' });
   library = 'unlocked';
+  lock = null;
   api = () => Response.json({ name: 'main', library_id: '1', provider: 's3' });
   created = [];
   revoked = [];
@@ -64,7 +67,7 @@ beforeEach(() => {
     made.push(path);
     carried.push({ path, authorization: (init?.headers as Record<string, string> | undefined)?.Authorization });
     if (path === '/auth/session') {
-      return Promise.resolve(Response.json({ expires_in: 600, library }));
+      return Promise.resolve(Response.json({ expires_in: 600, library, lock }));
     }
     if (path === '/auth/session/revoke') {
       return Promise.resolve(new Response(null, { status: 204 }));
@@ -185,6 +188,50 @@ it('shows the locked state on a 423 and asks the host, not the server, until unl
     await vi.advanceTimersByTimeAsync(LOCKED_POLL_MS);
   });
   expect(await screen.findByText('library main')).toBeTruthy();
+});
+
+/** A screen that shows the reason the host said the Library locked for. */
+function SaysWhy() {
+  const reason = useContext(HostLockReason);
+  return <p>{reason === null ? 'no reason' : `idle ${reason.idle_seconds}`}</p>;
+}
+
+// DK-4, LA-16: behind the host the work answer is refused while the Library is
+// locked, so why it locked is read from the host's session answer and handed
+// to the screen — and is gone once it is unlocked.
+it('hands the screen the reason the host gives for the lock, and none once unlocked', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  library = 'locked';
+  lock = { cause: 'idle', idle_seconds: 1800 };
+  api = () =>
+    Response.json({ error: 'library_locked', message: 'the Library is locked' }, { status: 423 });
+  render(
+    <Explorer
+      opened={held()}
+      shelved={shelf()}
+      screen={() => (
+        <>
+          <Asking />
+          <SaysWhy />
+        </>
+      )}
+    />,
+  );
+
+  expect(await screen.findByText('refused library_locked')).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(LOCKED_POLL_MS);
+  });
+  expect(await screen.findByText('idle 1800')).toBeTruthy();
+
+  library = 'unlocked';
+  lock = null;
+  api = () => Response.json({ name: 'main', library_id: '1', provider: 's3' });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(LOCKED_POLL_MS);
+  });
+  expect(await screen.findByText('library main')).toBeTruthy();
+  expect(screen.getByText('no reason')).toBeTruthy();
 });
 
 // LA-21: a launch file whose ticket was spent already is answered by the host
