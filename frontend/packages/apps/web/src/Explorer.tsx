@@ -7,10 +7,12 @@ import {
   isRefusal,
   onSessionEnding,
   withdrawAnswers,
+  type LockReason,
   type Refusal,
 } from '@coffret/api';
 
 import { App } from './App';
+import { HostLockReason } from './Locked';
 import { renew, type DesktopSession, type Opened, type Shelf } from './session';
 import { COLOR } from './theme';
 
@@ -63,7 +65,10 @@ type Standing =
  *   which the screen draws as its locked state (see
  *   [`LockedScreen`](./Locked)). Meanwhile the host's
  *   session route is asked, and never the server, until the Library is
- *   unlocked (spec: DK-4); then the screen is drawn afresh again.
+ *   unlocked (spec: DK-4); then the screen is drawn afresh again. What that
+ *   route says of why the Library locked is handed to the locked screen
+ *   (see [`HostLockReason`](./Locked)), since behind the host nothing else
+ *   it asks is answered while locked.
  *
  * Either way, an answer to a request of the screen before is let go of rather
  * than drawn, and nothing that was refused is sent again.
@@ -99,6 +104,9 @@ export function Explorer({
   // that a renewal to a session as long as the one before still starts the
   // clock again.
   const [expiry, setExpiry] = useState<{ seconds: number } | null>(null);
+  // Why the Library is locked, as the host's session answer says it while it
+  // is (spec: DK-4).
+  const [lockReason, setLockReason] = useState<LockReason | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -227,9 +235,14 @@ export function Explorer({
       }
       checkSession(token, aborter.signal).then(
         (session) => {
-          if (aborter.signal.aborted || session.library !== 'unlocked') {
+          if (aborter.signal.aborted) {
             return;
           }
+          if (session.library !== 'unlocked') {
+            setLockReason(session.lock);
+            return;
+          }
+          setLockReason(null);
           lockedNow.current = false;
           withdrawAnswers();
           setStanding((before) =>
@@ -264,7 +277,11 @@ export function Explorer({
   if (standing.kind === 'none') {
     return <Notice lines={[NO_SESSION, HOW_TO_OPEN]} said={standing.said} />;
   }
-  return <Screen key={standing.round} />;
+  return (
+    <HostLockReason.Provider value={locked ? lockReason : null}>
+      <Screen key={standing.round} />
+    </HostLockReason.Provider>
+  );
 }
 
 /** What a refusal that ended the session is said as. */

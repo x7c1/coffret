@@ -356,3 +356,31 @@ it('names a deletion by its folders and its files, the same way both times', asy
     expect(query.getAll('entry')).toEqual(['books/a b.jpg']);
   }
 });
+
+// DK-4: a server that locked itself after the idle interval says so with the
+// interval, and the answer carries it as sent; one that is open, or locked for
+// a cause it cannot tell, or too old to say, carries no reason — and so does a
+// cause this client has not heard of, or an interval that is not one.
+it('reads why the Library is locked, and no reason where none is known', () => {
+  expect(workOf(answer({ library: 'locked', lock: { cause: 'idle', idle_seconds: 1800 } })).lock).toEqual({
+    cause: 'idle',
+    idle_seconds: 1800,
+  });
+
+  expect(workOf(answer({ library: 'locked' })).lock, 'an older server').toBeNull();
+  expect(workOf(answer({ library: 'locked', lock: null })).lock, 'a cause not known').toBeNull();
+  expect(
+    workOf(answer({ library: 'unlocked', lock: { cause: 'idle', idle_seconds: 1800 } })).lock,
+    'an open Library',
+  ).toBeNull();
+  for (const lock of [
+    { cause: 'asked', idle_seconds: 1800 },
+    { cause: 'idle' },
+    { cause: 'idle', idle_seconds: 0 },
+    { cause: 'idle', idle_seconds: 1.5 },
+    { cause: 'idle', idle_seconds: '1800' },
+    'idle',
+  ]) {
+    expect(workOf(answer({ library: 'locked', lock })).lock, JSON.stringify(lock)).toBeNull();
+  }
+});

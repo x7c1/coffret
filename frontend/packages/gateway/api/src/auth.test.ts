@@ -70,9 +70,32 @@ it('asks about a session with the token being asked about', async () => {
   await expect(checkSession('c'.repeat(43))).resolves.toEqual({
     expires_in: 60,
     library: 'locked',
+    lock: null,
   });
   expect(made[0].url).toBe('/auth/session');
   expect(made[0].init.headers).toEqual({ Authorization: `Bearer ${'c'.repeat(43)}` });
+});
+
+// DK-4, LA-16: while the Library is locked the session answer says why, where
+// the server knows, and the reason is narrowed as the work answer's is: a host
+// too old to send one, or a cause this client has not heard of, is no reason.
+it('reads why the Library is locked from the session answer', async () => {
+  recording(() =>
+    Response.json({ expires_in: 60, library: 'locked', lock: { cause: 'idle', idle_seconds: 60 } }),
+  );
+  await expect(checkSession('c'.repeat(43))).resolves.toEqual({
+    expires_in: 60,
+    library: 'locked',
+    lock: { cause: 'idle', idle_seconds: 60 },
+  });
+
+  recording(() =>
+    Response.json({ expires_in: 60, library: 'locked', lock: { cause: 'mystery', idle_seconds: 60 } }),
+  );
+  expect((await checkSession('c'.repeat(43))).lock).toBeNull();
+
+  recording(() => Response.json({ expires_in: 60, library: 'unlocked' }));
+  expect((await checkSession('c'.repeat(43))).lock).toBeNull();
 });
 
 // LA-16: a session is revoked with its own token, which need not be the one

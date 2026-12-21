@@ -71,7 +71,7 @@ source "$ROOT/scripts/lib/minio.sh"
 
 # Fixed rather than asked of the operating system, and that is not laziness: the
 # explorer is served by the development host, which is aimed at the server once
-# when it starts, and two of the journeys kill the server and start it again. A
+# when it starts, and some of the journeys kill the server and start it again. A
 # server that came back on a port the operating system chose would be one the
 # host could no longer reach.
 SERVER_PORT="${COFFRET_E2E_SERVER_PORT:-18787}"

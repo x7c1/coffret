@@ -450,7 +450,8 @@ Concept background: [Library](../../concepts/library/),
     host's `instance_id` (LA-18). Its body is JSON: a body that is not JSON is
     `400`, and a request whose `Content-Type` is not JSON is `415`;
   - `GET /auth/session`, with a browser token, which answers when its session
-    expires and whether the Library is locked or unlocked, and nothing else;
+    expires, whether the Library is locked or unlocked, and, while it is
+    locked, why where that is known (DK-4), and nothing else;
   - `POST /auth/session/revoke`, with a browser token, which revokes that
     token's own session and no other.
 

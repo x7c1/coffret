@@ -206,7 +206,7 @@ mod left_behind;
 pub use left_behind::remove_left_behind;
 
 mod lock;
-pub use lock::{lock_when_idle, UnlockPrompt};
+pub use lock::{lock_when_idle, LockCause, LockDto, UnlockPrompt};
 
 mod pending_rows;
 pub use pending_rows::{PendingRows, TurnTaker};

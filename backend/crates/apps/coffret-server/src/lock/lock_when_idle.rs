@@ -4,6 +4,7 @@ use std::time::Duration;
 use tokio::time::sleep_until;
 use tracing::{debug, info};
 
+use super::LockCause;
 use crate::freeze::resume_reserved;
 use crate::state::ServerState;
 
@@ -102,7 +103,9 @@ async fn lock_after_quiet(state: &ServerState, interval: Duration) {
             );
             continue;
         }
-        state.lock();
+        // Said as the reason, so that whoever comes back to a window over it
+        // learns what happened and after how long.
+        state.lock_because(LockCause::Idle { interval });
         return;
     }
 }

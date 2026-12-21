@@ -660,6 +660,37 @@ interface MoveOfItsOwn {
 export type LibraryState = 'locked' | 'unlocked';
 
 /**
+ * Why the Library is locked, where the server knows (spec: DK-4).
+ *
+ * One cause today: the Library locked itself because nobody wanted it for
+ * the idle interval, `idle_seconds` long — the interval the serving process
+ * runs with, which is a setting and not a constant. A lock whose cause the
+ * server cannot tell comes as no reason at all, and so does a cause this
+ * client has not heard of: saying a wrong reason is worse than saying none.
+ */
+export interface LockReason {
+  cause: 'idle';
+  /** The idle interval that ran out, in whole seconds, at least 1. */
+  idle_seconds: number;
+}
+
+/**
+ * A lock's reason as sent, read: the one shape this client knows, and `null`
+ * for anything else — no reason, a server too old to send one, a cause it has
+ * not heard of, or an interval that is not a whole number of seconds above 0.
+ */
+export function lockReasonOf(sent: unknown): LockReason | null {
+  if (typeof sent !== 'object' || sent === null) {
+    return null;
+  }
+  const { cause, idle_seconds: seconds } = sent as Record<string, unknown>;
+  if (cause !== 'idle' || typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 1) {
+    return null;
+  }
+  return { cause, idle_seconds: seconds };
+}
+
+/**
  * How far this device's catalog has got with the Library.
  *
  * Every listing comes out of the catalog, and the catalog holds what this
@@ -856,6 +887,15 @@ export interface Work {
    * here or not until its next request is refused.
    */
   library: LibraryState;
+  /**
+   * Why the Library is locked, while it is and where the server knows, and
+   * `null` otherwise (spec: DK-4).
+   *
+   * Read beside the state and on the same terms: asking it takes no key, so it
+   * defers no lock. Behind the explorer host, which refuses this route while
+   * the Library is locked, the host's session answer carries the same reason.
+   */
+  lock: LockReason | null;
   /**
    * How this device's catalog stands with the Library.
    *
@@ -1230,6 +1270,8 @@ export async function startDelete(target: DeleteTarget, signal?: AbortSignal): P
 interface WorkSent {
   server: string;
   library: LibraryState;
+  /** Absent from a server older than this field. */
+  lock?: unknown;
   catalog: { state: CatalogState; stopped: unknown };
   turn: TurnTaker | null;
   fill: FillSent | null;
@@ -1291,6 +1333,9 @@ export function workOf(sent: unknown): Work {
   return {
     server: work.server,
     library: work.library,
+    // The reason only where the state says locked, so a page is never told why
+    // an open Library is locked.
+    lock: work.library === 'locked' ? lockReasonOf(work.lock) : null,
     catalog: catalogOf(work.catalog),
     turn: work.turn,
     fill: work.fill === null ? null : fillOf(work.fill),

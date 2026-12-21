@@ -15,7 +15,7 @@ use crate::delete::Deletes;
 use crate::fill::Fills;
 use crate::freeze::Freezes;
 use crate::fronts_ahead::FrontsAhead;
-use crate::lock::{Asked, Custody, Idle, KeyHandle, UnlockPrompt};
+use crate::lock::{Asked, Custody, Idle, KeyHandle, LockCause, UnlockPrompt};
 use crate::moves::Moves;
 use crate::pending_rows::PendingRows;
 use crate::read_findings::ReadFindings;
@@ -376,10 +376,22 @@ impl ServerState {
             .ok_or_else(|| ApiError::locked(self.way_back()))
     }
 
-    /// Locks the Library, and it is locked by the time this returns — the move
-    /// the idle interval running out makes (spec: DK-4).
+    /// Locks the Library, and it is locked by the time this returns, giving no
+    /// reason: asked afterwards why it is locked, it says nothing (spec: DK-4).
+    ///
+    /// For a lock whose making this server does not vouch for. The idle
+    /// interval running out locks through [`lock_because`](Self::lock_because)
+    /// instead, which says so.
     pub fn lock(&self) {
-        self.custody.lock();
+        self.custody.lock(None);
+    }
+
+    /// Locks the Library for `cause`, which it says when asked what it is doing
+    /// until the next unlock (spec: DK-4).
+    ///
+    /// A Library already locked keeps the reason it was locked for.
+    pub fn lock_because(&self, cause: LockCause) {
+        self.custody.lock(Some(cause));
     }
 
     /// Holds the Library open again, with what the Passphrase has just
@@ -458,6 +470,15 @@ impl ServerState {
     /// which asks it before offering a Passphrase window nobody needs.
     pub fn holds_library(&self) -> bool {
         self.custody.holds()
+    }
+
+    /// Why this device holds the Library locked: `None` while it is open, and
+    /// `None` while it is locked for a cause nobody said (spec: DK-4).
+    ///
+    /// It takes no key handle, for the reason
+    /// [`holds_library`](Self::holds_library) takes none.
+    pub fn locked_by(&self) -> Option<LockCause> {
+        self.custody.locked_by()
     }
 
     /// The Library this is: for the one route that answers while locked, and

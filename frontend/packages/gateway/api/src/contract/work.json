@@ -10,6 +10,29 @@
     "findings": [],
     "freeze": null,
     "library": "locked",
+    "lock": null,
+    "log": [],
+    "moves": [],
+    "reconnect": null,
+    "server": "contract-server",
+    "sync": null,
+    "turn": null
+  },
+  {
+    "adds": [],
+    "catalog": {
+      "state": "caught_up",
+      "stopped": null
+    },
+    "delete": null,
+    "fill": null,
+    "findings": [],
+    "freeze": null,
+    "library": "locked",
+    "lock": {
+      "cause": "idle",
+      "idle_seconds": 1800
+    },
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -68,6 +91,7 @@
       "waits": true
     },
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -126,6 +150,7 @@
       "waits": false
     },
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -164,6 +189,7 @@
       "waits": false
     },
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -182,6 +208,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [
       {
         "at": "2026-10-26T07:50:20Z",
@@ -532,6 +559,7 @@
     ],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -550,6 +578,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [
       {
@@ -598,6 +627,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [
       {
@@ -673,6 +703,7 @@
       "waits": true
     },
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -708,6 +739,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -760,6 +792,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -824,6 +857,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -865,6 +899,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -908,6 +943,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -926,6 +962,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -958,6 +995,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -990,6 +1028,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -1022,6 +1061,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -1264,6 +1304,7 @@
       "waits": false
     },
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -1540,6 +1581,7 @@
       "waits": false
     },
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -1590,6 +1632,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": null,
@@ -1612,6 +1655,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": {
@@ -1638,6 +1682,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": {
@@ -1663,6 +1708,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": {
@@ -1688,6 +1734,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": {
@@ -1713,6 +1760,7 @@
     "findings": [],
     "freeze": null,
     "library": "unlocked",
+    "lock": null,
     "log": [],
     "moves": [],
     "reconnect": {

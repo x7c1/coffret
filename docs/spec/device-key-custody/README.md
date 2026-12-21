@@ -82,6 +82,11 @@ Concept background: [Passphrase](../../concepts/passphrase/),
     rather than hold it until its next request is refused. Asking remains no
     part of the activity that defers the lock, so the interval runs out under
     the very asking that reports it. *(Form: test)*
+  - A device that has locked itself through the idle interval says, when
+    asked what it is doing, that this was why, and how long the interval it
+    ran with was, until it is unlocked again. A lock whose cause the device
+    cannot tell is reported with no reason, never a guessed one. Asking why is
+    no more part of the activity than asking whether. *(Form: test)*
 - **DK-5.** An incorrect Passphrase leaves the device locked. *(Form: test)*
 - **DK-6.** Each device has its own Passphrase. Changing it re-protects only
   that device's stored Master Key; it changes no other device's Passphrase or

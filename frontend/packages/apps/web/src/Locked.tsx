@@ -1,4 +1,6 @@
-import type { CSSProperties } from 'react';
+import { createContext, type CSSProperties } from 'react';
+
+import type { LockReason } from '@coffret/api';
 
 import { PRIMARY } from './Dialog';
 import { COLOR } from './theme';
@@ -6,8 +8,39 @@ import { COLOR } from './theme';
 /** What the main area says while the Library is locked, as its heading. */
 export const LOCKED_HEADING = 'The Library is locked';
 
-/** The two lines under it: what the lock does, then what to do about it. */
-export const LOCKED_LINES = ['Its files stay hidden until it is unlocked.', 'Unlock it to browse and read again.'] as const;
+/**
+ * The one line under the heading: why the Library locked, and `null` where
+ * that is not known, in which case no line is drawn at all.
+ *
+ * Only a reason the server gave is said (spec: DK-4). The interval is the one
+ * the serving process runs with — a setting, not a constant — so it is worded
+ * from what was sent: in minutes where it is a whole number of them, which is
+ * how it is set, and in seconds otherwise, with the unit singular for 1.
+ */
+export function lockedLine(reason: LockReason | null): string | null {
+  if (reason === null) {
+    return null;
+  }
+  const seconds = reason.idle_seconds;
+  const interval = seconds % 60 === 0 ? counted(seconds / 60, 'minute') : counted(seconds, 'second');
+  return `Locked after ${interval} without use.`;
+}
+
+/** `count` of `unit`, the unit singular for 1. */
+function counted(count: number, unit: string): string {
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+/**
+ * Why the Library is locked, as the explorer host's session answer says it
+ * (spec: DK-4), for the screen it draws behind the host.
+ *
+ * Behind the host the work answer is refused while the Library is locked, so
+ * the screen cannot read the reason from it: the page that holds the session
+ * asks the host whether the Library is still locked, and provides what it
+ * says here. `null` where nobody has said a reason.
+ */
+export const HostLockReason = createContext<LockReason | null>(null);
 
 /** What the Activity row says while the Library is locked, in place of the summary. */
 export const LOCKED = 'Locked';
@@ -33,8 +66,12 @@ export interface UnlockOffer {
 
 /**
  * The main area while the Library is locked, in place of the tree and the
- * details pane: a lock in a tile of the accent's tint, what the lock means,
- * and the one thing to do about it.
+ * details pane: a lock in a tile of the accent's tint, the heading, one line
+ * saying why the Library locked where that is known (see {@link lockedLine}),
+ * and the one thing to do about it. Where the reason is not known — the page
+ * heard of the lock from a refused request, or the server could not say — the
+ * line is left out rather than guessed, and the screen is the heading and
+ * *Unlock* alone.
  *
  * Drawn in the screen's quiet colours and not in a refusal's: a lock is the
  * Library keeping its files safe while nobody uses it, and nothing went wrong.
@@ -45,7 +82,8 @@ export interface UnlockOffer {
  * That refusal is drawn quietly too: it is how this server is unlocked, not a
  * failure of anything.
  */
-export function LockedScreen({ unlock }: { unlock: UnlockOffer }) {
+export function LockedScreen({ unlock, reason }: { unlock: UnlockOffer; reason: LockReason | null }) {
+  const line = lockedLine(reason);
   return (
     <section aria-labelledby="locked-heading" style={SCREEN}>
       <span style={TILE}>
@@ -54,13 +92,7 @@ export function LockedScreen({ unlock }: { unlock: UnlockOffer }) {
       <h2 id="locked-heading" style={HEADING}>
         {LOCKED_HEADING}
       </h2>
-      <p style={LINES}>
-        {LOCKED_LINES.map((line) => (
-          <span key={line} style={{ display: 'block' }}>
-            {line}
-          </span>
-        ))}
-      </p>
+      {line !== null && <p style={LINE}>{line}</p>}
       <button
         type="button"
         onClick={unlock.ask}
@@ -130,7 +162,8 @@ const HEADING: CSSProperties = {
   color: COLOR.text,
 };
 
-const LINES: CSSProperties = {
+/** Why the Library locked, under the heading. */
+const LINE: CSSProperties = {
   margin: '8px 0 0',
   fontSize: 14,
   lineHeight: 1.5,

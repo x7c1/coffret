@@ -36,6 +36,7 @@
 
 export {
   getWork,
+  lockReasonOf,
   previewDelete,
   previewFreeze,
   startDelete,
@@ -75,6 +76,7 @@ export type {
   FreezeStatus,
   InTheWay,
   LibraryState,
+  LockReason,
   NotStopped,
   PackRefusalReason,
   Phase,

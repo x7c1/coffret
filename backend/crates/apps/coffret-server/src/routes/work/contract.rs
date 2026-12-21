@@ -33,6 +33,7 @@ use crate::finding::Finding;
 use crate::folder::Folder;
 use crate::freeze::{FreezeRun, FreezeStatus};
 use crate::latest::Latest;
+use crate::lock::{LockCause, LockDto};
 use crate::moves::{MoveRun, MoveStatus, PendingMove};
 use crate::pending_rows::TurnTaker;
 use crate::read_findings::Found;
@@ -303,6 +304,7 @@ fn answer(
     WorkDto {
         server: SERVER.to_owned(),
         library,
+        lock: None,
         catalog: CatalogDto::of(&catalog),
         turn: turn.map(TurnTaker::as_str),
         fill: fill.as_ref().map(FillDto::of),
@@ -515,6 +517,14 @@ fn every_answer() -> Vec<WorkDto> {
     // Nothing has run, and the Library is shut: the page that comes up to a
     // server started without its Passphrase.
     let idle = answer("locked", Standing::CaughtUp, None, None, None);
+    // The same shut Library, locked by the idle interval running out, which it
+    // says with the interval (spec: DK-4).
+    let locked_when_idle = WorkDto {
+        lock: Some(LockDto::of(LockCause::Idle {
+            interval: Duration::from_secs(30 * 60),
+        })),
+        ..answer("locked", Standing::CaughtUp, None, None, None)
+    };
 
     // Everything under way at once, with a catch-up among it, and every phase a
     // run can say it is in.
@@ -880,6 +890,7 @@ fn every_answer() -> Vec<WorkDto> {
 
     let mut every = vec![
         idle,
+        locked_when_idle,
         running,
         sending,
         committing,

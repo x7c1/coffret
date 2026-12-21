@@ -1,4 +1,4 @@
-use coffret_server::ServerState;
+use coffret_server::{LockCause, ServerState};
 
 /// Whether the Library behind the host is locked (spec: DK-1), as the host
 /// asks it before forwarding (spec: LA-14).
@@ -11,6 +11,14 @@ use coffret_server::ServerState;
 pub trait LibraryLock: Send + Sync {
     /// Whether the Library is locked right now.
     fn is_locked(&self) -> bool;
+
+    /// Why it is locked, while it is and where that is known (spec: DK-4).
+    ///
+    /// No reason by default: a lock the host cannot see the making of is said
+    /// with none rather than a guessed one.
+    fn locked_by(&self) -> Option<LockCause> {
+        None
+    }
 }
 
 impl LibraryLock for ServerState {
@@ -18,5 +26,10 @@ impl LibraryLock for ServerState {
         // Asked without a key handle, so a page asking records no presence and
         // defers no lock (spec: DK-4).
         !self.holds_library()
+    }
+
+    fn locked_by(&self) -> Option<LockCause> {
+        // Without a key handle, for the reason above.
+        ServerState::locked_by(self)
     }
 }

@@ -84,6 +84,7 @@ async fn a_book_dropped_where_this_device_has_no_folder_is_refused_whole() {
         without_server(&work),
         json!({
             "library": "unlocked",
+            "lock": null,
             "catalog": { "state": "caught_up", "stopped": null },
             "turn": null,
             "fill": null,

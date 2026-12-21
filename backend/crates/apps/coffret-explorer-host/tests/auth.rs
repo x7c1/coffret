@@ -284,8 +284,12 @@ async fn a_session_is_read_and_revoked_by_its_own_page() {
     assert_eq!(session.headers()["cache-control"], "no-store");
     let session = json_of(session).await;
     assert_eq!(session["library"], "unlocked");
+    assert!(
+        session["lock"].is_null(),
+        "an open Library has no reason to be locked: {session}"
+    );
     assert!(session["expires_in"].as_u64().unwrap() <= 12 * 60 * 60);
-    assert_eq!(session.as_object().unwrap().len(), 2, "{session}");
+    assert_eq!(session.as_object().unwrap().len(), 3, "{session}");
 
     let revoked = host
         .send(
