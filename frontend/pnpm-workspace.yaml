@@ -48,17 +48,6 @@ auditConfig:
     # entry once electron-builder moves to minimatch 11.0.8 or later.
     # review-by: 2026-12-31
     - GHSA-c859-jr93-m5j4
-    # glob 7.2.3, an absolute `ignore` pattern that is silently not applied.
-    # Only 14.0.6 clears it. Every copy here is pinned by electron-builder's
-    # packaging: @electron/asar 3.4.1 (which app-builder-lib asks for exactly,
-    # and electron-winstaller and @electron/universal also carry) and rimraf 2
-    # under temp. None is a production dependency (`pnpm why glob --prod`
-    # names nothing), and the patterns they pass come from this repository's
-    # electron-builder.config.js and electron-builder's own defaults, never
-    # input from outside it. Drop the entry once electron-builder moves to an
-    # @electron/asar that takes glob 14.
-    # review-by: 2026-12-31
-    - GHSA-c6wh-w8c3-cv3g
     # semver 7.7.4, a regular expression that backtracks on a crafted version
     # or range string. Only 7.8.6 clears it, and app-builder-lib, its only
     # holder here, asks for ~7.7.3. It needs a version string from outside;
