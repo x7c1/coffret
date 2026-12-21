@@ -94,7 +94,7 @@ export interface FolderRow {
   incoming?: boolean;
   /**
    * In a filtered tree, a folder drawn only because a row the filter kept
-   * stands under it: drawn dimmed, to show where the match stands.
+   * stands under it, to show where the match stands.
    */
   above?: boolean;
   /**

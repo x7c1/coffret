@@ -86,8 +86,8 @@ export function recentCount(typed: string): number | null {
 
 /**
  * An answer, read into what the tree walks: the rows answered, by their key,
- * and the folders above them, which are drawn open and dimmed to show where a
- * match stands.
+ * and the folders above them, which are drawn open to show where a match
+ * stands.
  */
 export interface FilterShape {
   /** The rows answered, by their tree key (see [`folderKey`](./tree)). */
