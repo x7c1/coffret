@@ -822,7 +822,7 @@ describe('the tree a filter keeps', () => {
           : row.path,
     );
 
-  it('draws a kept folder closed, under the folders above it drawn open and dimmed', () => {
+  it('draws a kept folder closed, under the folders above it drawn open', () => {
     const answer: Filtered['rows'] = [{ path: 'albums/2026', kind: 'folder', deposited_at: '2026-01-02T00:00:00Z' }];
     const shape = shapeOf({ rows: answer, total: 1, truncated: false });
     expect(drawn(kept(answer, filteredOpen(shape, new Set()), shape))).toEqual([
