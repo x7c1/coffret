@@ -44,7 +44,7 @@ pub(crate) fn violation(error: &rusqlite::Error) -> Violation {
     let rusqlite::Error::SqliteFailure(failure, _) = error else {
         return Violation::None;
     };
-    match failure.extended_code {
+    match failure.extended_code.get() {
         ffi::SQLITE_CONSTRAINT_PRIMARYKEY | ffi::SQLITE_CONSTRAINT_UNIQUE => Violation::Duplicate,
         ffi::SQLITE_CONSTRAINT_FOREIGNKEY => Violation::Missing,
         _ => Violation::None,
