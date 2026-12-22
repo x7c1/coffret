@@ -22,6 +22,11 @@
 #                                  before it starts the app (check_dev_sandbox),
 #                                  on any host; scripts/desktop-dev-sandbox-test.sh
 #                                  calls it
+#   scripts/desktop.sh install-notice
+#                                  print only what `install` prints once it has
+#                                  installed (install_notice), on any host;
+#                                  scripts/desktop-restart-notice-test.sh calls
+#                                  it
 #   scripts/desktop.sh place-addon place the Node-API addon Cargo built
 #                                  (libcoffret_napi.dylib or .so) as
 #                                  backend/target/release/coffret.node under a
@@ -96,6 +101,28 @@
 #                                  sets its own, since it cannot make a file
 #                                  root's without root
 
+# After installing, `install` looks for the installed app running
+# (install_notice): a process whose command line starts with the installed
+# binary, /opt/Coffret/coffret-desktop on Linux (Electron's helper processes
+# run from the same path) or /Applications/Coffret.app/Contents/MacOS/Coffret on
+# macOS (its helpers run from under Contents/Frameworks/ and are not looked
+# for). The development app, which runs the checkout's Electron, and a bundle
+# run from a mounted .dmg or an extracted .deb elsewhere run from other paths,
+# so they do not count. A running app keeps the build it started with until it
+# is quit, so where the installed app runs, it says so, set apart from the
+# install's own output; where it does not, it says only that it installed.
+# Where the processes cannot be listed, it gives the advice to restart without
+# saying whether the app is running. It only looks: it never stops or signals
+# a process, and it never fails the install. These variables point it
+# elsewhere, and exist only for its test:
+#
+#   COFFRET_INSTALL_PLATFORM       the platform whose installed app is looked
+#                                  for, Linux or Darwin, by default uname -s
+#   COFFRET_INSTALLED_BINARY       the installed app's binary, by default the
+#                                  platform's path above
+#   COFFRET_PS                     the program that lists the processes, called
+#                                  as `ps -A -o args=`, by default ps
+
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -109,7 +136,7 @@ readonly DEV_IDENTIFIER="io.github.x7c1.coffret.dev"
 readonly SYSTEM_CC="/usr/bin/cc"
 
 usage() {
-  echo "usage: scripts/desktop.sh build|install|dev-build|dev|dev-sandbox-check|place-addon" >&2
+  echo "usage: scripts/desktop.sh build|install|install-notice|dev-build|dev|dev-sandbox-check|place-addon" >&2
   exit 2
 }
 
@@ -292,7 +319,57 @@ install_app() {
       fail "the desktop app installs on Linux and macOS only; make desktop-build bundles it"
       ;;
   esac
-  echo "Installed. If Coffret is running, quit it from its tray icon and start it again to use the new build."
+  install_notice
+}
+
+# Whether the installed app is running: 0 where it is, 1 where it is not, and
+# 2 where the processes cannot be listed (or the platform has no installed
+# app).
+installed_app_running() {
+  local platform="${COFFRET_INSTALL_PLATFORM:-$(uname -s)}" binary listing line
+  case "$platform" in
+    Linux) binary="${COFFRET_INSTALLED_BINARY:-/opt/Coffret/coffret-desktop}" ;;
+    Darwin) binary="${COFFRET_INSTALLED_BINARY:-/Applications/Coffret.app/Contents/MacOS/Coffret}" ;;
+    *) return 2 ;;
+  esac
+  listing="$("${COFFRET_PS:-ps}" -A -o args= 2>/dev/null)" || return 2
+  [ -n "$listing" ] || return 2
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in
+      "$binary" | "$binary "*) return 0 ;;
+    esac
+  done <<<"$listing"
+  return 1
+}
+
+# What `install` prints once it has installed. It never fails: the install has
+# already succeeded whatever it finds.
+install_notice() {
+  local running=0
+  installed_app_running || running=$?
+  case "$running" in
+    0)
+      local on="" off=""
+      if [ -t 1 ]; then
+        on=$'\e[1;33m'
+        off=$'\e[0m'
+      fi
+      echo "Installed."
+      echo
+      echo "${on}==================================================================${off}"
+      echo "${on}  Coffret is running the build from before this install.${off}"
+      echo "${on}  Quit it with \"Quit Coffret\" in its tray menu and start it${off}"
+      echo "${on}  again to use the new build.${off}"
+      echo "${on}==================================================================${off}"
+      ;;
+    1)
+      echo "Installed."
+      ;;
+    *)
+      echo "Installed. Could not tell whether Coffret is running; if it is, quit it with \"Quit Coffret\" in its tray menu and start it again to use the new build."
+      ;;
+  esac
 }
 
 dev_build() {
@@ -509,6 +586,7 @@ dev() {
 case "$1" in
   build) build_app ;;
   install) install_app ;;
+  install-notice) install_notice ;;
   dev-build) dev_build ;;
   dev) dev ;;
   dev-sandbox-check) check_dev_sandbox ;;

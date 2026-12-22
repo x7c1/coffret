@@ -48,8 +48,16 @@ app](#the-desktop-app) below).
 Install it, and update it, in either of two ways:
 
 - `make desktop` from a checkout on `main`, which builds the bundle and
-  installs it over the one before. Quit the running app from its tray icon
-  first.
+  installs it over the one before. A running app keeps the build it started
+  with until it is quit, so once it has installed, `make desktop` looks for
+  the installed app running and, where it is, says so in a block set apart
+  from the rest of its output: the Coffret running is the build from before
+  the install, to be quit with *Quit Coffret* in its tray menu and started
+  again. Where it is not running, it says only "Installed."; the development
+  app and a bundle tried from elsewhere (see [trying a
+  bundle](#trying-a-bundle-without-installing-it)) do not count. Where the
+  processes cannot be listed, it gives the advice to restart anyway. It only
+  looks, and never stops the app itself.
 - A bundle from a GitHub Release, as the [install
   guide](install/README.md) describes.
 
@@ -379,7 +387,7 @@ follows it to `logs` beside the Libraries. Two things first:
 | `make large-down` | Stops anything the three above left running, keeping everything under `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`, `.tmp/large-containers/` with `LARGE_FILES=150000`) |
 | `make large-reset` | `make large-down`, then removes `.tmp/large/` (`.tmp/large-million/` with `LARGE_FILES=1000000`, `.tmp/large-containers/` with `LARGE_FILES=150000`) |
 | `make desktop-build` | Builds the explorer, the Node-API addon and the Electron app, then bundles it for this host under `frontend/packages/apps/desktop/release/` (`Coffret_<version>_aarch64.dmg` on macOS, `coffret-desktop_<version>_amd64.deb` on Linux) and checks the bundle (see [building it](#building-it)) |
-| `make desktop` | `make desktop-build`, then installs the bundle: `sudo apt install --reinstall` of the newest `.deb`, or `/Applications/Coffret.app` replaced |
+| `make desktop` | `make desktop-build`, then installs the bundle: `sudo apt install --reinstall` of the newest `.deb`, or `/Applications/Coffret.app` replaced; then, where the installed app is running, says that it is still the build from before the install and is to be quit and started again (see [the production Library](#the-production-library)) |
 | `make desktop-dev-build` | Builds the explorer, the Node-API addon and the Electron app, without bundling or starting it |
 | `make desktop-dev` | `make desktop-dev-build`, then runs the app from the checkout over the Libraries under the development state directory, as the development app; on Ubuntu 24.04 and later it first needs an AppArmor profile (see [its sandbox](#the-development-apps-sandbox-on-linux)) |
 | `make napi-addon` | Builds the explorer, then the Node-API addon the desktop app runs the server in, as `backend/target/release/coffret.node` |

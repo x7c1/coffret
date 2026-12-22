@@ -1008,6 +1008,17 @@ e2e-electron-display-test:
 desktop-addon-test:
 	./scripts/desktop-addon-test.sh
 
+## desktop-restart-notice-test: show that make desktop, after installing, asks for a restart only when the installed app is running, and gives the advice anyway, without failing, where the processes cannot be listed
+#
+# scripts/desktop.sh install-notice prints only what `install` prints after
+# installing; this runs it, on the Linux and the macOS paths, over listings of
+# a stand-in ps (the installed app's processes, none, the development app's, a
+# bundle's from another path) and with ps failing or missing, so it needs no
+# running app.
+.PHONY: desktop-restart-notice-test
+desktop-restart-notice-test:
+	./scripts/desktop-restart-notice-test.sh
+
 ## container-images-test: show the scripts running the MinIO and AWS CLI images docker/ pins, and pinning none of their own
 #
 # scripts/lib/minio.sh reads each image from the FROM line of
@@ -1082,7 +1093,7 @@ audit:
 dependency-exemptions-test:
 	./scripts/dependency-exemptions-test.sh
 
-## check: full pre-PR gate — deps + interop + spec-citations + spec-rule-ids (+ its test) + field-numbers-guard (+ its test) + set-workspace-version-test + desktop-dev-sandbox-test + e2e-electron-display-test + desktop-addon-test + container-images-test + dependency-exemptions-test + shell-lint + backend fmt/build/test/clippy/default check/doc + frontend build/typecheck/test/lint
+## check: full pre-PR gate — deps + interop + spec-citations + spec-rule-ids (+ its test) + field-numbers-guard (+ its test) + set-workspace-version-test + desktop-dev-sandbox-test + e2e-electron-display-test + desktop-addon-test + desktop-restart-notice-test + container-images-test + dependency-exemptions-test + shell-lint + backend fmt/build/test/clippy/default check/doc + frontend build/typecheck/test/lint
 #
 # `cargo check` with warnings denied, beside the clippy run, because the two
 # build different things. Clippy is given `--all-targets`, so the test targets
@@ -1158,6 +1169,6 @@ dependency-exemptions-test:
 # move without this checkout moving. The `frontend` job in CI runs it, and
 # `make audit` above runs it here.
 .PHONY: check
-check: deps interop spec-citations spec-rule-ids spec-rule-ids-test field-numbers-guard field-numbers-guard-test set-workspace-version-test desktop-dev-sandbox-test e2e-electron-display-test desktop-addon-test container-images-test dependency-exemptions-test shell-lint
+check: deps interop spec-citations spec-rule-ids spec-rule-ids-test field-numbers-guard field-numbers-guard-test set-workspace-version-test desktop-dev-sandbox-test e2e-electron-display-test desktop-addon-test desktop-restart-notice-test container-images-test dependency-exemptions-test shell-lint
 	cd backend && cargo fmt --all -- --check && cargo build --locked && cargo test && cargo clippy --all-targets -- -D warnings && RUSTFLAGS="-D warnings" cargo check --locked --workspace --target-dir target/default-check && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p coffret-usecase --all-features
 	cd frontend && pnpm -r build && pnpm -r typecheck && pnpm -r test && pnpm -r lint
