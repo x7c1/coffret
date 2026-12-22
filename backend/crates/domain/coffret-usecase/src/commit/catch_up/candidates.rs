@@ -7,7 +7,8 @@ use coffret_model::{ControlObjectKind, ControlObjectName, Generation, Redacted};
 use tracing::warn;
 
 use super::adopt::Adoptable;
-use super::{Held, Reading};
+use super::held::Held;
+use super::Reading;
 use crate::commit::commit_error::{CommitError, CommitResult, ControlObjectFault};
 use crate::commit::manifest_pieces::{kept_pieces, read_pieces};
 use crate::commit::piece_listing::PieceListing;
@@ -188,5 +189,26 @@ pub(in crate::commit) fn skippable(error: &CommitError) -> bool {
         CommitError::Format(coffret_format::Error::UnaddressableOnThisBuild { .. }) => false,
         CommitError::Format(_) | CommitError::Storage(Error::ObjectTooLong { .. }) => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // CK-9: the walk steps back past an object that is not what it claims,
+    // and never past a length this build cannot address. That one says
+    // nothing about the object — a 64-bit build reads it — so it is reported
+    // rather than stepped over.
+    #[test]
+    fn a_length_this_build_cannot_address_is_not_stepped_over() {
+        let unaddressable = CommitError::Format(coffret_format::Error::UnaddressableOnThisBuild {
+            what: "control object",
+            declared: u64::MAX,
+        });
+        assert!(!skippable(&unaddressable));
+
+        let corrupt = CommitError::Format(coffret_format::Error::AuthenticationFailed);
+        assert!(skippable(&corrupt));
     }
 }
