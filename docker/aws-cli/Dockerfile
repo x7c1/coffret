@@ -8,4 +8,4 @@
 # used to publish bundled it — so a bucket is made by the AWS CLI, in a
 # container of its own. Pinned by digest as well as by tag for the reason the
 # MinIO image is.
-FROM amazon/aws-cli:2.43.7@sha256:7c55c4b0a46756763006bc78766dcbcbb30f1642f26a5ec73b31af255bff12bd
+FROM amazon/aws-cli:2.44.5@sha256:ac9e777bb646806860458cb4f10d89301e3208f3c0e8d44dc20fc47af12d0835
