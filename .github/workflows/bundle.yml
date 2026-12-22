@@ -2,22 +2,19 @@ name: Bundle
 
 # Builds the desktop bundles of the Electron app
 # (frontend/packages/apps/desktop) — an ad hoc signed .dmg for macOS and a .deb
-# for Linux — and checks each against its packaging config. Called by the
-# Release workflow with a release tag, it attaches them to that Release; on
-# pull requests and manual runs it uploads them as workflow artifacts. See
-# docs/guides/release.md ("Desktop bundles").
+# for Linux — and checks each against its packaging config, then uploads them as
+# workflow artifacts. The Release workflow calls it before it publishes
+# anything. A pull request builds only the Linux bundle and a push to main only
+# the macOS one: see the `changes` job, and docs/guides/release.md ("Desktop
+# bundles").
 
 on:
   workflow_call:
     inputs:
       ref:
-        description: The ref (tag) to build.
+        description: The ref to build.
         type: string
         required: true
-      release_tag:
-        description: The tag of an existing GitHub Release to attach the bundles to.
-        type: string
-        default: ''
   # Every pull request runs this workflow, so that `bundle-green` always reports
   # and can be a required check. Whether the bundles are built is decided by
   # the `changes` job below, not by a `paths` filter here: a filtered-out
@@ -29,6 +26,9 @@ on:
     # every job but `bundle-green` (see `changes`), and marking it ready runs
     # them on it.
     types: [opened, synchronize, reopened, ready_for_review]
+  # The macOS bundle of what landed. Nothing waits for this run.
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
@@ -37,44 +37,73 @@ on:
         required: true
 
 jobs:
-  # On a pull request, whether it changes how the bundle is made: the app's
-  # package and its packaging config, the addon it runs the server in and the
-  # crates that make that addon, the lockfiles, and the scripts that build and
-  # check it. A change to the explorer or the server is built and tested by CI,
-  # and the Release workflow bundles everything on the way to a release.
+  # Which bundles this run builds, as the `include` list of the `bundle` job's
+  # matrix; an empty list skips that job.
+  #
+  # A pull request builds the Linux bundle and a push to main the macOS one, and
+  # only when the change is to how the bundle is made: the app's package and its
+  # packaging config, the addon it runs the server in and the crates that make
+  # that addon, the lockfiles, and the scripts that build and check it. A change
+  # to the explorer or the server is built and tested by CI, and the Release
+  # workflow bundles everything on the way to a release. Called by the Release
+  # workflow or run by hand, both bundles are always built.
+  #
+  # macOS is kept off pull requests because GitHub often has no macOS runner to
+  # give: the job is then cancelled after 15 minutes without having started, and
+  # a pull request would be held for a reason that is not in it.
   #
   # A draft release PR is not judged until someone marks it ready for review:
-  # that is the decision to release (docs/guides/release.md). So this job and
-  # `bundle` skip it, and `bundle-green` passes over the two skips.
+  # that is the decision to release (docs/guides/release.md). So this job skips
+  # it, `bundle` is skipped with it, and `bundle-green` passes over the two
+  # skips.
   changes:
-    if: ${{ github.event_name == 'pull_request' && !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'release/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'release/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      bundle: ${{ steps.diff.outputs.bundle }}
+      targets: ${{ steps.targets.outputs.targets }}
     steps:
       - uses: actions/checkout@v7
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         with:
           fetch-depth: 0
-      - id: diff
+      - id: targets
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Apple silicon only: Intel Macs are not supported. The runner is
+          # arm64, so the build is native. macOS 26, for the Xcode whose actool
+          # compiles the Icon Composer icon (26 or later).
+          # Coffret_<version>_aarch64.dmg
+          MACOS: '{"name":"macos-aarch64","runner":"macos-26","bundle":"dmg"}'
+          # coffret-desktop_<version>_amd64.deb. On 22.04, the oldest Ubuntu
+          # the .deb is installed on, so that the addon asks for no newer
+          # glibc than that has.
+          LINUX: '{"name":"linux-x86_64","runner":"ubuntu-22.04","bundle":"deb"}'
         run: |
-          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(frontend/packages/apps/desktop/|frontend/pnpm-lock\.yaml$|frontend/pnpm-workspace\.yaml$|backend/crates/apps/coffret-napi/|backend/crates/apps/coffret-desktop-core/|backend/Cargo\.lock$|Makefile$|scripts/desktop\.sh$|scripts/check-desktop-bundle\.sh$|scripts/workspace-version\.sh$|\.github/workflows/bundle\.yml$)'; then
-            echo bundle=true >> "$GITHUB_OUTPUT"
-          else
-            echo bundle=false >> "$GITHUB_OUTPUT"
+          case "$EVENT" in
+            pull_request) targets="[$LINUX]" ;;
+            push) targets="[$MACOS]" ;;
+            *) targets="[$MACOS,$LINUX]" ;;
+          esac
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
+            # Apart from the test below, so that a failed diff fails the job
+            # instead of reading as "nothing changed".
+            changed="$(git diff --name-only "$BASE...$HEAD")"
+            if ! grep -qE '^(frontend/packages/apps/desktop/|frontend/pnpm-lock\.yaml$|frontend/pnpm-workspace\.yaml$|backend/crates/apps/coffret-napi/|backend/crates/apps/coffret-desktop-core/|backend/Cargo\.lock$|Makefile$|scripts/desktop\.sh$|scripts/check-desktop-bundle\.sh$|scripts/workspace-version\.sh$|\.github/workflows/bundle\.yml$)' <<<"$changed"; then
+              targets='[]'
+            fi
           fi
+          echo "targets: $targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
 
   bundle:
     name: bundle (${{ matrix.name }})
     needs: changes
-    # Called by the Release workflow or run by hand, `changes` is skipped and
-    # the bundles are always built. On a draft release PR, see `changes`.
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'release/')) && needs.changes.result != 'failure' && (github.event_name != 'pull_request' || needs.changes.outputs.bundle == 'true') }}
+    if: ${{ needs.changes.outputs.targets != '[]' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -82,38 +111,21 @@ jobs:
       RELEASE_DIR: frontend/packages/apps/desktop/release
       # The bundles, gathered for the upload.
       OUT_DIR: ${{ github.workspace }}/.tmp/bundles
-
-    # Uploading to a Release needs write access. A called workflow cannot hold
-    # more than its caller grants, and a pull_request token from a fork stays
-    # read-only regardless.
     permissions:
-      contents: write
+      contents: read
 
     strategy:
       # One broken platform must not hide whether the others still bundle.
       fail-fast: false
       matrix:
-        include:
-          # Apple silicon only: Intel Macs are not supported. The runner is
-          # arm64, so the build is native. macOS 26, for the Xcode whose actool
-          # compiles the Icon Composer icon (26 or later).
-          - name: macos-aarch64
-            runner: macos-26
-            # Coffret_<version>_aarch64.dmg
-            bundle: dmg
-          # coffret-desktop_<version>_amd64.deb. On 22.04, the oldest Ubuntu
-          # the .deb is installed on, so that the addon asks for no newer
-          # glibc than that has.
-          - name: linux-x86_64
-            runner: ubuntu-22.04
-            bundle: deb
+        include: ${{ fromJSON(needs.changes.outputs.targets) }}
 
     steps:
-      # The pull_request run builds the event's merge ref; the other two build
-      # the ref they were given.
+      # A pull request builds the event's merge ref and a push the commit that
+      # landed; the other two build the ref they were given.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ inputs.ref || github.sha }}
 
       # rust-toolchain.toml names the toolchain; `rustup show` installs it, as
       # in ci.yml.
@@ -189,24 +201,18 @@ jobs:
           cp "${files[0]}" "$OUT_DIR/"
           ls -l "$OUT_DIR"
 
-      - name: Attach the bundles to the Release
-        if: ${{ inputs.release_tag }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        # --clobber, so re-running a failed job replaces what it uploaded.
-        run: gh release upload "$RELEASE_TAG" "$OUT_DIR"/* --clobber
-
+      # The Release workflow publishes these by name (release.yml, `assets`).
       - name: Upload the bundles
-        if: ${{ !inputs.release_tag }}
         uses: actions/upload-artifact@v7
         with:
           name: coffret-${{ matrix.name }}
           path: ${{ env.OUT_DIR }}
           if-no-files-found: error
+          # A re-run replaces what an earlier attempt uploaded.
+          overwrite: true
 
   # The one check of this workflow that `main` requires: it passes only when
-  # every job above succeeded or was skipped — the bundles were built or had no
+  # every job above succeeded or was skipped — the bundle was built or had no
   # reason to be — and fails on any other result. See ci.yml's `all-green`. On
   # a draft release PR both are skipped, and it passes.
   bundle-green:

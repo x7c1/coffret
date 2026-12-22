@@ -20,8 +20,8 @@ The version lives in one place: `[workspace.package].version` in
 `backend/Cargo.toml`, which every crate of the backend workspace inherits. The
 `version` fields of the frontend's `package.json` files are not release
 versions and are not bumped. Versions are semver (`Release vX.Y.Z`, tag
-`vX.Y.Z`). Once the Release exists, the desktop bundles are built and
-attached to it (see [Desktop bundles](#desktop-bundles)).
+`vX.Y.Z`). The desktop bundles are built first, and the Release is published
+with them attached (see [Desktop bundles](#desktop-bundles)).
 
 ## Normal flow
 
@@ -44,14 +44,20 @@ attached to it (see [Desktop bundles](#desktop-bundles)).
    The per-commit changelog below the marker already says what changed commit
    by commit, and is regenerated on every refresh.
 4. **When you decide to release, mark the PR ready for review.** That runs CI,
-   the bundles and `validate / release-pr` on it; the last fails while the
+   the Linux bundle and `validate / release-pr` on it; the last fails while the
    title is not an allowed next version or the summary is unwritten.
 5. **Any refresh turns the PR back into a draft** — a push to `main`, a title
    edit, or a manual run — because the content you decided on has changed.
    Review the new content and mark it ready again.
 6. Squash-merge the PR. When CI passes on the merge commit, the `Release`
-   workflow tags it `vX.Y.Z`, publishes the GitHub Release, and attaches the
-   desktop bundles.
+   workflow builds the desktop bundles, and once it has both, tags the commit
+   `vX.Y.Z` and publishes the GitHub Release with them.
+7. **Merge nothing else into `main` until the Release is out.** Until the tag
+   exists, colophon still counts from the previous one, so a push to `main`
+   opens the next release PR at the wrong version. Before merging the release
+   PR, check that no open pull request is about to be merged automatically. If
+   one lands anyway, wait for the Release and then edit the new release PR's
+   title to the version that follows it.
 
 ## Setting the version
 
@@ -136,22 +142,28 @@ fails if any of it does not hold:
 - in both, the addon (`coffret.node`) and the icons ship beside the asar
   archive, and the file name carries the workspace version.
 
-- **Order.** The `bundles` job of the `Release` workflow runs only after the
-  `publish` job has created the tag and the Release, and uploads to that
-  Release. A bundle failure therefore never blocks the tag or the Release; it
-  shows up as a failed `bundles` job.
-- **Pull requests.** A pull request that changes how the bundle is made —
-  the desktop app's package, the addon's crates (`coffret-napi`,
-  `coffret-desktop-core`), the lockfiles, the `Makefile`, the scripts that
-  build and check the bundle, or `bundle.yml` (the `changes` job in
-  `bundle.yml` decides) — runs
-  the same builds and uploads each platform's bundle as a workflow artifact
-  (`coffret-macos-aarch64`, `coffret-linux-x86_64`), so a broken bundle is
-  caught before a release depends on it, and reviewers can download and try
-  it. A change to the explorer or the server alone does not run them; the
-  next release bundles it. To try one, run the workflow by hand (below). A
-  draft release PR runs none of them until it is marked ready for review (see
+- **Order.** The `Release` workflow builds the bundles (`bundles`) and checks
+  that both are there (`assets`) before `publish` creates the tag and the
+  Release, so a Release is never out without one of them. When a bundle fails,
+  nothing is published; see
+  [Re-running a failed release](#re-running-a-failed-release).
+- **Pull requests build the Linux bundle.** A pull request that changes how the
+  bundle is made — the desktop app's package, the addon's crates
+  (`coffret-napi`, `coffret-desktop-core`), the lockfiles, the `Makefile`, the
+  scripts that build and check the bundle, or `bundle.yml` (the `changes` job
+  in `bundle.yml` decides) — builds it and uploads it as the workflow artifact
+  `coffret-linux-x86_64`, so a broken bundle is caught before it lands, and
+  reviewers can download and try it. A change to the explorer or the server
+  alone does not; the next release bundles it. A draft release PR builds none
+  until it is marked ready for review (see
   [CI on the draft](#ci-on-the-draft)).
+- **`main` builds the macOS bundle.** GitHub often has no macOS runner to give,
+  and cancels the job after 15 minutes without starting it, so pull requests do
+  not wait for one. The same changes build the macOS bundle
+  (`coffret-macos-aarch64`) once they have landed on `main` instead. Nothing
+  waits for that run: a build that breaks only on macOS shows up as a failed
+  `Bundle` run on `main`, so look at the latest one before releasing. To build
+  it before merging, run the workflow by hand on the branch.
 - **Manual runs.** The `Bundle` workflow can be run by hand
   (`workflow_dispatch`) with any branch, tag or SHA as `ref`; it uploads
   workflow artifacts and touches no Release.
@@ -165,13 +177,16 @@ fails if any of it does not hold:
   body (a merged PR's description is still editable) and re-run the failed
   run from the Actions tab. A re-run judges the same commit as the original
   run, even after other commits have landed on `main`.
-- **`Release` failed after the Release was created.** Re-run the failed jobs:
-  an existing Release is kept, and the steps after it run again.
-- **A bundle failed.** Open the `Release` run and use "Re-run failed jobs":
-  only the failed matrix entries of `bundles` run again, against the same tag
-  and Release, and an upload replaces a file of the same name. To build a tag
-  without touching its Release, run the `Bundle` workflow by hand with the
-  tag as `ref`.
+- **A bundle failed, or its runner never came.** Nothing has been tagged or
+  published. Open the `Release` run and use "Re-run failed jobs": only the
+  failed bundle is built again, from the same commit, and `assets` and
+  `publish` follow once it succeeds. Repeat it until a runner is found; GitHub
+  allows re-runs for 30 days. Keep other merges off `main` meanwhile (step 7 of
+  [Normal flow](#normal-flow)). If the build itself is broken, the fix needs a
+  new release: land it, set the title of the release PR that opens to the
+  version that was never published, and release that.
+- **`publish` failed.** Re-run the failed jobs: an existing Release is kept,
+  its files are replaced, and the steps after it run again.
 - **CI was red on `main`.** The `Release` workflow considers only a green CI
   run, so nothing was tagged. CI runs again on the commit that fixes it, but
   that commit is not the merge of the release PR; re-run the failed CI run of
@@ -197,13 +212,14 @@ fails if any of it does not hold:
 - `.github/workflows/release.yml` — when CI completes on `main`, colophon's
   `release-plan.yml` (job `plan`) decides whether the commit CI judged is the
   squash of a merged PR labelled `release`, and reads the version from its
-  title; if it is, `release-publish.yml` (job `publish`) tags that commit and
-  publishes the GitHub Release with the PR's summary, and the `bundles` job
-  calls `bundle.yml` to attach the desktop bundles.
+  title; if it is, the `bundles` job calls `bundle.yml` to build the desktop
+  bundles, `assets` puts them into one artifact, and `release-publish.yml` (job
+  `publish`) tags that commit and publishes the GitHub Release with the PR's
+  summary and the bundles.
 - `.github/workflows/bundle.yml` — builds the desktop bundles on macOS (Apple
-  silicon only) and Linux; attaches them to a Release when called from
-  `release.yml`, and uploads them as workflow artifacts on pull requests and
-  manual runs.
+  silicon only) and Linux and uploads them as workflow artifacts: both when
+  called from `release.yml` or run by hand, Linux on pull requests, macOS on
+  pushes to `main`.
 
 Every colophon call is pinned to the commit of colophon v0.3.0, as the other
 actions here are pinned; Dependabot proposes updates to it with the other
@@ -211,7 +227,8 @@ GitHub Actions.
 
 The bundles are built and attached without a third-party action: they are
 made with electron-builder, a pinned development dependency of the desktop
-package, and uploaded with the `gh` CLI, for the reason the `cargo-deny` job
+package, passed on as workflow artifacts with GitHub's own actions, and attached
+by colophon with the `gh` CLI, for the reason the `cargo-deny` job
 in `.github/workflows/ci.yml` gives.
 
 ## Release automation setup
@@ -251,7 +268,7 @@ nothing else:
 | Check | Workflow | Passes when |
 |---|---|---|
 | `all-green` | `ci.yml` | every CI job passed or was skipped |
-| `bundle-green` | `bundle.yml` | the bundles were built and checked, or the pull request does not change how they are made, or it is a draft release PR |
+| `bundle-green` | `bundle.yml` | the Linux bundle was built and checked, or the pull request does not change how the bundles are made, or it is a draft release PR |
 | `validate / release-pr` | `validate-release-pr.yml` | the title and summary are valid, or the pull request is not a release PR, or it is a draft |
 
 The individual jobs are not required. `all-green` and `bundle-green` pass only
