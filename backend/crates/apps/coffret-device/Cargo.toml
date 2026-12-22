@@ -69,6 +69,10 @@ assembled-findings = []
 assembled-repairs = ["coffret-usecase/assembled-repairs"]
 
 [dev-dependencies]
+# Rewrites the `schema` field of an Index Snapshot payload, for the join case
+# over a Library checkpointed in a schema older than this build reads.
+ciborium = { workspace = true }
+
 # A client with no TLS half, which is what the cases here reach their loopback
 # stub bucket through: the SDK's default one reads the operating system's root
 # certificates as it is built, and on macOS that read fails often enough to

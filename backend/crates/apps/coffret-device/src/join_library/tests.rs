@@ -697,3 +697,140 @@ async fn a_keyring_found_short_by_the_join_s_catch_up_is_in_its_answer() {
         joined.findings,
     );
 }
+
+/// Checkpoints the Library at `prefix` with an Index Snapshot of its head in a
+/// schema older than this build reads (spec: FM-16).
+///
+/// The Snapshot is the manifest this build would write for the Library — no
+/// pieces, since a Library just created holds no Entry — with its `schema`
+/// field set one below [`INDEX_SNAPSHOT_LOWEST_READ_SCHEMA`], so it stays just
+/// below what this build reads as the format moves. Sealed under the Library's
+/// own key, it opens like any checkpoint and is refused only for its schema.
+///
+/// [`INDEX_SNAPSHOT_LOWEST_READ_SCHEMA`]: coffret_format::INDEX_SNAPSHOT_LOWEST_READ_SCHEMA
+async fn checkpoint_in_an_older_schema(code: &RecoveryCode, prefix: &str) {
+    use ciborium::Value;
+    use coffret_format::{
+        encode_control_object, encode_index_snapshot_manifest, field_numbers, ControlEncodeRequest,
+        ControlPayload, IndexSnapshotManifest, Purpose, PurposeKey,
+        INDEX_SNAPSHOT_LOWEST_READ_SCHEMA,
+    };
+    use coffret_local_fs::UnixFs;
+    use coffret_model::ControlObjectKind;
+    use coffret_usecase::catch_up::{catch_up_catalog, CatchUpRequest};
+    use coffret_usecase::{ByteStream, InMemoryIndex, Index, LibraryKeys};
+
+    let store = crate::s3::store(
+        "photos",
+        prefix,
+        Some(crate::testing::stub_bucket()),
+        Some(crate::testing::REGION),
+        true,
+    )
+    .await;
+    let catalog = InMemoryIndex::new();
+    catch_up_catalog(CatchUpRequest::new(
+        store.as_ref(),
+        &catalog,
+        &LibraryKeys::derive(code.master_key(), code.epoch()),
+        &UnixFs::new(),
+        crate::device_time::now(),
+    ))
+    .await
+    .expect("a Library just created is caught up from its first head");
+    let content = catalog
+        .snapshot()
+        .await
+        .expect("the caught-up catalog stands at the Library's head");
+    let name = ControlObjectName::index_snapshot(content.checkpoint().head_generation());
+    let manifest = IndexSnapshotManifest::new(content.checkpoint().clone(), Vec::new(), None)
+        .expect("a manifest of no pieces lists them in order")
+        .with_library_name(content.library_name().cloned());
+    let current = encode_index_snapshot_manifest(&manifest).expect("a manifest encodes");
+
+    let schema_field = field_numbers::INDEX_SNAPSHOT
+        .number_of("schema")
+        .expect("every payload states its schema");
+    let older = INDEX_SNAPSHOT_LOWEST_READ_SCHEMA - 1;
+    let body: Value =
+        ciborium::from_reader(current.body.as_slice()).expect("a payload body is CBOR");
+    let Value::Map(fields) = body else {
+        panic!("a payload body is a map");
+    };
+    let fields: Vec<(Value, Value)> = fields
+        .into_iter()
+        .map(|(key, value)| {
+            if key.as_integer() == Some(schema_field.into()) {
+                (key, Value::from(older))
+            } else {
+                (key, value)
+            }
+        })
+        .collect();
+    let mut body = Vec::new();
+    ciborium::into_writer(&Value::Map(fields), &mut body).expect("a map of values serializes");
+    let payload = ControlPayload::new(current.master_key_epoch, body);
+
+    let object = encode_control_object(&ControlEncodeRequest::new(
+        &name,
+        ControlObjectKind::IndexSnapshot,
+        &PurposeKey::derive(code.master_key(), Purpose::ControlIndexSnapshot),
+        &payload,
+    ))
+    .expect("sealing under the Library's own key must succeed");
+    store
+        .put(&name.to_string(), ByteStream::from(object.into_bytes()))
+        .await
+        .expect("the stub bucket stores what it is given");
+}
+
+// FM-16, CK-9: a join restores from the newest checkpoint, so a Library whose
+// checkpoint is of a schema older than this build reads is refused with the
+// format crate's error — the one the command line answers as
+// `library_predates_format`, found by walking the error's sources as the
+// command line does — and nothing of it is left on this device.
+#[tokio::test]
+async fn a_library_checkpointed_in_an_older_schema_is_refused_as_predating_the_format() {
+    use coffret_format::INDEX_SNAPSHOT_LOWEST_READ_SCHEMA;
+
+    let created = create_elsewhere("checkpointed-before-this-format").await;
+    let prefix = prefix_of(&created.settings);
+    checkpoint_in_an_older_schema(&created.recovery_code, &prefix).await;
+
+    let result = join_library(
+        request(&prefix),
+        || Ok(Zeroizing::new(created.recovery_code.to_grouped_string())),
+        || Ok(Passphrase::from_bytes(OWN_PASSPHRASE.to_vec())),
+        |_| panic!("an S3 Library asks nobody for consent"),
+    )
+    .await;
+
+    let refused = match result {
+        Ok(joined) => panic!("expected the join to be refused, it joined {joined:?}"),
+        Err(refused) => refused,
+    };
+    let mut link: Option<&(dyn std::error::Error + 'static)> = Some(&refused);
+    let mut schema = None;
+    while let Some(current) = link {
+        if let Some(coffret_format::Error::UnsupportedIndexSnapshotSchema { schema: found }) =
+            current.downcast_ref()
+        {
+            schema = Some(*found);
+        }
+        link = current.source();
+    }
+    assert_eq!(
+        schema,
+        Some(INDEX_SNAPSHOT_LOWEST_READ_SCHEMA - 1),
+        "expected the Snapshot's schema to be what refused the join: {}",
+        every_link(&refused),
+    );
+    assert!(
+        !created.path.exists(),
+        "nothing of the Library is kept here"
+    );
+    assert!(!state_dir()
+        .join("libraries")
+        .join(format!("{}.partial", created.settings.library_id.to_hex()))
+        .exists());
+}

@@ -32,7 +32,7 @@ const KEPT: u64 = 100;
 ///
 /// The change is made from inside the run rather than planted beforehand,
 /// because the window it has to land in is inside one call — see
-/// [`TruncatingIndex`].
+/// `TruncatingIndex` in this suite's `truncating_index` module.
 pub async fn a_file_that_shrinks_under_the_run_stops_its_pack(fixture: &FreezeUnderTest) {
     let store = fixture.store();
     let index = fixture.source();
