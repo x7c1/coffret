@@ -105,6 +105,12 @@ jobs:
       - name: Docs
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 
+      # The conformance suites are behind features the step above leaves off,
+      # so without this a broken link in their doc comments goes unseen. Also
+      # as `make check` runs it.
+      - name: Docs of the conformance suites
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p coffret-usecase --all-features
+
   # What this asks of the dependency tree, and the reason behind every
   # allowance, is in backend/deny.toml.
   #
@@ -294,6 +300,11 @@ jobs:
       # app keeps the one it loaded (scripts/desktop.sh place-addon).
       - name: Development addon placement test
         run: make desktop-addon-test
+
+      # When `make desktop` asks for a restart after installing, over listings
+      # of a stand-in ps (scripts/desktop.sh install-notice).
+      - name: Restart notice test
+        run: make desktop-restart-notice-test
 
       # Where the desktop app's journey shows the app: the current display, a
       # headless weston, or a refusal, chosen over stand-ins
