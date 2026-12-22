@@ -1,8 +1,9 @@
 name: Release
 
-# Tags a release and publishes it once the release PR has merged and CI is
-# green on that commit, through colophon's reusable workflows, then attaches
-# the desktop bundles. See docs/guides/release.md.
+# Once the release PR has merged and CI is green on that commit, builds the
+# desktop bundles and then, with every one of them in hand, tags the commit and
+# publishes the Release with them attached, through colophon's reusable
+# workflows. See docs/guides/release.md.
 
 on:
   workflow_run:
@@ -24,10 +25,57 @@ jobs:
     with:
       version-scheme: semver
 
-  # Tags the commit CI judged and publishes the GitHub Release with the summary
-  # written in the release PR. No assets: the bundles are attached afterwards.
-  publish:
+  # Before anything is published, so that no Release is ever out without a
+  # bundle: a failure here leaves no tag and no Release, and re-running the
+  # failed jobs goes on from it (docs/guides/release.md, "Re-running a failed
+  # release").
+  bundles:
     needs: plan
+    if: needs.plan.outputs.released == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/bundle.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+
+  # Puts the bundles into the one artifact release-publish.yml takes, and
+  # refuses to go on without both.
+  assets:
+    needs: [plan, bundles]
+    if: needs.plan.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Download the bundles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coffret-*
+          path: assets
+          merge-multiple: true
+      - name: Check that every bundle is here
+        run: |
+          shopt -s nullglob
+          ls -l assets
+          for type in dmg deb; do
+            files=(assets/*."$type")
+            if [ "${#files[@]}" -ne 1 ]; then
+              echo "::error::Expected one .${type}, found ${#files[@]}: ${files[*]}"
+              exit 1
+            fi
+          done
+      - name: Upload them as one artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: assets
+          if-no-files-found: error
+          overwrite: true
+
+  # Tags the commit CI judged and publishes the GitHub Release with the summary
+  # written in the release PR and the bundles.
+  publish:
+    needs: [plan, assets]
     if: needs.plan.outputs.released == 'true'
     permissions:
       contents: write
@@ -37,16 +85,4 @@ jobs:
       tag: ${{ needs.plan.outputs.tag }}
       sha: ${{ needs.plan.outputs.sha }}
       pr-number: ${{ needs.plan.outputs.pr-number }}
-
-  # Runs after the Release exists, so a bundle failure never blocks the tag:
-  # it shows up as a failed run of this job to re-run (docs/guides/release.md,
-  # "Desktop bundles").
-  bundles:
-    needs: [plan, publish]
-    if: needs.plan.outputs.released == 'true'
-    permissions:
-      contents: write
-    uses: ./.github/workflows/bundle.yml
-    with:
-      ref: ${{ needs.plan.outputs.tag }}
-      release_tag: ${{ needs.plan.outputs.tag }}
+      artifact-name: release-assets
