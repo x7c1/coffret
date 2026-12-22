@@ -150,6 +150,7 @@ pub use control::{
     max_control_object_len, max_control_object_len_at, snapshot_piece_digest, ControlEncodeRequest,
     ControlHeader, ControlPayload, DecodedControlObject, EncodedControlObject,
     IndexSnapshotManifest, IndexSnapshotPayload, PieceReference, SnapshotActivation, SnapshotPiece,
+    INDEX_SNAPSHOT_LOWEST_READ_SCHEMA,
 };
 
 mod decode;

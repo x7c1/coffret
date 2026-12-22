@@ -246,7 +246,7 @@ pub async fn a_witnessed_deletion_is_surfaced_and_not_refetched(fixture: &FetchU
 ///
 /// Both spellings of the name are planted: the reserved one, and one that only
 /// folds to it under ASCII case folding. A placement refuses either, and the
-/// same way — see [`RESERVED_FOLDED`].
+/// same way — see `RESERVED_FOLDED` at the foot of this module.
 pub async fn a_reserved_component_is_surfaced_and_nothing_is_placed(fixture: &FetchUnderTest) {
     let keys = keys();
     map(

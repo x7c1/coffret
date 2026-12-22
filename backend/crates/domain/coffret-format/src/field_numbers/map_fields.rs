@@ -28,8 +28,7 @@ impl MapFields {
 
     /// The field number `name` travels under in this map, if it is a live
     /// field of it.
-    #[cfg(test)]
-    pub(crate) fn number_of(&self, name: &str) -> Option<u64> {
+    pub fn number_of(&self, name: &str) -> Option<u64> {
         self.live_by_name(name).map(|field| field.number)
     }
 }

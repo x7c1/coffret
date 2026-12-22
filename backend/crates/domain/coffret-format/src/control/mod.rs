@@ -69,7 +69,7 @@ pub use snapshot_activation::SnapshotActivation;
 mod snapshot_manifest;
 pub use snapshot_manifest::{
     assemble as assemble_snapshot, decode_checkpoint, encode as encode_index_snapshot_manifest,
-    IndexSnapshotManifest, PieceReference,
+    IndexSnapshotManifest, PieceReference, LOWEST_READ_SCHEMA as INDEX_SNAPSHOT_LOWEST_READ_SCHEMA,
 };
 
 mod snapshot_piece;

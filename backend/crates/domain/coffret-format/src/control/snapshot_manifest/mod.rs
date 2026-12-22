@@ -55,12 +55,14 @@ const SCHEMA: u64 = 6;
 /// The lowest schema a reader accepts (spec: FM-16): 6, the first whose
 /// Snapshots are manifests.
 ///
-/// Not [`SCHEMA`] by definition: a later build writing a new field under a
-/// higher schema goes on reading the manifests written before it, and keeps
-/// this where it is. A payload of an earlier schema is a whole-Library Snapshot
-/// — or, below 4, one without deposit times — and is refused as a schema this
-/// build does not read.
-const LOWEST_READ_SCHEMA: u64 = 6;
+/// Not the schema this crate writes by definition: a later build writing a new
+/// field under a higher schema goes on reading the manifests written before
+/// it, and keeps this where it is. A payload of an earlier schema is a
+/// whole-Library Snapshot — or, below 4, one without deposit times — and is
+/// refused as a schema this build does not read.
+///
+/// Public so that a test can build a Snapshot of the schema just below it.
+pub const LOWEST_READ_SCHEMA: u64 = 6;
 
 /// What every manifest names in `required_schema`: 6 (spec: FM-9, FM-16).
 ///

@@ -1138,6 +1138,13 @@ dependency-exemptions-test:
 # unresolved link — so turning that on is a cleanup of its own rather than part
 # of installing the guard.
 #
+# The second `cargo doc` builds `coffret-usecase` again with every feature on.
+# The workspace build compiles it without its conformance features (no crate
+# that is built for docs turns them on outside its dev-dependencies), so the
+# doc comments of the contract suites — which carry most of the reasoning behind
+# what each case asserts — would otherwise never be rendered, and a link in them
+# that stopped resolving would pass unseen.
+#
 # `cargo deny` is deliberately absent. It fetches the RustSec advisory database,
 # so it costs a network round trip on a run that otherwise needs none, and it
 # answers a question that changes when an advisory is published rather than when
@@ -1152,5 +1159,5 @@ dependency-exemptions-test:
 # `make audit` above runs it here.
 .PHONY: check
 check: deps interop spec-citations spec-rule-ids spec-rule-ids-test field-numbers-guard field-numbers-guard-test set-workspace-version-test desktop-dev-sandbox-test e2e-electron-display-test desktop-addon-test container-images-test dependency-exemptions-test shell-lint
-	cd backend && cargo fmt --all -- --check && cargo build --locked && cargo test && cargo clippy --all-targets -- -D warnings && RUSTFLAGS="-D warnings" cargo check --locked --workspace --target-dir target/default-check && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+	cd backend && cargo fmt --all -- --check && cargo build --locked && cargo test && cargo clippy --all-targets -- -D warnings && RUSTFLAGS="-D warnings" cargo check --locked --workspace --target-dir target/default-check && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p coffret-usecase --all-features
 	cd frontend && pnpm -r build && pnpm -r typecheck && pnpm -r test && pnpm -r lint
