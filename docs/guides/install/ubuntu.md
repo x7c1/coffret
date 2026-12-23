@@ -64,6 +64,6 @@ app](README.md#removing-the-app)).
 
 ## Updating
 
-Quit Coffret from its tray icon, then install the new `.deb` with the same
-`apt install` command. The [install guide](README.md#updating) says what
-happens to your state.
+Quit Coffret from its tray icon, or with Ctrl+Q in its window where there is no
+tray icon, then install the new `.deb` with the same `apt install` command. The
+[install guide](README.md#updating) says what happens to your state.

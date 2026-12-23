@@ -4,7 +4,8 @@
 # for a restart exactly when the installed app is running: not when nothing is,
 # when only the development app is, or when a bundle runs from another path;
 # and that where the processes cannot be listed it gives the advice to restart
-# anyway and still succeeds.
+# anyway and still succeeds. The advice names Ctrl+Q beside the tray menu on
+# Linux, where there may be no tray icon, and the tray menu alone on macOS.
 #
 # Each case runs that notice alone (`scripts/desktop.sh install-notice`), never
 # an install, with a stand-in ps that prints a listing the case writes (or
@@ -68,8 +69,15 @@ expect() {
   case "$want" in
     notice) [ "$count" -eq 1 ] && ! grep -qF -- "$UNSURE" "$log" || ok=0 ;;
     plain) [ "$count" -eq 0 ] && ! grep -qiF -- "quit" "$log" && grep -qxF "Installed." "$log" || ok=0 ;;
-    unsure) [ "$count" -eq 0 ] && grep -qF -- "$UNSURE" "$log" && grep -qF -- "Quit Coffret" "$log" || ok=0 ;;
+    unsure) [ "$count" -eq 0 ] && grep -qF -- "$UNSURE" "$log" || ok=0 ;;
   esac
+  if [ "$want" != plain ]; then
+    grep -qF -- "Quit Coffret" "$log" || ok=0
+    case "$platform" in
+      Linux) grep -qF -- "Ctrl+Q" "$log" || ok=0 ;;
+      Darwin) ! grep -qF -- "Ctrl+Q" "$log" || ok=0 ;;
+    esac
+  fi
   if [ "$ok" -eq 0 ]; then
     echo "FAIL $name: expected the $want output"
     cat "$log"

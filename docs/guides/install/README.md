@@ -29,8 +29,9 @@ full.
 On Linux the tray icon needs something on the desktop that hosts one; GNOME
 does only with an extension such as *AppIndicator and KStatusNotifierItem
 Support*, which Ubuntu's desktop ships enabled as *Ubuntu AppIndicators*.
-Without one there is no tray icon, and closing the explorer's window quits the
-app.
+Without one there is no tray icon: quit the app with Ctrl+Q in its window, or by
+closing the explorer's window. Where this guide says to quit from the tray icon,
+do that instead.
 
 The app opens Libraries that already exist on the device; it does not create
 or join one. That is done with the `coffret` command line, which the bundles

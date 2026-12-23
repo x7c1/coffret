@@ -345,8 +345,13 @@ installed_app_running() {
 
 # What `install` prints once it has installed. It never fails: the install has
 # already succeeded whatever it finds.
+#
+# Off macOS it names Ctrl+Q beside the tray menu: a Linux desktop may host no
+# tray icon, and then the app has no tray menu to quit it from.
 install_notice() {
-  local running=0
+  local running=0 platform="${COFFRET_INSTALL_PLATFORM:-$(uname -s)}"
+  local quit="\"Quit Coffret\" in its tray menu"
+  [ "$platform" = Darwin ] || quit+=" or Ctrl+Q in its window"
   installed_app_running || running=$?
   case "$running" in
     0)
@@ -359,15 +364,15 @@ install_notice() {
       echo
       echo "${on}==================================================================${off}"
       echo "${on}  Coffret is running the build from before this install.${off}"
-      echo "${on}  Quit it with \"Quit Coffret\" in its tray menu and start it${off}"
-      echo "${on}  again to use the new build.${off}"
+      echo "${on}  Quit it with $quit,${off}"
+      echo "${on}  then start it again to use the new build.${off}"
       echo "${on}==================================================================${off}"
       ;;
     1)
       echo "Installed."
       ;;
     *)
-      echo "Installed. Could not tell whether Coffret is running; if it is, quit it with \"Quit Coffret\" in its tray menu and start it again to use the new build."
+      echo "Installed. Could not tell whether Coffret is running; if it is, quit it with $quit, then start it again to use the new build."
       ;;
   esac
 }
