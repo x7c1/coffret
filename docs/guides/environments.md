@@ -52,8 +52,9 @@ Install it, and update it, in either of two ways:
   with until it is quit, so once it has installed, `make desktop` looks for
   the installed app running and, where it is, says so in a block set apart
   from the rest of its output: the Coffret running is the build from before
-  the install, to be quit with *Quit Coffret* in its tray menu and started
-  again. Where it is not running, it says only "Installed."; the development
+  the install, to be quit with *Quit Coffret* in its tray menu (or, on Linux,
+  where there may be no tray icon, Ctrl+Q in its window) and started again.
+  Where it is not running, it says only "Installed."; the development
   app and a bundle tried from elsewhere (see [trying a
   bundle](#trying-a-bundle-without-installing-it)) do not count. Where the
   processes cannot be listed, it gives the advice to restart anyway. It only
@@ -364,8 +365,9 @@ make cli COFFRET_STATE_DIR="$HOME/.local/state/coffret" ARGS="…"
 `make` command line overrides the `Makefile`'s `?=`, and `COFFRET_LOG_DIR`
 follows it to `logs` beside the Libraries. Two things first:
 
-- **Quit the desktop app** from its tray icon, so that nothing is serving the
-  Library while it is changed.
+- **Quit the desktop app** from its tray icon, or with Ctrl+Q in its window on
+  a Linux desktop without one, so that nothing is serving the Library while it
+  is changed.
 - **Use a clean checkout of `main`.** Another branch may have moved the Index
   schema or the on-disk layout, and a binary built from it would write a
   production Library that the installed app, built from `main`, cannot read.
