@@ -28,7 +28,7 @@ jobs:
   backend:
     # A draft release PR is not judged until someone marks it ready for
     # review: that is the decision to release (docs/guides/release.md). Every
-    # job but `all-green` carries this condition; `all-green` accepts the
+    # job but `ci-green` carries this condition; `ci-green` accepts the
     # skips, so it still passes on the draft.
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'release/')) }}
     runs-on: ubuntu-latest
@@ -610,7 +610,7 @@ jobs:
   # auto-merge, which waits only for required checks, waits for all of them.
   # Add a new job to `needs` here. It carries no draft release PR condition:
   # on that PR every job it needs is skipped, and it passes.
-  all-green:
+  ci-green:
     if: ${{ always() }}
     needs: [backend, cargo-deny, frontend, spec, interop, s3-store, e2e]
     runs-on: ubuntu-latest

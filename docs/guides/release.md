@@ -78,7 +78,7 @@ so the bundles' version matches the tag by construction.
 
 colophon cannot keep this repository's own CI off the draft release PR, so the
 workflows here skip it themselves. In `ci.yml` and `bundle.yml`, every job but
-the gathering ones (`all-green`, `bundle-green`) carries the condition
+the gathering ones (`ci-green`, `bundle-green`) carries the condition
 
 ```yaml
 if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'release/')) }}
@@ -267,11 +267,11 @@ nothing else:
 
 | Check | Workflow | Passes when |
 |---|---|---|
-| `all-green` | `ci.yml` | every CI job passed or was skipped |
+| `ci-green` | `ci.yml` | every CI job passed or was skipped |
 | `bundle-green` | `bundle.yml` | the Linux bundle was built and checked, or the pull request does not change how the bundles are made, or it is a draft release PR |
 | `validate / release-pr` | `validate-release-pr.yml` | the title and summary are valid, or the pull request is not a release PR, or it is a draft |
 
-The individual jobs are not required. `all-green` and `bundle-green` pass only
+The individual jobs are not required. `ci-green` and `bundle-green` pass only
 when every job of their workflow succeeded or was skipped, and fail on any
 other result (failed, cancelled, or abandoned without a runner), so a failure anywhere blocks
 the merge — including for auto-merge, which waits only for required checks. A
@@ -279,7 +279,7 @@ job that a pull request has no reason to run is skipped, and a skipped job does
 not fail them. Requiring a job directly would hold every pull request that
 skips it, since a required check that never reports is waited for forever.
 
-A new CI job goes into the `needs` of `all-green`, and carries the draft
+A new CI job goes into the `needs` of `ci-green`, and carries the draft
 release PR condition (see [CI on the draft](#ci-on-the-draft)); the required
 checks stay as they are. A new workflow that runs on pull requests gets a
 gathering job of its own, added to the required checks.

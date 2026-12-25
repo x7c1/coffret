@@ -213,7 +213,7 @@ jobs:
 
   # The one check of this workflow that `main` requires: it passes only when
   # every job above succeeded or was skipped — the bundle was built or had no
-  # reason to be — and fails on any other result. See ci.yml's `all-green`. On
+  # reason to be — and fails on any other result. See ci.yml's `ci-green`. On
   # a draft release PR both are skipped, and it passes.
   bundle-green:
     if: ${{ always() && github.event_name == 'pull_request' }}
