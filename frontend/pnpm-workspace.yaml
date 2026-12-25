@@ -35,7 +35,7 @@ auditConfig:
     # only patterns written in this repository's own configs and
     # electron-builder's own defaults, never input from outside it. Drop the
     # entry once electron-builder moves to minimatch 11.
-    # review-by: 2026-12-31
+    # review-by: 2027-01-09
     - GHSA-g3hv-75wg-m249
     # minimatch >= 7.4.0 <= 11.0.7, `minimatch.escape()` returning a pattern
     # that matches more or less than the literal string it was given. Only
@@ -46,7 +46,7 @@ auditConfig:
     # and the patterns they match come from this repository's
     # electron-builder.config.js and electron-builder's own defaults. Drop the
     # entry once electron-builder moves to minimatch 11.0.8 or later.
-    # review-by: 2026-12-31
+    # review-by: 2027-01-09
     - GHSA-c859-jr93-m5j4
     # semver 7.7.4, a regular expression that backtracks on a crafted version
     # or range string. Only 7.8.6 clears it, and app-builder-lib, its only
@@ -55,7 +55,7 @@ auditConfig:
     # package.json files and in Electron's own releases. Not a production
     # dependency (`pnpm why semver --prod` names nothing). Drop the entry once
     # app-builder-lib accepts semver 7.8.6 or later.
-    # review-by: 2026-12-31
+    # review-by: 2027-01-09
     - GHSA-rfgr-cjwv-66j6
     # tar 7, in app-builder-lib and in node-gyp under
     # @electron/rebuild, both pinned by electron-builder, which asks for ^7:
@@ -74,7 +74,7 @@ auditConfig:
     # turns off (`npmRebuild: false`, `nodeGypRebuild: false`; the addon is
     # built by cargo). None is a production dependency (`pnpm why tar --prod`
     # names nothing). Drop these entries once electron-builder moves to tar 8.
-    # review-by: 2026-12-31
+    # review-by: 2027-01-09
     - GHSA-25mm-r35j-6hgm
     - GHSA-mhqm-9wj8-w7r4
     - GHSA-jmj2-9c5q-vw73
