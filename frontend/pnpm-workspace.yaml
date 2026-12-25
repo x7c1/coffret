@@ -57,25 +57,6 @@ auditConfig:
     # app-builder-lib accepts semver 7.8.6 or later.
     # review-by: 2026-12-31
     - GHSA-rfgr-cjwv-66j6
-    # plist 3.1.0, uncontrolled recursion in its binary property-list parser
-    # (a deeply nested binary plist crafted to exhaust the stack). Only 5.0.1
-    # clears it, and its holders here, all pinned by electron-builder's
-    # packaging, ask for 3: app-builder-lib (3.1.0 exactly), and under it
-    # @electron/osx-sign and @electron/universal. plist 3.1.0 has no binary
-    # parser at all (its lib/ holds the XML parse and build alone). The
-    # property lists those three parse are all on the packaging machine, never
-    # input from outside: the Info.plist files of the Electron bundle being
-    # packaged, this repository's packaging/entitlements.mac.plist,
-    # `actool --version`'s output, the x64 and arm64 apps of a universal build
-    # (not configured here), and, since no provisioning profile is configured,
-    # any `*.provisionprofile` @electron/osx-sign finds in the directory
-    # electron-builder runs in (packages/apps/desktop, which has none).
-    # electron-builder runs only in `make desktop-build` and the Bundle
-    # workflow. Not a production dependency (`pnpm why plist --prod` names
-    # nothing). Drop the entry once electron-builder's packaging moves to
-    # plist 5.
-    # review-by: 2027-01-05
-    - GHSA-rwwr-mcmf-whxp
     # tar 7, in app-builder-lib and in node-gyp under
     # @electron/rebuild, both pinned by electron-builder, which asks for ^7:
     # symlink and path containment bypasses, PAX and ustar header parsing
