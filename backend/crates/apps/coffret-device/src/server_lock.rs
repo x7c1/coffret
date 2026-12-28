@@ -33,17 +33,11 @@
 //! stated as a test rather than as a run of the binary.
 
 use std::fs::File;
-use std::io::{Read, Write};
-use std::path::Path;
 use std::process;
-
-use coffret_usecase::{LocalIoError, LocalOperation};
-use rustix::fs::{flock, FlockOperation};
-use rustix::io::Errno;
 
 use crate::error::{Error, Result};
 use crate::library_dir::LibraryDir;
-use crate::owner_only;
+use crate::lock_file::{read_holder, write_holder, LockFile};
 
 /// One server's hold on one Library, for as long as that server runs.
 ///
@@ -87,17 +81,9 @@ impl ServerLock {
     /// Takes the hold on `dir` as `holder`, or says who has it.
     fn take_as(dir: &LibraryDir, holder: Holder) -> Result<Self> {
         let path = dir.server_lock_file();
-        // Opened as a creation, not as a lock: a directory this cannot write
-        // into, or a disk with no room, refused the file, and the line a person
-        // reads has to send them to that rather than to the filesystem's lock.
-        let mut file = owner_only::open_or_create_file(&path, LocalOperation::Creating)?;
-
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {}
-            // The one errno that is an answer rather than a failure: somebody
-            // else holds it, which is the state this whole module exists to
-            // report.
-            Err(Errno::WOULDBLOCK) => {
+        let mut file = match LockFile::take(&path)? {
+            LockFile::Taken(file) => file,
+            LockFile::Held(mut file) => {
                 let library = dir.which();
                 return Err(match holder_of(&mut file) {
                     Some((Holder::Move, by)) => Error::LibraryBeingMoved { library, by },
@@ -105,19 +91,8 @@ impl ServerLock {
                     None => Error::LibraryAlreadyServed { library, by: None },
                 });
             }
-            Err(cause) => {
-                return Err(Error::Local(LocalIoError::new(
-                    LocalOperation::Locking,
-                    path,
-                    cause.into(),
-                )))
-            }
-        }
-
-        // After the lock and never before it: whatever a previous server wrote
-        // stays readable to whoever is refused until this one has actually won,
-        // and two starts racing cannot leave the file naming the one that lost.
-        write_holder(&mut file, &path, holder)?;
+        };
+        write_holder(&mut file, &path, &holder.written())?;
         Ok(Self { _file: file })
     }
 }
@@ -133,6 +108,18 @@ enum Holder {
     Move,
 }
 
+impl Holder {
+    /// What the lock file says of this process as this holder, so that whoever
+    /// is refused next is told whether a server is to be stopped, and which, or
+    /// a move waited for.
+    fn written(self) -> String {
+        match self {
+            Self::Server => process::id().to_string(),
+            Self::Move => format!("{MOVE_WORD} {}", process::id()),
+        }
+    }
+}
+
 /// The word a move writes before its number; a server writes its number alone,
 /// as every build before moves did.
 const MOVE_WORD: &str = "move";
@@ -146,27 +133,11 @@ const MOVE_WORD: &str = "move";
 /// than turning a refusal into a failure. A file naming no move is read as a
 /// server's, which is what the lock is for.
 fn holder_of(file: &mut File) -> Option<(Holder, Option<u32>)> {
-    let mut written = String::new();
-    file.read_to_string(&mut written).ok()?;
-    let written = written.trim();
+    let written = read_holder(file)?;
     Some(match written.strip_prefix(MOVE_WORD) {
         Some(number) => (Holder::Move, number.trim().parse().ok()),
         None => (Holder::Server, written.parse().ok()),
     })
-}
-
-/// Writes what holds the lock and this process's number, so that whoever is
-/// refused next is told whether a server is to be stopped, and which, or a
-/// move waited for.
-fn write_holder(file: &mut File, path: &Path, holder: Holder) -> Result<()> {
-    let written = match holder {
-        Holder::Server => process::id().to_string(),
-        Holder::Move => format!("{MOVE_WORD} {}", process::id()),
-    };
-    file.set_len(0)
-        .map_err(Error::local(LocalOperation::Writing, path))?;
-    file.write_all(written.as_bytes())
-        .map_err(Error::local(LocalOperation::Writing, path))
 }
 
 #[cfg(test)]
@@ -174,6 +145,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::owner_only;
     use crate::server_key::ServerKey;
     use crate::testing::state_dir;
 

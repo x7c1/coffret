@@ -32,7 +32,25 @@ form {
 }
 
 #join {
-  grid-template-rows: repeat(19, auto) minmax(1.4em, 1fr);
+  grid-template-rows: repeat(17, auto) minmax(1.4em, 1fr);
+}
+
+/* The optional field for the Library's folder, collapsed until it is opened. */
+#locating {
+  margin-top: 6px;
+}
+
+#locating label {
+  display: block;
+}
+
+#join #locating .hint {
+  margin: 0 0 4px;
+}
+
+#locating input {
+  box-sizing: border-box;
+  width: 100%;
 }
 
 h1 {

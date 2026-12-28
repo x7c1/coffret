@@ -284,4 +284,12 @@ pub enum Error {
         /// What went wrong.
         cause: AppFolderDefect,
     },
+    /// Drive would not list the folders in the account a Library may live in, so
+    /// nothing says which Libraries are there (spec: FM-18).
+    ///
+    /// Asked by a device that was given no folder, so there is none to name.
+    AppFoldersNotListed {
+        /// What went wrong.
+        cause: AppFolderDefect,
+    },
 }

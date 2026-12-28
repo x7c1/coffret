@@ -13,6 +13,9 @@
 
 mod answer;
 
+mod drive;
+pub use drive::StubDrive;
+
 mod person;
 pub use person::{decline, grant};
 
@@ -28,7 +31,7 @@ use std::sync::Arc;
 use google_drive_store::HttpTransport;
 
 thread_local! {
-    static DRIVE: RefCell<Option<Arc<StubFolder>>> = const { RefCell::new(None) };
+    static DRIVE: RefCell<Option<StubDrive>> = const { RefCell::new(None) };
 }
 
 /// The Drive this thread's calls go out to, where a case put one there.
@@ -37,6 +40,6 @@ pub(crate) fn on_this_thread() -> Option<Arc<dyn HttpTransport>> {
         drive
             .borrow()
             .clone()
-            .map(|drive| drive as Arc<dyn HttpTransport>)
+            .map(|drive| Arc::new(drive) as Arc<dyn HttpTransport>)
     })
 }

@@ -35,7 +35,9 @@
 //! name off it, and [`check_any_head_or_snapshot`] is the second question that
 //! device asks — whether the folder holds any head or Index Snapshot of the
 //! Library, which is what says whether an empty `fetch` afterwards is the truth
-//! about the Library. None of them is part of the `ObjectStore` port, which is
+//! about the Library. A device that was given no folder asks
+//! [`list_app_folders`] first, which reports every folder in the account a
+//! Library may live in. None of them is part of the `ObjectStore` port, which is
 //! scoped to a Library that already has somewhere to live.
 //!
 //! Nothing here reaches for a network of its own accord: the
@@ -49,6 +51,9 @@
 
 mod answer_ceiling;
 
+mod app_folder;
+pub use app_folder::AppFolder;
+
 mod api;
 // The call layer itself is exported and not only the endpoint it is pointed
 // at: the `app_folders` example asks Drive two questions this gateway has no
@@ -57,7 +62,7 @@ mod api;
 // answering with code the shipping one is not made of.
 pub use api::{
     authorization, live_files_query, name_prefixes_query, DriveApi, Endpoints, FailedResponse,
-    DRIVE_API,
+    DRIVE_API, FOLDER_MIME_TYPE,
 };
 
 mod check_any_head_or_snapshot;
@@ -84,6 +89,9 @@ pub use http::{HttpTransport, ReqwestTransport};
 
 #[cfg(test)]
 mod integrity_tests;
+
+mod list_app_folders;
+pub use list_app_folders::list_app_folders;
 
 #[cfg(test)]
 mod logging_tests;

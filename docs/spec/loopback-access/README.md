@@ -647,14 +647,15 @@ Concept background: [Library](../../concepts/library/),
 - **LA-50.** A window opened to open a Library on a device that holds none is
   given a form that **joins** one kept in Google Drive instead, and on a device
   that holds one, whole and readable or not, the ordinary form and nothing
-  else. The form asks for the Library's folder, an OAuth client ID, the client
-  secret where the client has one, the Recovery Code, and a new Passphrase for
-  this device, twice. The folder is given as its address,
-  `https://drive.google.com/drive/folders/<id>`, with `u/<n>/` before `folders`
-  and a query or a fragment after the ID where the browser put them, or as the
-  ID alone.
+  else. The form asks for an OAuth client ID, the client secret where the client
+  has one, the Recovery Code, and a new Passphrase for this device, twice. The
+  Library is the one the Recovery Code opens among those the account holds
+  (FM-18), so its folder is not asked for. It may be given all the same, as its
+  address, `https://drive.google.com/drive/folders/<id>`, with `u/<n>/` before
+  `folders` and a query or a fragment after the ID where the browser put them, or
+  as the ID alone; the account's folders are then not listed.
   - What can be refused without asking anybody is refused as the submission is
-    taken: a folder that is neither, no client ID, a Recovery Code that is
+    taken: a folder given as neither, no client ID, a Recovery Code that is
     missing or longer than any is (DK-10), a Passphrase that is empty or typed
     two ways, a Library already on the device, and a join already under way.
     Whether the Recovery Code is one (KD-11) is the join's own first question,
@@ -663,22 +664,31 @@ Concept background: [Library](../../concepts/library/),
     the join stands: being joined, waiting for the consent, having something to
     tell the person before the Library is opened, opening it, ended, or refused.
     A refusal is one sentence that names no path and no folder and repeats
-    nothing that was entered.
+    nothing that was entered. That no Library of the account opens with the
+    Recovery Code, that the account shows the client no Library at all, that a
+    Library there could not be read, and that the Library in the folder given
+    does not open with the code each have a sentence of their own.
   - Once the join has ended, the Library is opened with the Passphrase just
     chosen, along the path an ordinary submission takes, and nobody is asked for
     it again. Where the folder holds nothing of the Library yet, the person is
     told so first; they are told likewise where the Library's name could not be
-    read from what the folder holds, as with another Library's Recovery Code. Where the Library was joined
-    and does not open, the window says so and shows the ordinary form, which now
-    lists it.
-  - One join is under way at a time. One that is cancelled from its window,
-    refused, or left waiting until the consent's own time runs out leaves
-    nothing of it on the device — no Library, no account, nothing half built —
-    and so does one whose window closes or whose app quits; the next one starts
-    from nothing. Once the join has put its Library on the device, the Library
-    stays: a join cancelled after that and before it opens the Library leaves it
-    unopened, for the ordinary form. A window loaded afresh while the join goes
-    on is told where it stands.
+    read from what the folder holds, and, if the Recovery Code did not open the
+    Keyring there either, that the code may be another Library's. A code the
+    Keyring shows to be another Library's is refused instead (FM-18). Where the Library was joined and does not
+    open, the window says so and shows the ordinary form, which now lists it.
+  - One join is under way at a time, on the device and not in the window alone: a
+    join holds an exclusive advisory lock of the operating system's while it
+    builds, `coffret join` as much as the app's, and one started meanwhile is
+    refused before it reads a secret or touches anything of the first, saying
+    that another is running and to wait for it or end it. The lock goes however
+    its holder ends. One that is cancelled from its window, refused, or left
+    waiting until the consent's own time runs out leaves nothing of it on the
+    device — no Library, no account, nothing half built — and so does one whose
+    window closes or whose app quits; the next one starts from nothing. Once the
+    join has put its Library on the device, the Library stays: a join cancelled
+    after that and before it opens the Library leaves it unopened, for the
+    ordinary form. A window loaded afresh while the join goes on is told where it
+    stands.
   *(Form: test)*
 - **LA-51.** The consent page a join waits on is opened in the system browser by
   the app's shell, never in a window of the app's. The shell is told that a

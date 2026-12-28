@@ -958,9 +958,9 @@ fields until a coordinated implementation changes the format.
   On a Storage that keys objects by name rather than holding folders, the app
   folder is the key prefix `coffret-<library id>/`, placed under the base
   prefix its Storage location configures — either empty or ending in `/`.
-  *(Form: test for the folder's name and prefix and their derivation from the
-  ID; prose for the rule on renaming below — it binds the user rather than
-  coffret)*
+  *(Form: test for the folder's name and prefix, their derivation from the ID,
+  and how the folder is found from a Recovery Code; prose for the rule on
+  renaming below — it binds the user rather than coffret)*
   - The ID is drawn independently of the [Master Key](../../concepts/master-key/)
     and of everything derived from it, so rotating the Master Key leaves the
     folder's name alone (MR-1): a name that moved at a rotation would strand
@@ -976,6 +976,12 @@ fields until a coordinated implementation changes the format.
     — which parent folder, which base prefix — is the location's configuration,
     and coffret never reads that parent for anything but creating its folder
     under it.
+    - Folders in the provider's trash are left out, and nothing but the Keyring
+      decides: a folder is not taken for being the only one.
+    - A device handed the folder lists nothing, and refuses one whose Keyring is
+      there and not under the code's Master Key.
+    - A Keyring that could not be read, or is damaged or lost, is reported as
+      that and never as another Library's (KL-15, RV-7).
   - The app folder's name is how a Library is found, and a user does not rename
     the folder. Outside the devices already configured for the Library, the name
     is the only place its ID is kept: a device joining the Library reads the ID

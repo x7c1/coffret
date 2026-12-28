@@ -20,7 +20,7 @@ const FOLDER_ID: &str = "a-stub-folder";
 fn request() -> JoinLibraryRequest {
     JoinLibraryRequest {
         provider: JoinedProvider::Drive {
-            folder_id: FOLDER_ID.to_owned(),
+            folder_id: Some(FOLDER_ID.to_owned()),
             client_id: CLIENT_ID.to_owned(),
             client_secret: None,
             account: None,

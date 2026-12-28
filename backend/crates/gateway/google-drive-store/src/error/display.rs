@@ -98,6 +98,9 @@ impl fmt::Display for Error {
                 f,
                 "could not tell whether the folder {folder_id:?} holds any head or Snapshot of a Library"
             ),
+            Self::AppFoldersNotListed { .. } => {
+                f.write_str("could not list the Libraries' folders in the account")
+            }
         }
     }
 }

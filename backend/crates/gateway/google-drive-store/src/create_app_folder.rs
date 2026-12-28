@@ -18,13 +18,12 @@ use serde_json::json;
 use tracing::info;
 
 use crate::answer_ceiling::MAX_DOCUMENT_LEN;
-use crate::api::{authorization, DriveApi, Endpoints, FailedResponse, FileResource};
+use crate::api::{
+    authorization, DriveApi, Endpoints, FailedResponse, FileResource, FOLDER_MIME_TYPE,
+};
 use crate::error::{AppFolderDefect, Error, Result};
 use crate::http::{HttpRequest, HttpTransport, Method};
 use crate::oauth::AccessTokens;
-
-/// What Drive calls a folder.
-const FOLDER_MIME_TYPE: &str = "application/vnd.google-apps.folder";
 
 /// What the create is recorded and reported as.
 ///

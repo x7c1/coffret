@@ -91,6 +91,13 @@ impl Redacted for Error {
                     None => "unknown".to_owned(),
                 }
             ),
+            Self::AnotherJoinRunning { by } => format!(
+                "Device::AnotherJoinRunning(by={})",
+                match by {
+                    Some(by) => by.to_string(),
+                    None => "unknown".to_owned(),
+                }
+            ),
             Self::LibraryBeingMoved { by, .. } => format!(
                 "Device::LibraryBeingMoved(by={})",
                 match by {
@@ -119,6 +126,13 @@ impl Redacted for Error {
                 format!("Device::AccountNameRequired(held={held})")
             }
             Self::NoAccountReachesFolder => "Device::NoAccountReachesFolder".to_owned(),
+            Self::NoAccountHoldsLibrary => "Device::NoAccountHoldsLibrary".to_owned(),
+            Self::NotThisRecoveryCode => "Device::NotThisRecoveryCode".to_owned(),
+            Self::NoLibraryOpens => "Device::NoLibraryOpens".to_owned(),
+            Self::NoLibraryInAccount => "Device::NoLibraryInAccount".to_owned(),
+            Self::LibraryFolderUnread { cause } => {
+                format!("Device::LibraryFolderUnread: {}", cause.redacted())
+            }
             Self::ClientMismatch(_) => "Device::ClientMismatch".to_owned(),
             Self::UnreadableAccountEnvelope { cause, .. } => match cause {
                 Some(cause) => format!("Device::UnreadableAccountEnvelope: {}", cause.redacted()),

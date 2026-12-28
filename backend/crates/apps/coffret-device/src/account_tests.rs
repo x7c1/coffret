@@ -738,7 +738,7 @@ async fn no_account_name_reaches_a_diagnostic_event() {
 fn join_request(folder_id: &str, account: Option<&str>) -> JoinLibraryRequest {
     JoinLibraryRequest {
         provider: JoinedProvider::Drive {
-            folder_id: folder_id.to_owned(),
+            folder_id: Some(folder_id.to_owned()),
             client_id: CLIENT_ID.to_owned(),
             client_secret: None,
             account: account.map(str::to_owned),

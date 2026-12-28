@@ -42,6 +42,7 @@ mod exchange_without_client_secret;
 mod from;
 
 mod join_refusal;
+pub(crate) use join_refusal::keyring_damaged;
 pub use join_refusal::JoinRefusal;
 
 mod joined_place;
@@ -294,6 +295,17 @@ pub enum Error {
         /// stop.
         by: Option<u32>,
     },
+    /// Another join is running on this device, in this process or another
+    /// (spec: LA-50).
+    ///
+    /// Two at once would delete the directories each other builds in, so one runs
+    /// at a time. The refusal comes before either secret is read and touches
+    /// nothing of the join that is running.
+    AnotherJoinRunning {
+        /// The process running it, where it wrote its number down; see
+        /// [`LibraryAlreadyServed`](Self::LibraryAlreadyServed).
+        by: Option<u32>,
+    },
     /// The Library's directory is being moved to the one its ID names — by a
     /// command opening the Library, or by a server before it takes its own
     /// lock — which holds the lock a server would take for as long as the move
@@ -368,6 +380,14 @@ pub enum Error {
     /// named, and the new account the join would consent as needs a name
     /// because the device already holds one (spec: SA-8).
     NoAccountReachesFolder,
+    /// None of the accounts this device holds a grant for through the OAuth
+    /// client that was named has a Library the Recovery Code opens, and the new
+    /// account the join would consent as needs a name because the device already
+    /// holds one (spec: SA-8).
+    ///
+    /// Beside [`NoAccountReachesFolder`](Self::NoAccountReachesFolder), for a
+    /// join that was given no folder and looked for the Library itself.
+    NoAccountHoldsLibrary,
     /// A Library names an OAuth client other than the one the account it
     /// references was consented to (spec: SA-8).
     ///
@@ -662,6 +682,29 @@ pub enum Error {
         /// Why the ID in it is not one, where the name had the right shape and
         /// the ID did not.
         cause: Option<coffret_model::Error>,
+    },
+    /// The Library at the place a join was given is there, and its Keyring does
+    /// not open under the Recovery Code that was entered (spec: RV-3).
+    ///
+    /// Another Library's code, or this one's from before its Master Key was
+    /// rotated (spec: KD-11, MR-3): the two look the same from Storage. A
+    /// Keyring that is damaged or could not be read is never this.
+    NotThisRecoveryCode,
+    /// The account shows folders of Libraries, and the Recovery Code opens none
+    /// of them (spec: FM-18, RV-3).
+    NoLibraryOpens,
+    /// The account shows no folder of a Library at all.
+    ///
+    /// A grant reaches only what the OAuth client it was given to created
+    /// (spec: SA-3), so an account full of Libraries another client made looks
+    /// like this too.
+    NoLibraryInAccount,
+    /// The Recovery Code opened none of the Libraries in the account whose
+    /// Keyring could be tried, and one could not be, so whether that one is the
+    /// Library is not known (spec: KL-15).
+    LibraryFolderUnread {
+        /// What kept the Keyring from being tried.
+        cause: Box<CommitError>,
     },
     /// A sync did not finish.
     Sync {

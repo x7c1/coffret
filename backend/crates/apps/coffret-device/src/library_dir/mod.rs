@@ -292,6 +292,12 @@ pub fn state_directory() -> Result<PathBuf> {
     state_root()
 }
 
+/// The file the one join a device runs at a time holds its lock on, beside
+/// the directories that join builds in rather than inside either.
+pub(crate) fn join_lock_file() -> Result<PathBuf> {
+    Ok(state_root()?.join("join.lock"))
+}
+
 /// The directory Libraries are kept under.
 pub(crate) fn libraries_root() -> Result<PathBuf> {
     Ok(state_root()?.join("libraries"))

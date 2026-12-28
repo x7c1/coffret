@@ -17,19 +17,21 @@
 // place.
 //
 // *Join*, as the app starts on a device that holds no Library: the form that
-// joins one kept in Google Drive. `POST /join` is answered as soon as the join
-// has begun, and the page asks where it stands (`GET /join`) until it ends:
-// waiting for the consent, which the app opens in the system browser, being
-// joined, or refused in one sentence. Once the Library is open the app hides
-// this window. The page never learns the consent page's address: it asks the
-// app to open it again.
+// joins one kept in Google Drive. The Library is found by its
+// Recovery Code, so its folder is an optional field. `POST /join` is answered as
+// soon as the join has begun, and the page asks where it stands (`GET /join`)
+// until it ends: waiting for the consent, which the app opens in the system
+// browser, being joined, or refused in one sentence. Once the Library is open
+// the app hides this window. The page never learns the consent page's address:
+// it asks the app to open it again.
 //
 // To open or unlock, the one call is `POST /submit`, to the origin this page came
 // from, with the token in `Authorization`. What comes back on a refusal is the
 // sentence to show, and whether the token has ended with it: after a few
 // refused tries the window has to be opened again from the app. The Passphrase
 // fields and the Recovery Code's are emptied whatever the answer; where a join
-// is refused, the folder and the OAuth client stay as they were typed.
+// is refused, the OAuth client and the folder, where one was given, stay as they
+// were typed.
 "use strict";
 
 const form = document.getElementById("unlock");
@@ -184,7 +186,7 @@ function offerJoin(sentence) {
   begin.disabled = false;
   begin.textContent = "Join";
   joinRefusal.textContent = sentence;
-  (folder.value ? recoveryCode : folder).focus();
+  (clientId.value ? recoveryCode : clientId).focus();
 }
 
 // Asks the door afresh what this window is for, and says `sentence` under the
@@ -205,7 +207,7 @@ function follow(join) {
   const says = {
     joining: "Joining the Library…",
     waiting:
-      "On the page opened in your browser, choose the Google account that holds the Library's folder, and allow access. Joining then goes on by itself.",
+      "On the page opened in your browser, choose the Google account that holds the Library, and allow access. Joining then goes on by itself.",
     notice: join.message,
     opening: "Opening the Library…",
   }[join.stage];

@@ -1,3 +1,24 @@
+use coffret_model::LibraryId;
+
+/// What Drive calls a folder.
+pub const FOLDER_MIME_TYPE: &str = "application/vnd.google-apps.folder";
+
+/// The query that selects the live folders a Library may live in, wherever in
+/// the account they are (spec: FM-18).
+///
+/// No parent is named: where a Library's folder sits is a choice made as it was
+/// created, which a device holding nothing but a Recovery Code was never told.
+/// The grant reaches only what this application created (spec: SA-3), so this
+/// is no wider than that. As in [`name_prefixes_query`], `contains` narrows the
+/// listing without deciding it, and a caller reads each name for what it is.
+pub fn app_folders_query() -> String {
+    format!(
+        "mimeType = {} and trashed = false and name contains {}",
+        quoted(FOLDER_MIME_TYPE),
+        quoted(LibraryId::APP_FOLDER_PREFIX)
+    )
+}
+
 /// The query that selects the live objects of one Library.
 ///
 /// Trashed files are excluded here rather than filtered afterwards, so a page

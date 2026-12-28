@@ -1,15 +1,8 @@
-use std::sync::Arc;
-
-use async_trait::async_trait;
-use coffret_usecase::ByteStream;
-use google_drive_store::http::{HttpRequest, HttpResponse, TransportError};
-use google_drive_store::HttpTransport;
-
-use super::answer::answer_to;
 use crate::device_settings::{DeviceSettings, ProviderSettings};
 
-/// A Drive holding one app folder, whose objects are the ones the loopback
-/// bucket holds under a prefix.
+/// One folder of a [`StubDrive`](super::StubDrive), whose objects are the ones
+/// the loopback bucket holds under a prefix.
+#[derive(Clone)]
 pub struct StubFolder {
     /// The id Drive minted for the folder.
     id: String,
@@ -17,16 +10,20 @@ pub struct StubFolder {
     name: String,
     /// The bucket and the prefix its objects are kept under there.
     under: String,
+    /// Whether Drive refuses to hand over what is in it.
+    withheld: bool,
+    /// Whether it is in the trash.
+    trashed: bool,
 }
 
 impl StubFolder {
-    /// The Library `settings` say is in the loopback bucket, as a Drive holding
-    /// it in the folder `id` would.
+    /// The folder `id` holding the Library `settings` say is in the loopback
+    /// bucket.
     ///
     /// # Panics
     ///
     /// If `settings` are not an S3 Library's.
-    pub fn holding(id: &str, settings: &DeviceSettings) -> Arc<Self> {
+    pub fn holding(id: &str, settings: &DeviceSettings) -> Self {
         let ProviderSettings::S3 { bucket, prefix, .. } = &settings.provider else {
             panic!("a stub Drive holds what the loopback bucket does");
         };
@@ -35,21 +32,51 @@ impl StubFolder {
             .rsplit('/')
             .next()
             .unwrap_or_default();
-        Arc::new(Self {
+        Self {
             id: id.to_owned(),
             name: name.to_owned(),
             under: format!("{bucket}/{prefix}"),
-        })
+            withheld: false,
+            trashed: false,
+        }
     }
 
-    /// A Drive holding the folder `id`, called `name`, with nothing in it.
-    pub fn empty(id: &str, name: &str) -> Arc<Self> {
-        Arc::new(Self {
+    /// The folder `id`, called `name`, with nothing in it.
+    pub fn empty(id: &str, name: &str) -> Self {
+        Self {
             id: id.to_owned(),
             name: name.to_owned(),
             // No bucket is called this, so nothing is ever found under it.
             under: format!("an empty Drive folder/{id}/"),
-        })
+            withheld: false,
+            trashed: false,
+        }
+    }
+
+    /// The same folder, which is listed and whose objects Drive refuses to hand
+    /// over.
+    pub fn withheld(self) -> Self {
+        Self {
+            withheld: true,
+            ..self
+        }
+    }
+
+    /// The same folder, in the trash: listed only where a listing does not
+    /// leave the trash out.
+    pub fn in_the_trash(self) -> Self {
+        Self {
+            trashed: true,
+            ..self
+        }
+    }
+
+    pub(super) fn is_withheld(&self) -> bool {
+        self.withheld
+    }
+
+    pub(super) fn is_trashed(&self) -> bool {
+        self.trashed
     }
 
     pub(super) fn id(&self) -> &str {
@@ -62,17 +89,5 @@ impl StubFolder {
 
     pub(super) fn under(&self) -> &str {
         &self.under
-    }
-}
-
-#[async_trait]
-impl HttpTransport for StubFolder {
-    async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-        let (status, body) = answer_to(self, &request);
-        Ok(HttpResponse::new(
-            status,
-            vec![("content-type".to_owned(), "application/json".to_owned())],
-            ByteStream::from(body),
-        ))
     }
 }

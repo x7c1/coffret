@@ -24,6 +24,13 @@ pub struct JoinedLibrary {
     /// on a mistyped Library ID and a device that then reports an empty Library
     /// for the rest of its life.
     pub found: FoundOnStorage,
+    /// Whether the Recovery Code opened the Library's Keyring.
+    ///
+    /// `false` where the place that was given holds no Keyring, or one that
+    /// could not be read or is damaged. Nothing there contradicted the code, so
+    /// the join stands, and the code may still be another Library's: where the
+    /// Library's name could not be read either, a caller says so.
+    pub code_opened: bool,
     /// What the catch-up the join ends with found that a person is to be
     /// told: the committed Keyring set its read found short (spec: KL-15).
     ///

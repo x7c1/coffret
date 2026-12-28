@@ -18,6 +18,7 @@ impl error::Error for Error {
             | Self::NotADriveLibrary { .. }
             | Self::LibraryInSeveralDirectories { .. }
             | Self::LibraryAlreadyServed { .. }
+            | Self::AnotherJoinRunning { .. }
             | Self::LibraryBeingMoved { .. }
             | Self::MappingAtEntry { .. }
             | Self::ManagementAreaNotADirectory { .. }
@@ -28,6 +29,10 @@ impl error::Error for Error {
             | Self::InvalidAccountName { .. }
             | Self::AccountNameRequired { .. }
             | Self::NoAccountReachesFolder
+            | Self::NoAccountHoldsLibrary
+            | Self::NotThisRecoveryCode
+            | Self::NoLibraryOpens
+            | Self::NoLibraryInAccount
             | Self::ClientMismatch(_)
             | Self::AccountNotOpened { .. }
             | Self::NoSuchAccount { .. }
@@ -88,7 +93,8 @@ impl error::Error for Error {
             | Self::FileNotAdded { cause }
             | Self::LocalFilesNotRead { cause }
             | Self::LocalFileNotOpened { cause } => Some(cause.as_ref()),
-            Self::CatchUp { cause }
+            Self::LibraryFolderUnread { cause }
+            | Self::CatchUp { cause }
             | Self::RemoteHeadNotRead { cause }
             | Self::FirstHead { cause } => Some(cause.as_ref()),
             Self::LibraryNotCreated { cause, .. } | Self::LibraryNotJoined { cause, .. } => {

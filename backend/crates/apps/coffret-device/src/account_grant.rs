@@ -2,12 +2,12 @@
 //! Library being put on this device, and opened for one already here
 //! (spec: SA-8, SA-9).
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use coffret_format::generate_account_cache_key;
-use coffret_model::{AccountCacheKey, MasterKey, Passphrase, Redacted};
-use google_drive_store::{read_app_folder_name, AccessTokens, ClientCredentials, HttpTransport};
-use tracing::debug;
+use coffret_model::{AccountCacheKey, MasterKey, Passphrase};
+use google_drive_store::{AccessTokens, ClientCredentials, HttpTransport};
 
 use crate::account_dir::AccountDir;
 use crate::account_envelope::AccountEnvelope;
@@ -19,9 +19,6 @@ use crate::drive;
 use crate::error::{Error, MismatchedLibrary, Result};
 use crate::library_dir::LibraryDir;
 use crate::referencing_passphrase::ReferencingPassphrase;
-
-/// What this is recorded as.
-const OPERATION: &str = "account_grant";
 
 /// The grant of the account a Library being put on this device references.
 pub(crate) struct Bound {
@@ -91,94 +88,97 @@ where
     }
 }
 
-/// The account this device holds whose Drive lists the app folder `folder_id`,
-/// and the folder's name as that account reads it (spec: SA-8).
+/// The grants of the accounts this device holds, one after another, for a join
+/// to look for its Library through (spec: SA-8).
 ///
-/// Every account consented to through `credentials`' client is tried — one
+/// Every account consented to through `credentials`' client is among them — one
 /// consented to another client holds a grant renewed only through that client,
 /// so it cannot serve a Library naming this one — and one whose cache holds no
-/// grant, or whose Drive does not answer for the folder, is passed over.
-/// `None` where none of them reaches it, which is when a join asks for a
-/// consent.
+/// grant is passed over. A join asks for a consent only when the Library is
+/// reached through none of them.
 ///
-/// The order is the point. Asking an account's Drive takes opening its cache,
-/// and opening its cache takes the Passphrase of a Library that references it.
-/// The accounts the new Library's own Passphrase opens cost nobody anything, so
-/// every one of them is asked first; only where none of them reaches the folder
-/// is a person asked for another Library's Passphrase — one account at a time,
-/// stopping at the first that reaches it — so a device kept under one
-/// Passphrase asks nothing and one that is not asks as little as it can. An
-/// account that cannot be opened at all, with nobody to ask or with a
-/// Passphrase that does not open the Library named, ends the join: consenting
-/// past it could keep a second cache for an account the device already holds.
-pub(crate) async fn search(
-    transport: &Arc<dyn HttpTransport>,
-    accounts: &Accounts,
-    passphrase: &Passphrase,
-    referencing: &ReferencingPassphrase,
-    credentials: &ClientCredentials,
-    folder_id: &str,
-) -> Result<Option<(Bound, String)>> {
-    let mut unopened = Vec::new();
-    for dir in accounts.held() {
-        let same_client = AccountSettings::read(dir)?
-            .is_some_and(|settings| settings.client_id == credentials.client_id());
-        if !same_client {
-            continue;
-        }
-        match accounts.key_through(dir.name(), passphrase) {
-            Some(key) => {
-                if let Some(found) = probe(transport, dir, key, credentials, folder_id).await {
-                    return Ok(Some(found));
-                }
-            }
-            None => unopened.push(dir),
-        }
-    }
-    for dir in unopened {
-        let key = accounts.key_for(dir.name(), passphrase, referencing)?;
-        if let Some(found) = probe(transport, dir, key, credentials, folder_id).await {
-            return Ok(Some(found));
-        }
-    }
-    Ok(None)
+/// The order is the point, and so is that each is opened only as it is asked
+/// for. Asking an account's Drive takes opening its cache, and opening its cache
+/// takes the Passphrase of a Library that references it. The accounts the new
+/// Library's own Passphrase opens cost nobody anything, so every one of them
+/// comes first; only where none of them has the Library is a person asked for
+/// another Library's Passphrase — one account at a time, stopping at the first
+/// that has it — so a device kept under one Passphrase asks nothing and one that
+/// is not asks as little as it can.
+pub(crate) struct HeldGrants<'a> {
+    transport: &'a Arc<dyn HttpTransport>,
+    accounts: &'a Accounts,
+    passphrase: &'a Passphrase,
+    referencing: &'a ReferencingPassphrase,
+    credentials: &'a ClientCredentials,
+    /// The accounts the new Library's Passphrase has not been tried on.
+    untried: VecDeque<&'a AccountDir>,
+    /// The ones it did not open.
+    unopened: VecDeque<&'a AccountDir>,
 }
 
-/// The grant of `account`, where its Drive lists the app folder `folder_id`,
-/// and the folder's name as it reads it.
-async fn probe(
-    transport: &Arc<dyn HttpTransport>,
-    account: &AccountDir,
-    key: AccountCacheKey,
-    credentials: &ClientCredentials,
-    folder_id: &str,
-) -> Option<(Bound, String)> {
-    let key = Arc::new(key);
-    let cache = drive::token_cache(account, Arc::clone(&key));
-    if !matches!(cache.load(), Ok(Some(_))) {
-        return None;
-    }
-    let tokens = drive::tokens(transport, credentials.clone(), cache);
-    match read_app_folder_name(Arc::clone(transport), Arc::clone(&tokens), folder_id).await {
-        Ok(name) => Some((
-            Bound {
-                account: account.name().clone(),
-                key,
-                tokens,
-                new_account: None,
-            },
-            name,
-        )),
-        // The gateway records what Drive said where it read it; what is kept
-        // here is that this account was passed over.
-        Err(cause) => {
-            debug!(
-                operation = OPERATION,
-                reason = %Error::from(cause).redacted(),
-                "an account this device holds does not reach the folder a join named"
-            );
-            None
+impl<'a> HeldGrants<'a> {
+    pub(crate) fn of(
+        transport: &'a Arc<dyn HttpTransport>,
+        accounts: &'a Accounts,
+        passphrase: &'a Passphrase,
+        referencing: &'a ReferencingPassphrase,
+        credentials: &'a ClientCredentials,
+    ) -> Self {
+        Self {
+            transport,
+            accounts,
+            passphrase,
+            referencing,
+            credentials,
+            untried: accounts.held().collect(),
+            unopened: VecDeque::new(),
         }
+    }
+
+    /// The next account's grant, or `None` once every one has been handed over.
+    ///
+    /// An account that cannot be opened at all, with nobody to ask or with a
+    /// Passphrase that does not open the Library named, is an error that ends
+    /// the join: consenting past it could keep a second cache for an account the
+    /// device already holds.
+    pub(crate) fn next(&mut self) -> Result<Option<Bound>> {
+        while let Some(dir) = self.untried.pop_front() {
+            let same_client = AccountSettings::read(dir)?
+                .is_some_and(|settings| settings.client_id == self.credentials.client_id());
+            if !same_client {
+                continue;
+            }
+            match self.accounts.key_through(dir.name(), self.passphrase) {
+                Some(key) => {
+                    if let Some(bound) = self.grant_of(dir, key) {
+                        return Ok(Some(bound));
+                    }
+                }
+                None => self.unopened.push_back(dir),
+            }
+        }
+        while let Some(dir) = self.unopened.pop_front() {
+            let key = self
+                .accounts
+                .key_for(dir.name(), self.passphrase, self.referencing)?;
+            if let Some(bound) = self.grant_of(dir, key) {
+                return Ok(Some(bound));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The grant of `account`, where its cache holds one.
+    fn grant_of(&self, account: &AccountDir, key: AccountCacheKey) -> Option<Bound> {
+        let key = Arc::new(key);
+        let cache = drive::token_cache(account, Arc::clone(&key));
+        matches!(cache.load(), Ok(Some(_))).then(|| Bound {
+            account: account.name().clone(),
+            key,
+            tokens: drive::tokens(self.transport, self.credentials.clone(), cache),
+            new_account: None,
+        })
     }
 }
 

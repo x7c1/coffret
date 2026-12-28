@@ -45,14 +45,10 @@ it at the same state directory as the app (below).
 On a device that holds no Library, the app's first window is a form that joins
 one another device created in Google Drive. Have these at hand:
 
-- **The Library's folder**, in the Google Drive of the account that holds it: a
-  folder called `coffret-` and 16 characters after it. Open it in your browser
-  and copy the address, `https://drive.google.com/drive/folders/…`; the ID at
-  its end is enough by itself.
 - **The OAuth client** the Library was created with, the registration in Google
   Cloud that Coffret reaches Google Drive through: its client ID, which ends in
   `.apps.googleusercontent.com`, and its client secret if it has one. Coffret
-  ships no client of its own, and Google shows the folder only to the client
+  ships no client of its own, and Google shows the Library only to the client
   that made it. The [Clients page](https://console.cloud.google.com/auth/clients)
   of the Google Cloud project it was registered in lists the client. Google shows
   a client secret in full only as it is made; if you did not keep it, add another
@@ -63,22 +59,33 @@ one another device created in Google Drive. Have these at hand:
 - **A new Passphrase**, for this device alone. It need not be the one another
   device uses, and is typed twice.
 
+You need not know where in Google Drive the Library is: Coffret looks through the
+Libraries of the account and takes the one your Recovery Code opens. If it does
+not find the Library, unfold *The Library's folder (optional)* and give the
+folder's address, `https://drive.google.com/drive/folders/…`, or the ID at its
+end. The folder is called `coffret-` and 16 characters after it.
+
 Press *Join*, and Google's consent page opens in your default browser. Choose
-the account that holds the folder and allow what it asks for; the window waits
+the account that holds the Library and allow what it asks for; the window waits
 meanwhile, opens the page again if you closed it, and can cancel. Then the
 Library is joined, which may take a while, and the explorer opens on it: you are
 not asked for the Passphrase again. A join that is refused or cancelled, or whose
-window you close, leaves nothing on the device; the form keeps the folder and
-the client, and asks for the Recovery Code and the Passphrase again.
+window you close, leaves nothing on the device; the form keeps the client, and
+the folder if you gave one, and asks for the Recovery Code and the Passphrase
+again.
 
 The window may have something to tell you before it opens the Library, which it
 does once you press *Open the Library*. The Library is on the device by then:
 close the window instead, and the app asks for its Passphrase the next time it
-starts. If the window said that the Library's name could not be read, and the
-explorer goes on showing nothing, the Recovery Code may have been another
-Library's. To join again, quit the app and delete the directory the join left
-under `libraries/` in [the state directory](#where-the-app-keeps-its-state);
-nothing in Google Drive is touched.
+starts.
+
+If the window said that the Library's name could not be read, Coffret tries again
+each time it opens the Library. If the window also said that the Recovery Code
+could not be checked, and the explorer still shows nothing once the network is
+back, the code may have been another Library's. To join again with the right one,
+quit the app and delete the directory the join left under `libraries/` in
+[the state directory](#where-the-app-keeps-its-state); nothing in Google Drive is
+touched.
 
 ## Where the app keeps its state
 

@@ -31,6 +31,8 @@
 //! coffret/accounts/<account name>/
 //!   token-cache.cftc   the account's sealed OAuth grant (spec: KD-10)
 //!   settings.json      the OAuth client that grant was issued to
+//!
+//! coffret/join.lock    the lock a running join holds, so that one runs at a time
 //! ```
 //!
 //! `<library id>` is the Library's ID (spec: FM-18), so nothing a person chose
@@ -382,6 +384,9 @@ mod s3;
 
 mod server_key;
 pub use server_key::ServerKey;
+
+// The operating system's lock on a file, shared by `server_lock` and the join.
+mod lock_file;
 
 mod server_lock;
 pub use server_lock::ServerLock;
