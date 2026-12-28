@@ -94,5 +94,5 @@ the app.
 
 ### Before merge (verified outside the check command)
 
-- [ ] On this pull request's CI, the desktop app's journey sees the join form
+- [x] On this pull request's CI, the desktop app's journey sees the join form
       offered with no folder required.
