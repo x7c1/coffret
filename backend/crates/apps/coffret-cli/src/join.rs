@@ -19,17 +19,21 @@ use coffret_shell::{passphrase, recovery_code};
 /// joining means: the flags name the Library's *own* folder rather than
 /// somewhere to make one. `--folder-id` is the app folder itself, and
 /// `--prefix` is the whole prefix ending in `coffret-<library id>/` — which is
-/// what `init` printed and what the provider's own interface shows. And no
-/// name: the Library's name is its own, and the join reads it from the
+/// what `init` printed and what the provider's own interface shows. On Drive the
+/// folder may be left out, and the Library is the one the Recovery Code opens.
+/// And no name: the Library's name is its own, and the join reads it from the
 /// Library once the Recovery Code has opened it.
 #[derive(Args)]
 #[command(group(ArgGroup::new("provider").required(true).args(["drive", "s3"])))]
 pub struct JoinArgs {
     /// The Library is in Google Drive
-    #[arg(long, requires = "folder_id", requires = "client_id")]
+    #[arg(long, requires = "client_id")]
     drive: bool,
     /// The Library's own folder on Drive, by the id Drive minted for it — the
-    /// one in that folder's address in Drive, and the one `init` printed
+    /// one in that folder's address in Drive, and the one `init` printed.
+    /// Optional: left out, the join looks through the Libraries in the account
+    /// and takes the one the Recovery Code opens. Give it where that does not
+    /// find the Library
     #[arg(long, conflicts_with = "s3")]
     folder_id: Option<String>,
     /// The OAuth desktop client to authorize as, by the id of a desktop client
@@ -45,14 +49,14 @@ pub struct JoinArgs {
     /// history keeping a copy of it:
     ///
     ///   read -rs COFFRET_DRIVE_CLIENT_SECRET && export COFFRET_DRIVE_CLIENT_SECRET
-    ///   coffret join --drive --folder-id FOLDER_ID --client-id CLIENT_ID
+    ///   coffret join --drive --client-id CLIENT_ID
     ///   unset COFFRET_DRIVE_CLIENT_SECRET
     #[arg(long, conflicts_with = "s3", verbatim_doc_comment)]
     client_id: Option<String>,
     /// The name this device gives the Storage account the Library's grant is
     /// kept under: 1 to 64 ASCII letters, digits, '-' or '_'. Left out, each
-    /// account this device holds is tried and the one whose Drive lists the
-    /// folder is taken, with a consent asked for only when none does — and then
+    /// account this device holds is tried and the one whose Drive has the
+    /// Library is taken, with a consent asked for only when none does — and then
     /// only on a device holding no account yet. Given, the Library uses that
     /// account, or a new one consented to here. A name cannot be changed yet
     #[arg(long, conflicts_with = "s3")]
@@ -128,19 +132,18 @@ pub async fn run(args: JoinArgs) -> anyhow::Result<Ran> {
 /// What the flags say about where the Library already is.
 fn provider(args: &JoinArgs) -> anyhow::Result<JoinedProvider> {
     if args.drive {
-        // `--drive` requires both of these, so clap has already refused the
-        // shapes this could otherwise be missing.
-        let (Some(folder_id), Some(client_id)) = (args.folder_id.clone(), args.client_id.clone())
-        else {
+        // `--drive` requires the client ID, so clap has already refused a line
+        // without one.
+        let Some(client_id) = args.client_id.clone() else {
             return Err(Refusal::FlagsMissing {
                 provider: "--drive",
-                needs: "--folder-id and --client-id",
+                needs: "--client-id",
             }
             .into());
         };
         let client_secret = drive_client::client_secret()?;
         return Ok(JoinedProvider::Drive {
-            folder_id,
+            folder_id: args.folder_id.clone(),
             client_id,
             client_secret,
             account: args.account.clone(),
@@ -191,6 +194,18 @@ fn report(joined: &JoinedLibrary) {
     }
     if let Some(said) = nothing_there_yet(joined.found) {
         eprintln!("\n{said}");
+    }
+    // Neither a name read under the code nor a Keyring it opened says that the
+    // code is this Library's.
+    if joined.found == FoundOnStorage::TheLibrary
+        && joined.settings.name.is_none()
+        && !joined.code_opened
+    {
+        eprintln!(
+            "\nThe Recovery Code could not be checked against the Library, whose Keyring could \
+             not be read. If the Library still has no name once Storage answers, the code may be \
+             another Library's: delete the Library's directory above, and join again."
+        );
     }
     // A committed Keyring set the join's catch-up found short (spec: KL-15).
     for finding in &joined.findings {

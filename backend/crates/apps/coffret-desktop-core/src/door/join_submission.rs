@@ -15,7 +15,9 @@ use crate::{EnteredPassphrase, EnteredRecoveryCode};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct JoinSubmission {
-    /// The folder's address, or its ID.
+    /// The folder's address, or its ID; empty or left out where the Library is
+    /// to be found by its Recovery Code.
+    #[serde(default)]
     folder: String,
     client_id: String,
     client_secret: EnteredClientSecret,
@@ -40,7 +42,10 @@ impl JoinSubmission {
     /// Whether the Recovery Code is one is left to the join itself, which reads
     /// it before it asks for a consent.
     pub(super) fn into_request(self) -> Result<JoinRequest, JoinRefused> {
-        let folder_id = folder_id(&self.folder).ok_or(JoinRefused::NotAFolder)?;
+        let folder_id = match self.folder.trim() {
+            "" => None,
+            typed => Some(folder_id(typed).ok_or(JoinRefused::NotAFolder)?),
+        };
         let client_id = self.client_id.trim();
         if client_id.is_empty() {
             return Err(JoinRefused::NoClient);

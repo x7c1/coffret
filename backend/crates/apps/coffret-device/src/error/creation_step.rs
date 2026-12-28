@@ -34,6 +34,12 @@ pub enum CreationStep {
     /// Reading the name of the app folder a Library was said to live in
     /// (spec: FM-18).
     AppFolderName,
+    /// Finding, among the account's app folders, the Library the Recovery Code
+    /// opens (spec: FM-18, RV-3).
+    LibrarySearch,
+    /// Asking whether the Keyring at the place that was given opens under the
+    /// Recovery Code's Master Key (spec: RV-3).
+    KeyringTrial,
     /// Asking the place a Library was said to live in whether it holds any
     /// head or Index Snapshot of a Library (spec: FM-12).
     ///
@@ -64,6 +70,8 @@ impl fmt::Display for CreationStep {
             Self::AccountEnvelope => "writing the envelope that opens the account's grant",
             Self::AppFolder => "creating the Library's app folder",
             Self::AppFolderName => "reading the name of the Library's app folder",
+            Self::LibrarySearch => "looking for the Library the Recovery Code opens",
+            Self::KeyringTrial => "trying the Recovery Code on the Library's Keyring",
             Self::LibraryObject => "asking whether the Library's app folder holds anything of it",
             Self::Index => "creating the catalog",
             Self::Spool => "creating the spool directory",

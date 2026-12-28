@@ -3,7 +3,7 @@
 use google_drive_store::http::{HttpRequest, Method};
 use google_drive_store::{DRIVE_API, DRIVE_FILE_SCOPE, GOOGLE_TOKEN_ENDPOINT};
 
-use super::StubFolder;
+use super::{StubDrive, StubFolder};
 use crate::stub_bucket::{decoded, objects, range};
 
 /// The status and the body `request` is answered with.
@@ -12,7 +12,7 @@ use crate::stub_bucket::{decoded, objects, range};
 ///
 /// On a call neither a join nor an open makes, so that a case that came to need
 /// one says which.
-pub(super) fn answer_to(drive: &StubFolder, request: &HttpRequest) -> (u16, Vec<u8>) {
+pub(super) fn answer_to(drive: &StubDrive, request: &HttpRequest) -> (u16, Vec<u8>) {
     let url = request.url.as_str();
     if url.starts_with(GOOGLE_TOKEN_ENDPOINT) {
         let tokens = serde_json::json!({
@@ -29,26 +29,86 @@ pub(super) fn answer_to(drive: &StubFolder, request: &HttpRequest) -> (u16, Vec<
         .filter(|_| matches!(request.method, Method::Get))
         .unwrap_or_else(|| panic!("the stub Drive does not answer this call: {url}"));
     let (id, query) = asked.split_once('?').unwrap_or((asked, ""));
-    match id.strip_prefix('/') {
-        None => listing(drive, query),
-        Some(id) if id == drive.id() => (
-            200,
-            serde_json::json!({ "id": id, "name": drive.name() })
-                .to_string()
-                .into_bytes(),
-        ),
-        Some(id) if query.contains("alt=media") => content(id, request),
-        Some(_) => missing(),
+    let Some(id) = id.strip_prefix('/') else {
+        return listing(drive, query);
+    };
+    if let Some(folder) = drive.folders().iter().find(|folder| folder.id() == id) {
+        return (200, described(folder).to_string().into_bytes());
+    }
+    if !query.contains("alt=media") {
+        return missing();
+    }
+    let withheld = drive
+        .folders()
+        .iter()
+        .filter(|folder| folder.is_withheld())
+        .any(|folder| id.starts_with(&id_of(folder.under())));
+    if withheld {
+        return refused();
+    }
+    content(id, request)
+}
+
+/// The page a listing asks for: of one folder's objects where it names a
+/// parent, and of the account's folders where it names none.
+fn listing(drive: &StubDrive, query: &str) -> (u16, Vec<u8>) {
+    let parameter = |name: &str| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| decoded(&value.replace('+', " ")))
+    };
+    let asked = parameter("q").expect("every listing coffret asks for has a query");
+    match asked.split_once(" in parents") {
+        Some((parent, _)) => {
+            let parent = parent.trim_matches('\'');
+            match drive.folders().iter().find(|folder| folder.id() == parent) {
+                Some(folder) => objects_of(folder, &asked),
+                None => missing(),
+            }
+        }
+        None => folders(drive, &asked, parameter("pageToken")),
     }
 }
 
-/// The objects of the folder a listing asks for, narrowed to the one name it
-/// asks for where it asks for one alone.
+/// One page of the account's folders, carrying on from `page`.
+///
+/// The trash is left out where the listing leaves it out. The name it narrows
+/// by is not looked at: Drive matches one loosely, and what is listed for no
+/// reason is what the caller has to pass over.
+fn folders(drive: &StubDrive, asked: &str, page: Option<String>) -> (u16, Vec<u8>) {
+    let start: usize = page.map_or(0, |token| {
+        token.parse().expect("a page token is one this Drive gave")
+    });
+    let listed: Vec<_> = drive
+        .folders()
+        .iter()
+        .filter(|folder| !(folder.is_trashed() && asked.contains("trashed = false")))
+        .collect();
+    let end = start.saturating_add(drive.page_size()).min(listed.len());
+    let files: Vec<_> = listed[start..end]
+        .iter()
+        .map(|folder| described(folder))
+        .collect();
+    let mut answer = serde_json::json!({ "files": files });
+    if end < listed.len() {
+        answer["nextPageToken"] = serde_json::json!(end.to_string());
+    }
+    (200, answer.to_string().into_bytes())
+}
+
+/// A folder as Drive describes it.
+fn described(folder: &StubFolder) -> serde_json::Value {
+    serde_json::json!({ "id": folder.id(), "name": folder.name() })
+}
+
+/// The objects of `folder`, narrowed to the one name the listing asks for where
+/// it asks for one alone.
 ///
 /// Every other narrowing is answered with more than was asked for, which the
 /// gateway reads past, as it has to where Drive matches a name loosely.
-fn listing(drive: &StubFolder, query: &str) -> (u16, Vec<u8>) {
-    let asked = decoded(&query.replace('+', " "));
+fn objects_of(folder: &StubFolder, asked: &str) -> (u16, Vec<u8>) {
     let wanted = asked
         .split_once("name = '")
         .and_then(|(_, rest)| rest.split_once('\''))
@@ -58,7 +118,7 @@ fn listing(drive: &StubFolder, query: &str) -> (u16, Vec<u8>) {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let files: Vec<_> = objects
         .keys()
-        .filter_map(|key| Some((key, key.strip_prefix(drive.under())?)))
+        .filter_map(|key| Some((key, key.strip_prefix(folder.under())?)))
         .filter(|(_, name)| wanted.is_none_or(|wanted| wanted == *name))
         .map(|(key, name)| serde_json::json!({ "id": id_of(key), "name": name }))
         .collect();
@@ -96,6 +156,12 @@ fn content(id: &str, request: &HttpRequest) -> (u16, Vec<u8>) {
 fn missing() -> (u16, Vec<u8>) {
     let refusal = r#"{"error":{"code":404,"message":"File not found."}}"#;
     (404, refusal.as_bytes().to_vec())
+}
+
+/// What Drive says of a file it will not hand over.
+fn refused() -> (u16, Vec<u8>) {
+    let refusal = r#"{"error":{"code":403,"message":"The file is withheld."}}"#;
+    (403, refusal.as_bytes().to_vec())
 }
 
 /// The id the object kept under `key` has here: the key in hex, since an id is

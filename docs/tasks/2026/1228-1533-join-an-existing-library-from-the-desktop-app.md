@@ -124,6 +124,6 @@ document that says the same.
 
 ### Before merge (verified outside the check command)
 
-- [ ] On this pull request's CI, the desktop app's journey
+- [x] On this pull request's CI, the desktop app's journey
       (`frontend/packages/apps/e2e/electron/`) starts the app over an empty state
       directory, sees the join form, and sees a malformed Recovery Code refused.

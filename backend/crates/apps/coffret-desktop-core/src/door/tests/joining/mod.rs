@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use coffret_device::stub_drive::{decline, grant, StubDevice, StubFolder};
+use coffret_device::stub_drive::{decline, grant, StubDevice, StubDrive, StubFolder};
 use coffret_device::CreatedLibrary;
 
 use super::*;

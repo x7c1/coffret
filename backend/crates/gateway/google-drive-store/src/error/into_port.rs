@@ -225,7 +225,8 @@ impl From<Error> for coffret_usecase::Error {
             },
             Error::AppFolderNotCreated { ref cause, .. }
             | Error::AppFolderUnreadable { ref cause, .. }
-            | Error::LibraryObjectUnreadable { ref cause, .. } => {
+            | Error::LibraryObjectUnreadable { ref cause, .. }
+            | Error::AppFoldersNotListed { ref cause } => {
                 FolderVerdict::of(cause).into_port(error, detail)
             }
         }

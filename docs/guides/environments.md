@@ -474,13 +474,14 @@ browser.
 
 On a device that holds no Library, the Passphrase window is a larger one, with a
 form that joins a Library kept in Google Drive ([what it asks
-for](install/README.md#joining-a-library)). It is the join `coffret join --drive`
-runs, on the same core: the Recovery Code and the Passphrase go to the door as a
-Passphrase does, the consent page opens in the system browser, and once the join
-ends the Library is opened with the Passphrase just chosen. Until then the window
-says where the join stands and can cancel it; closing it cancels too, and quits
-the app. To try it from a checkout, start the development app over an empty state
-directory: `make desktop-dev COFFRET_STATE_DIR="$PWD/.tmp/empty"`.
+for](install/README.md#joining-a-library)). It is the join `coffret join
+--drive` runs, on the same core: the Recovery Code and the Passphrase go to the
+door as a Passphrase does, the consent page opens in the system browser, the
+Library is found by its Recovery Code where no folder is given, and once the
+join ends the Library is opened with the Passphrase just chosen. Until then the
+window says where the join stands and can cancel it; closing it cancels too, and
+quits the app. To try it from a checkout, start the development app over an
+empty state directory: `make desktop-dev COFFRET_STATE_DIR="$PWD/.tmp/empty"`.
 
 Closing the Passphrase window before a Library is open quits the app, since
 nothing is served yet. Once one is open the app stays resident: closing the

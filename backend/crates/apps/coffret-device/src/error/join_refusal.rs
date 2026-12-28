@@ -1,5 +1,6 @@
 //! Why a join was refused, for a shell that says so in words of its own.
 
+use coffret_usecase::commit::{CommitError, UnusableReplica};
 use coffret_usecase::Error as StorageError;
 use google_drive_store::{AppFolderDefect, Error as DriveError};
 
@@ -34,8 +35,23 @@ pub enum JoinRefusal {
     FolderNotFound,
     /// The folder is there and is not a Library's (spec: FM-18).
     NotALibraryFolder,
+    /// The Library in the folder that was given does not open with the Recovery
+    /// Code: it is another Library's, or an old one.
+    NotThisRecoveryCode,
+    /// The account shows Libraries, and the Recovery Code opens none of them.
+    NoLibraryOpens,
+    /// The account shows the OAuth client no Library.
+    NoLibraryInAccount,
+    /// The Recovery Code opened no Library, and one the account shows could not
+    /// be read, so it may be the one.
+    LibraryUnread,
+    /// The Recovery Code opened no Library, and one whose Keyring is damaged or
+    /// lost may be the one it is for.
+    KeyringDamaged,
     /// The Library is on this device already.
     LibraryHere,
+    /// Another join is running on this device.
+    AnotherJoin,
     /// Anything else, which the log says more about.
     Other,
 }
@@ -47,11 +63,34 @@ impl Error {
             Self::LibraryNotJoined { cause, .. } => cause.join_refusal(),
             Self::MalformedRecoveryCode { .. } => JoinRefusal::MalformedRecoveryCode,
             Self::NotALibraryFolder { .. } => JoinRefusal::NotALibraryFolder,
+            Self::NotThisRecoveryCode => JoinRefusal::NotThisRecoveryCode,
+            Self::NoLibraryOpens | Self::NoAccountHoldsLibrary => JoinRefusal::NoLibraryOpens,
+            Self::NoLibraryInAccount => JoinRefusal::NoLibraryInAccount,
+            Self::LibraryFolderUnread { cause } if keyring_damaged(cause) => {
+                JoinRefusal::KeyringDamaged
+            }
+            Self::LibraryFolderUnread { .. } => JoinRefusal::LibraryUnread,
             Self::LibraryExists { .. } => JoinRefusal::LibraryHere,
+            Self::AnotherJoinRunning { .. } => JoinRefusal::AnotherJoin,
             Self::Drive { cause } => of_drive(cause),
             _ => JoinRefusal::Other,
         }
     }
+}
+
+/// Whether what kept a Keyring from being tried is the Keyring itself.
+///
+/// Bytes that arrived and are not a Keyring's, and replicas that are gone, are
+/// damage, which no second attempt gets past; anything else that kept one from
+/// being tried is Storage not having handed it over.
+pub(crate) fn keyring_damaged(cause: &CommitError) -> bool {
+    matches!(
+        cause,
+        CommitError::KeyringUnreadable {
+            cause: UnusableReplica::Unreadable(_) | UnusableReplica::Absent,
+            ..
+        }
+    )
 }
 
 /// What an error of the Drive gateway comes down to.
@@ -77,6 +116,14 @@ fn of_drive(error: &DriveError) -> JoinRefusal {
             ) => JoinRefusal::Unreachable,
             _ => JoinRefusal::Other,
         },
+        DriveError::AppFoldersNotListed {
+            cause:
+                AppFolderDefect::Call(
+                    StorageError::Transport { .. }
+                    | StorageError::Timeout { .. }
+                    | StorageError::ServiceUnavailable { .. },
+                ),
+        } => JoinRefusal::Unreachable,
         _ => JoinRefusal::Other,
     }
 }
@@ -146,11 +193,34 @@ mod tests {
                 JoinRefusal::Other,
             ),
             (
+                drive(DriveError::AppFoldersNotListed {
+                    cause: AppFolderDefect::Call(StorageError::Timeout {
+                        detail: "no answer".to_owned(),
+                        source: None,
+                    }),
+                }),
+                JoinRefusal::Unreachable,
+            ),
+            // Refused of the listing, which names no folder to be missing.
+            (
+                drive(DriveError::AppFoldersNotListed {
+                    cause: AppFolderDefect::Call(StorageError::PermissionDenied {
+                        detail: "no".to_owned(),
+                        source: None,
+                    }),
+                }),
+                JoinRefusal::Other,
+            ),
+            (
                 joined(Error::NotALibraryFolder {
                     location: "holiday photos".to_owned(),
                     cause: None,
                 }),
                 JoinRefusal::NotALibraryFolder,
+            ),
+            (
+                Error::AnotherJoinRunning { by: None },
+                JoinRefusal::AnotherJoin,
             ),
             (Error::NoStateDirectory, JoinRefusal::Other),
         ] {

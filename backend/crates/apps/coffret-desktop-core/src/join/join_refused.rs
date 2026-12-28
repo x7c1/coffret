@@ -7,7 +7,8 @@ use crate::RecoveryCodeDefect;
 /// [`JoinStage::Refused`](super::JoinStage::Refused) instead.
 #[derive(Debug)]
 pub(crate) enum JoinRefused {
-    /// The folder is neither an address Drive shows a folder at nor an ID.
+    /// A folder was given, and is neither an address Drive shows a folder at nor
+    /// an ID.
     NotAFolder,
     /// No OAuth client was named.
     NoClient,
@@ -32,7 +33,8 @@ impl JoinRefused {
         match self {
             Self::NotAFolder => {
                 "That is not the address of a folder in Google Drive. \
-                 Open the Library's folder in your browser, and copy the whole address."
+                 Open the Library's folder in your browser and copy the whole address, or leave \
+                 the field empty."
             }
             Self::NoClient => "Enter the OAuth client ID.",
             Self::RecoveryCode(RecoveryCodeDefect::Empty) => "Enter the Recovery Code.",

@@ -20,19 +20,6 @@
         This device holds no Library yet. Fill this in to use one that another device keeps in
         Google Drive. Your browser then asks you to allow Coffret access to it.
       </p>
-      <label for="folder">The Library's folder</label>
-      <p id="folder-hint" class="hint">
-        In Google Drive, open the folder whose name starts with “coffret-”, and copy the address
-        from your browser.
-      </p>
-      <input
-        id="folder"
-        type="text"
-        aria-describedby="folder-hint"
-        autocomplete="off"
-        spellcheck="false"
-        required
-      />
       <label for="client-id">OAuth client ID</label>
       <p id="client-id-hint" class="hint">
         The one the Library was created with, ending in “.apps.googleusercontent.com”. Google Cloud
@@ -72,6 +59,22 @@
       />
       <label for="chosen-again">The same Passphrase again</label>
       <input id="chosen-again" type="password" autocomplete="off" required />
+      <details id="locating">
+        <summary>The Library's folder (optional)</summary>
+        <label for="folder">The folder's address</label>
+        <p id="folder-hint" class="hint">
+          Leave this empty unless Coffret could not find the Library by its Recovery Code. To fill it
+          in, open the folder whose name starts with “coffret-” in Google Drive, and copy the
+          address from your browser.
+        </p>
+        <input
+          id="folder"
+          type="text"
+          aria-describedby="folder-hint"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </details>
       <button id="begin" type="submit">Join</button>
       <p id="join-refusal" role="alert"></p>
     </form>

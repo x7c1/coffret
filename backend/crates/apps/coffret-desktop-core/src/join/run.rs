@@ -118,9 +118,11 @@ impl Drop for Waited<'_> {
 /// what the command line says of the same join, and that the folder's objects
 /// did not say what the Library is called.
 ///
-/// The last is what a Recovery Code of another Library comes to: the join
-/// stands, since what stopped the reading may be the network's, and the explorer
-/// would open on an empty Library with nobody told why.
+/// The last is a Library whose objects could not be read: the join stands, since
+/// what stopped the reading may be the network's, and the explorer would open on
+/// an empty Library with nobody told why. That the code may be another Library's
+/// is said only where it did not open the Keyring: a code that did is the
+/// Library's own.
 fn notice(joined: &JoinedLibrary) -> Option<String> {
     let nothing_yet = (joined.found == FoundOnStorage::NothingYet).then(|| {
         "The folder holds nothing of this Library yet. That is usual for a Library an earlier \
@@ -130,10 +132,17 @@ fn notice(joined: &JoinedLibrary) -> Option<String> {
     });
     let nameless = (joined.found == FoundOnStorage::TheLibrary && joined.settings.name.is_none())
         .then(|| {
-            "The Library's name could not be read from its folder. Coffret tries again each time \
-             it opens the Library. If the Library goes on looking empty, the Recovery Code may \
-             have been another Library's: Coffret's install guide says how to join again."
-                .to_owned()
+            if joined.code_opened {
+                "The Library's name could not be read from its folder. Coffret tries again each \
+                 time it opens the Library. If the Library goes on having no name and looking \
+                 empty, Coffret's log says why."
+            } else {
+                "The Library's name could not be read from its folder, and the Recovery Code could \
+                 not be checked against the Library either. Coffret tries again each time it opens \
+                 the Library. If the Library goes on having no name and looking empty, the code \
+                 may be another Library's: Coffret's install guide says how to join again."
+            }
+            .to_owned()
         });
     let found = joined
         .findings

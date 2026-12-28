@@ -1,7 +1,7 @@
 use std::error;
 use std::fmt;
 
-/// What kept an app folder from being created, read, or looked into.
+/// What kept an app folder from being created, listed, read, or looked into.
 ///
 /// As with [`TokenCacheDefect`], every one of them is one verdict to a caller —
 /// there is no folder to work in — and they are kept apart so that whichever

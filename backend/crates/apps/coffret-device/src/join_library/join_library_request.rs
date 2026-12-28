@@ -15,22 +15,23 @@ pub struct JoinLibraryRequest {
 
 /// Where a Library this device is joining already is.
 ///
-/// Both variants name the app folder itself rather than what it is under, which
-/// is the difference from creating one: the folder exists, another device made
-/// it, and the Library ID is read back out of its name (spec: FM-18). Finding it
-/// from the Recovery Code alone — enumerating the `coffret-` folders at a
-/// Storage location — is the restore flow's, and until that exists a person
-/// pastes what `init` printed or what the provider's own interface shows.
+/// A place that is named is the app folder itself rather than what it is under,
+/// which is the difference from creating one: the folder exists, another device
+/// made it, and the Library ID is read back out of its name (spec: FM-18). On
+/// Google Drive it need not be named at all, since the Recovery Code says which
+/// folder it is; on S3 it does, and a person gives what `init` printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JoinedProvider {
     /// The Library's folder on Google Drive.
     Drive {
-        /// The app folder itself, by the id Drive minted for it.
+        /// The app folder itself, by the id Drive minted for it, or `None` to
+        /// have it found: of the Libraries' folders the account shows, the one
+        /// whose Keyring opens under the Recovery Code (spec: FM-18, RV-3).
         ///
-        /// Drive names files by id and not by name, so this is the whole of what
-        /// says which folder; its *name* is what says which Library, and the
-        /// join reads that back before it records anything.
-        folder_id: String,
+        /// Drive names files by id and not by name, so an id is the whole of
+        /// what says which folder; its *name* is what says which Library, and
+        /// the join reads that back before it records anything.
+        folder_id: Option<String>,
         /// The OAuth client to authorize as. It has to be a desktop client:
         /// the flow redirects to a loopback port the operating system picks,
         /// which a web client cannot be registered for.
@@ -41,7 +42,7 @@ pub enum JoinedProvider {
         /// under (spec: SA-8).
         ///
         /// Left out, the join tries each account the device holds and takes
-        /// the one whose Drive lists the folder, asking for a consent only when
+        /// the one whose Drive has the Library, asking for a consent only when
         /// none does — and then only on a device that holds no account yet,
         /// since the new one needs a name once there is another. Given, the
         /// Library references that account: the one the device holds, or a new

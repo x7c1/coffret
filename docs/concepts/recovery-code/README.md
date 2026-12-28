@@ -28,6 +28,13 @@ has the Master Key it carries and does not need a device's Passphrase.
         --s3 --bucket example --prefix archive/coffret-0123456789abcdef/
   ```
 
+- Joining a Library in Google Drive with the code and the OAuth client it was
+  created with, and no folder: the code finds the Library in the account.
+
+  ```console
+  $ coffret join --drive --client-id "$CLIENT_ID"
+  ```
+
 ## Collocations
 
 - print / write down (a Recovery Code)
@@ -52,6 +59,12 @@ has the Master Key it carries and does not need a device's Passphrase.
   is what says which folder is this Library's. The folder's name is what that
   listing looks for, so a user does not rename the folder: a renamed one is not
   found (spec: FM-18, KL-1, RV-3).
+  - `coffret join --drive` and the desktop app find a Library in Google Drive
+    this way, unless they are given its folder. In S3 the prefix is always
+    given.
+  - Where the folder or the prefix is given, a code that does not open the
+    Keyring there is refused: it is another Library's, or one written before the
+    Master Key was rotated.
 - The code must be kept secret like the Master Key itself. A photograph or
   text copy is enough to use it, so it should be kept separately from Storage
   access where practical.

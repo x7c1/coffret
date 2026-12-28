@@ -171,6 +171,13 @@ impl fmt::Display for Error {
                      another",
                 )
             }
+            Self::AnotherJoinRunning { by } => {
+                f.write_str("another join is running on this device")?;
+                if let Some(by) = by {
+                    write!(f, " as process {by}")?;
+                }
+                f.write_str("; wait for it to finish, or end it, and run this again")
+            }
             // No server is there to stop: the lock is held by a move of the
             // directory, which ends by itself (spec: LA-8).
             Self::LibraryBeingMoved { library, by } => {
@@ -222,6 +229,12 @@ impl fmt::Display for Error {
                 "none of the accounts this device holds reaches that folder, and a new account \
                  needs a name while this device holds any: give --account with a name for the \
                  account the folder is in",
+            ),
+            Self::NoAccountHoldsLibrary => f.write_str(
+                "none of the accounts this device reaches through this OAuth client has a Library \
+                 that opens with this Recovery Code: check the code and the client, or, if the \
+                 Library is in another Google account, give --account with a new name to consent \
+                 with that one",
             ),
             Self::ClientMismatch(mismatch) => write!(
                 f,
@@ -423,6 +436,24 @@ impl fmt::Display for Error {
                  with a {:?} after it",
                 coffret_model::LibraryId::APP_FOLDER_PREFIX,
                 "/"
+            ),
+            Self::NotThisRecoveryCode => f.write_str(
+                "the Library there does not open with this Recovery Code: the code is another \
+                 Library's, or one written before this Library's Master Key was rotated",
+            ),
+            Self::NoLibraryOpens => f.write_str(
+                "no Library in this account opens with this Recovery Code: the code may be \
+                 another Library's, or one written before the Library's Master Key was rotated, \
+                 or the Library may be in another account",
+            ),
+            Self::NoLibraryInAccount => f.write_str(
+                "this OAuth client sees no Library in this account: the client has to be the one \
+                 the Library was created with, and the account the one it is in",
+            ),
+            Self::LibraryFolderUnread { .. } => f.write_str(
+                "no Library in this account that could be read opens with this Recovery Code, and \
+                 the Keyring of another could not be read, so that one may be the Library: try \
+                 again, or give the Library's own folder with --folder-id",
             ),
             Self::Sync { .. } => f.write_str("the sync did not finish"),
             Self::Freeze { .. } => f.write_str("the freeze did not finish"),

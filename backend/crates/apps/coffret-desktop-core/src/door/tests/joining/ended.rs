@@ -268,7 +268,7 @@ fn a_join_submitted_as_the_app_quits_goes_no_further() {
     let passphrase = || coffret_device::Passphrase::from_bytes(CHOSEN.as_bytes().to_vec());
     case.run(async {
         let request = crate::join::JoinRequest {
-            folder_id: FOLDER_ID.to_owned(),
+            folder_id: Some(FOLDER_ID.to_owned()),
             client_id: CLIENT_ID.to_owned(),
             client_secret: None,
             recovery_code: zeroize::Zeroizing::new(joining.code()),
@@ -288,26 +288,94 @@ fn a_join_submitted_as_the_app_quits_goes_no_further() {
     assert_eq!(joining.kept(), Vec::<String>::new());
 }
 
-// LA-50: a Recovery Code of another Library opens none of the folder's objects,
-// so the name could not be read, and the person is told so before an empty
-// Library is opened.
+// LA-50, FM-18: the form can be submitted with the folder left empty, or left
+// out, and the Library its Recovery Code opens is found among those the account
+// holds, joined and opened as one given its folder is.
 #[test]
-fn another_librarys_recovery_code_is_told_of_before_the_library_opens() {
-    let joining = Joining::new("another-code");
+fn a_join_given_no_folder_finds_the_library_and_opens_it() {
+    for (name, folder) in [("found-empty", Some("  ")), ("found-left-out", None)] {
+        let joining = Joining::new(name);
+        let case = &joining.case;
+        let another = case.run(create("found-beside"));
+        std::fs::remove_dir_all(&another.path).unwrap();
+        let drive = StubDrive::of([
+            StubFolder::holding("another-folder", &another.settings),
+            StubFolder::holding(FOLDER_ID, &joining.created.settings),
+        ]);
+        joining.device.reaches(drive.clone());
+        let token = case.token(DoorMode::Open);
+        case.run(async {
+            let mut typed = joining.typed();
+            match folder {
+                Some(folder) => typed["folder"] = json!(folder),
+                None => drop(typed.as_object_mut().unwrap().remove("folder")),
+            }
+            let answered = joining.submit(&token, typed).await;
+            assert_eq!(answered.status, StatusCode::OK, "{}", answered.text);
+            joining.until(&token, "waiting").await;
+            grant(&joining.consent_url());
+            assert_eq!(joining.until_ended().await, crate::join::JoinStage::Ended);
+        });
+        assert!(drive.listed_the_account());
+        let served = case.desktop.served().expect("the Library is served");
+        assert_eq!(served.name.as_deref(), Some(name));
+        assert!(served.unlocked);
+    }
+}
+
+// LA-50: a join that finds no Library to take is refused in a sentence for each
+// reason, which names no folder and repeats nothing entered, and leaves nothing
+// on the device; so is a folder whose Library another Recovery Code opens.
+#[test]
+fn a_join_the_recovery_code_opens_nothing_for_says_why() {
+    let joining = Joining::new("opens-nothing");
     let case = &joining.case;
     let another = case.run(create("another-library"));
     std::fs::remove_dir_all(&another.path).unwrap();
+    let anothers = || StubFolder::holding(FOLDER_ID, &another.settings);
+    let own = || StubFolder::holding(FOLDER_ID, &joining.created.settings);
+    for (folders, folder, said) in [
+        (vec![anothers()], "", "No Library in this Google account"),
+        (vec![], "", "sees no Library"),
+        (vec![own().withheld()], "", "could not be read"),
+        (vec![anothers()], FOLDER_ID, "in that folder does not open"),
+    ] {
+        joining.device.reaches(StubDrive::of(folders));
+        let token = case.token(DoorMode::Open);
+        case.run(async {
+            joining
+                .submit(&token, joining.typed_with("folder", folder))
+                .await;
+            joining.until(&token, "waiting").await;
+            grant(&joining.consent_url());
+            let stands = joining.until(&token, "refused").await;
+            let message = stands["message"].as_str().unwrap();
+            assert!(message.contains(said), "{message}");
+            for typed in [FOLDER_ID, CLIENT_ID, CLIENT_SECRET, CHOSEN, &joining.code()] {
+                assert!(!message.contains(typed), "{message}");
+            }
+        });
+        assert_eq!(joining.kept(), Vec::<String>::new(), "{said}");
+        assert!(case.desktop.served().is_none());
+    }
+}
+
+// LA-50: a folder that was given and whose objects could not be read is joined,
+// since that says nothing against the Recovery Code, and the person is told that
+// neither the name nor the code is established before an empty Library is opened.
+#[test]
+fn a_library_that_could_not_be_read_is_told_of_before_it_opens() {
+    let joining = Joining::new("not-read");
+    let case = &joining.case;
+    let folder = StubFolder::holding(FOLDER_ID, &joining.created.settings);
+    joining.device.reaches(folder.withheld());
     let token = case.token(DoorMode::Open);
     case.run(async {
-        let code = another.recovery_code.to_grouped_string();
-        let typed = joining.typed_with("recovery_code", &code);
-        joining.submit(&token, typed).await;
-        joining.until(&token, "waiting").await;
-        grant(&joining.consent_url());
+        grant(&joining.begin(&token).await);
         let stands = joining.until(&token, "notice").await;
         let message = stands["message"].as_str().unwrap();
-        assert!(message.contains("another Library's"), "{message}");
-        assert!(!message.contains(&code), "{message}");
+        assert!(message.contains("name could not be read"), "{message}");
+        assert!(message.contains("may be another Library's"), "{message}");
         assert!(case.desktop.served().is_none());
     });
 }

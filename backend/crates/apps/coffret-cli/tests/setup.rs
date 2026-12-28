@@ -389,6 +389,29 @@ fn a_provider_has_to_be_named_and_only_one_of_them() {
     assert!(!device.libraries().exists() || device.libraries().read_dir().unwrap().count() == 0);
 }
 
+// FM-18: a join of a Library in Google Drive may leave the folder out, and gets
+// as far as the Recovery Code, which is refused here before Drive is asked
+// anything.
+#[test]
+fn a_join_from_drive_needs_no_folder() {
+    let device = Device::new();
+    let output = device.run_with(
+        &[
+            "join",
+            "--drive",
+            "--client-id",
+            "someone.apps.googleusercontent.com",
+            "--recovery-code-stdin",
+            "--passphrase-stdin",
+        ],
+        Some("not-a-code\na passphrase\n"),
+    );
+    let said = stderr(&output);
+    assert_eq!(code(&output), 1, "stderr was:\n{said}");
+    assert!(said.contains("Recovery Code"), "stderr was:\n{said}");
+    assert!(!said.contains("--folder-id"), "stderr was:\n{said}");
+}
+
 // The OAuth client arrives one way each, and the flags are what say so.
 //
 // The id is typed, because it decides which application a Library is created
