@@ -64,6 +64,12 @@ describe('the Passphrase window', () => {
   it('is small and fixed in size', () => {
     expect(windows.passphrase).toMatchObject({ width: 380, height: 260, resizable: false });
   });
+
+  it('is larger where it holds the form that joins a Library', () => {
+    const joining = passphraseWindowOptions('linux', undefined, true);
+    expect(joining).toMatchObject({ width: 560, height: 730, resizable: false });
+    expect(joining.webPreferences).toEqual(windows.passphrase.webPreferences);
+  });
 });
 
 describe('the windows’ look', () => {

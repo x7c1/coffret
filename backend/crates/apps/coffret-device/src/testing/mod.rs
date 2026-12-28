@@ -9,7 +9,9 @@
 //! are in `tests/`.
 
 mod drive_stub;
-pub(crate) use drive_stub::{consent, DriveStub, CREATED_FOLDER_ID};
+pub(crate) use drive_stub::{DriveStub, CREATED_FOLDER_ID};
+
+pub(crate) use crate::stub_drive::grant as consent;
 
 mod planted;
 pub(crate) use planted::{deposited_at, library};

@@ -28,6 +28,11 @@ export type DesktopEvent =
    * would take its token; the app keeps one.
    */
   | 'PassphraseWindowSpent'
+  /**
+   * A join waits for its consent, or its window asked for the consent page
+   * again: the app asks for the page's URL and opens it in the system browser.
+   */
+  | 'ConsentWaiting'
   | 'ServerStopped';
 
 /** One Library on this device, as the addon lists it. */
@@ -100,6 +105,16 @@ export interface Addon {
   openDoor(mode: DoorMode): string;
   /** The Library served, if one is open and its server has not stopped. */
   served(): ServedLibrary | null;
+  /**
+   * The URL of the consent page a join waits on, or `null` while none does: for
+   * the system browser and nothing else, a log included.
+   */
+  consentUrl(): string | null;
+  /**
+   * Gives up the join under way, where there is one. Nothing of it is on the
+   * device once this returns.
+   */
+  cancelJoin(): void;
   /** A one-time launch ticket for the explorer, good for one exchange within a minute. */
   issueTicket(): string;
   /** Where the explorer is served, as `127.0.0.1:<port>`, if a Library is open. */
@@ -111,7 +126,7 @@ export interface Addon {
   takeDrop(paths: string[]): Promise<DropAnswer>;
   /** Hands every event from now on to `callback`. */
   listen(callback: (event: DesktopEvent) => void): void;
-  /** Discards every browser session, launch ticket and door token. */
+  /** Discards every browser session, launch ticket and door token, and gives up a join under way. */
   retire(): void;
 }
 

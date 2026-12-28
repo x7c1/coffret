@@ -59,6 +59,9 @@ has the Master Key it carries and does not need a device's Passphrase.
   non-echoing terminal prompt and takes no code as a command-line argument, so
   what was entered becomes part of neither shell history nor the process's
   argument list (spec: DK-10).
+  - The desktop app asks for it in a masked field of its Passphrase window, on
+    a device that holds no Library yet. It goes from there to the app's core
+    without passing through anything that keeps it (spec: LA-50, DK-7).
   - A script selects `--recovery-code-stdin` explicitly to hand the code over
     on standard input, which reads one line and refuses one too long to be a
     code. When `--passphrase-stdin` is selected too, standard input contains

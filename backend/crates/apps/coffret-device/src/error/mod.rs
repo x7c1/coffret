@@ -41,6 +41,9 @@ mod exchange_without_client_secret;
 
 mod from;
 
+mod join_refusal;
+pub use join_refusal::JoinRefusal;
+
 mod joined_place;
 pub use joined_place::JoinedPlace;
 

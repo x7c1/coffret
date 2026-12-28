@@ -4,10 +4,10 @@
 //!
 //! Every export is `#[napi(catch_unwind)]`, so that a panic becomes a
 //! JavaScript exception in the shell rather than an abort of the process it
-//! runs in: a panic never crosses the boundary. None takes a Passphrase. The
-//! Passphrase reaches the core through the door alone, from the window the
-//! shell loads [`open_door`]'s URL into, so it never passes through the
-//! shell's own process (spec: DK-10, LA-22).
+//! runs in: a panic never crosses the boundary. None takes a Passphrase or a
+//! Recovery Code. Both reach the core through the door alone, from the window
+//! the shell loads [`open_door`]'s URL into, so neither passes through the
+//! shell's own process (spec: DK-10, LA-22, LA-50).
 //!
 //! No export returns a future, so napi-rs runs no runtime of its own: the one
 //! runtime is the core's, started by [`start`]. The core calls back into the
@@ -107,6 +107,27 @@ pub fn served() -> Result<Option<ServedLibrary>> {
     }))
 }
 
+/// The URL of the consent page a join waits on, to open in the system browser;
+/// `null` while no join waits for a consent. It carries the state that ties the
+/// provider's answer to the join, so it is for the browser and for nothing
+/// else, a log included.
+#[napi(catch_unwind)]
+pub fn consent_url(env: &Env) -> Result<Option<JsString<'_>>> {
+    desktop()?
+        .consent_url()
+        .map(|url| env.create_string(url.expose()))
+        .transpose()
+}
+
+/// Gives up the join under way, where there is one: what the shell does as the
+/// Passphrase window closes. Nothing of the join is on the device once this
+/// returns.
+#[napi(catch_unwind)]
+pub fn cancel_join() -> Result<()> {
+    desktop()?.cancel_join();
+    Ok(())
+}
+
 /// A one-time launch ticket for the explorer, to hand the explorer's page in
 /// its fragment as `#launch=<ticket>`. Good for one exchange within a minute.
 #[napi(catch_unwind)]
@@ -150,8 +171,8 @@ pub fn take_drop(paths: Vec<String>) -> AsyncTask<TakeDrop> {
     AsyncTask::new(TakeDrop { paths })
 }
 
-/// Discards every browser session, launch ticket and door token: what the
-/// shell does as it quits.
+/// Discards every browser session, launch ticket and door token, and gives up a
+/// join under way: what the shell does as it quits.
 #[napi(catch_unwind)]
 pub fn retire() -> Result<()> {
     desktop()?.retire();

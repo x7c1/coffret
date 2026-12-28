@@ -1,11 +1,14 @@
 //! What this crate's cases share: a state directory of their own, and
 //! Libraries created in it against the device crate's loopback bucket.
 
+mod secret_bearing;
+pub(crate) use secret_bearing::{zeroizes_on_drop, NotClone, Probe};
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use coffret_device::{
-    create_library, stub_endpoint, CreateLibraryRequest, NewProvider, Passphrase,
+    create_library, stub_endpoint, CreateLibraryRequest, CreatedLibrary, NewProvider, Passphrase,
     ReferencingPassphrase, STATE_DIRECTORY,
 };
 
@@ -57,8 +60,8 @@ pub(crate) fn desktop() -> Desktop {
 }
 
 /// Creates a Library called `name` in the cases' state directory, with
-/// [`PASSPHRASE`].
-pub(crate) async fn create(name: &str) {
+/// [`PASSPHRASE`], and hands back what its creation left.
+pub(crate) async fn create(name: &str) -> CreatedLibrary {
     state_dir();
     let request = CreateLibraryRequest {
         name: name.to_owned(),
@@ -77,5 +80,5 @@ pub(crate) async fn create(name: &str) {
         |_| panic!("an S3 Library asks nobody for consent"),
     )
     .await
-    .expect("an S3 Library needs nothing but this device and a bucket that answers");
+    .expect("an S3 Library needs nothing but this device and a bucket that answers")
 }

@@ -253,7 +253,9 @@ mod entry_fetches;
 pub use entry_fetches::EntryFetches;
 
 mod error;
-pub use error::{ClientMismatch, CreationStep, Error, JoinedPlace, MismatchedLibrary, Result};
+pub use error::{
+    ClientMismatch, CreationStep, Error, JoinRefusal, JoinedPlace, MismatchedLibrary, Result,
+};
 
 mod finding;
 pub use finding::Finding;
@@ -398,6 +400,12 @@ pub use stored_master_key_file::StoredMasterKeyFile;
 mod stub_bucket;
 #[cfg(feature = "stub-bucket")]
 pub use stub_bucket::stub_endpoint;
+
+// A Google Drive holding what the loopback bucket holds, and a device of one
+// thread's own to join a Library of it onto: for the desktop core's cases,
+// which turn on the `stub-drive` feature from their `[dev-dependencies]` only.
+#[cfg(any(test, feature = "stub-drive"))]
+pub mod stub_drive;
 
 mod the_library;
 pub use the_library::TheLibrary;

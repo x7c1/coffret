@@ -17,8 +17,8 @@ export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
 
-  // One app, one Library, one journey in order: nothing here runs twice or at
-  // once, for the reasons the browser journeys give.
+  // One app at a time, and one journey after the other: nothing here runs twice
+  // or at once, for the reasons the browser journeys give.
   fullyParallel: false,
   workers: 1,
   retries: 0,

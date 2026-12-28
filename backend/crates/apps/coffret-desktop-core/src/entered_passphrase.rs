@@ -74,12 +74,11 @@ impl Visitor<'_> for PassphraseVisitor {
 
 #[cfg(test)]
 mod tests {
-    use std::marker::PhantomData;
-
     use serde::de::value::{Error, StringDeserializer};
     use serde::de::IntoDeserializer;
 
     use super::*;
+    use crate::testing::{zeroizes_on_drop, NotClone, Probe};
 
     #[test]
     fn a_string_argument_becomes_the_passphrase_typed() {
@@ -100,27 +99,7 @@ mod tests {
         assert!(EnteredPassphrase::deserialize(&message["passphrase"]).is_err());
     }
 
-    /// Accepts only a type that wipes its bytes when it is dropped.
-    const fn zeroizes_on_drop<T: ZeroizeOnDrop>() {}
-
-    /// Answers whether `T` is `Clone`, the way the inventory's assertions do.
-    struct Probe<T>(PhantomData<T>);
-
-    trait NotClone {
-        fn is_clone() -> bool {
-            false
-        }
-    }
-
-    impl<T> NotClone for Probe<T> {}
-
-    impl<T: Clone> Probe<T> {
-        fn is_clone() -> bool {
-            true
-        }
-    }
-
-    // The testable half of DK-7 for the one inventory type the domain's
+    // The testable half of DK-7 for an inventory type the domain's
     // assertions cannot name: they live in a crate below the desktop shells.
     // The same two checks, for the same reasons; the probe is checked against a
     // type that is `Clone` on purpose, so that it can tell the two apart.

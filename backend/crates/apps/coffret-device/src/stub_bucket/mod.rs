@@ -7,6 +7,8 @@
 
 mod answer_to;
 use answer_to::answer_to;
+#[cfg(any(test, feature = "stub-drive"))]
+pub(crate) use answer_to::range;
 
 mod request;
 use request::read_request;
@@ -72,7 +74,7 @@ pub fn stub_endpoint() -> &'static str {
 }
 
 /// Every object every case wrote, by bucket and key.
-fn objects() -> &'static Mutex<BTreeMap<String, Vec<u8>>> {
+pub(crate) fn objects() -> &'static Mutex<BTreeMap<String, Vec<u8>>> {
     static OBJECTS: OnceLock<Mutex<BTreeMap<String, Vec<u8>>>> = OnceLock::new();
     OBJECTS.get_or_init(Mutex::default)
 }
@@ -102,7 +104,7 @@ fn serve(stream: TcpStream) {
 }
 
 /// A percent-encoded path segment or query value, decoded.
-fn decoded(text: &str) -> String {
+pub(crate) fn decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut at = 0;

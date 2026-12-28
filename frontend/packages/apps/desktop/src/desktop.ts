@@ -9,6 +9,8 @@ import type { DesktopEvent, DoorMode, ServedLibrary } from './addon.js';
 export interface Core {
   openDoor(mode: DoorMode): string;
   served(): ServedLibrary | null;
+  consentUrl(): string | null;
+  cancelJoin(): void;
 }
 
 /** The Passphrase window, as the app drives it. */
@@ -42,6 +44,8 @@ export interface Shell {
    * destroyed, since bringing it back opens it anew from one anyway.
    */
   reloadExplorer(): void;
+  /** Opens the consent page at `url` in the system browser, where it is one to open. */
+  openConsentPage(url: string): void;
   /** Says that the Library's server stopped, and waits until that is dismissed. */
   reportServerStopped(): void;
   /** Ends the app. */
@@ -99,7 +103,10 @@ export interface Residency {
  * The app's standing between its windows.
  *
  * - Before a Library is served, the Passphrase window is the app: it is
- *   opened in *open* mode, and closing it quits.
+ *   opened in *open* mode, and closing it quits. On a device that holds no
+ *   Library its page joins one: the consent page is opened in the system
+ *   browser when the addon says one is waited for, and closing the window
+ *   gives the join up before the app quits (spec: LA-50, LA-51).
  * - Once one is served, the explorer has a window of its own and the
  *   Passphrase window is hidden, not closed. It comes back in *unlock* mode
  *   only when the person asks for it — a press of *Unlock* in the explorer,
@@ -161,6 +168,9 @@ export class Desktop {
       case 'PassphraseWindowSpent':
         this.spent = true;
         return;
+      case 'ConsentWaiting':
+        this.consentWaiting();
+        return;
       case 'LibraryUnlocked':
         this.libraryUnlocked();
         return;
@@ -184,6 +194,12 @@ export class Desktop {
       return;
     }
     if (!this.served) {
+      // The join its page began, if any, goes with the window that shows it.
+      try {
+        this.core.cancelJoin();
+      } catch (error) {
+        this.shell.warn(`a join under way could not be given up: ${message(error)}`);
+      }
       this.shell.quit();
       return;
     }
@@ -291,6 +307,17 @@ export class Desktop {
       }
     }
     this.passphrase.bringForward();
+  }
+
+  /**
+   * Opens the consent page a join waits on. The event carries no URL, so it is
+   * asked for here, and there is none any more where the wait ended meanwhile.
+   */
+  private consentWaiting(): void {
+    const url = this.core.consentUrl();
+    if (url !== null) {
+      this.shell.openConsentPage(url);
+    }
   }
 
   private libraryOpened(): void {
