@@ -22,6 +22,10 @@ export interface Environment {
   logDir: string;
   /** The throwaway directory the app keeps its browser data in. */
   userDataDir: string;
+  /** An empty state directory, for the app to be started on a device that holds no Library. */
+  joiningStateDir: string;
+  /** The throwaway directory that app keeps its browser data in. */
+  joiningUserDataDir: string;
   /** What the device calls the Library the suite opens. */
   library: string;
   /** The Passphrase that opens it; a fixed test string. */
@@ -51,6 +55,8 @@ export function fromEnvironment(): Environment {
     stateDir: required('COFFRET_E2E_STATE_DIR'),
     logDir: required('COFFRET_E2E_LOG_DIR'),
     userDataDir: required('COFFRET_E2E_USER_DATA_DIR'),
+    joiningStateDir: required('COFFRET_E2E_JOINING_STATE_DIR'),
+    joiningUserDataDir: required('COFFRET_E2E_JOINING_USER_DATA_DIR'),
     library: required('COFFRET_E2E_LIBRARY'),
     passphrase: required('COFFRET_E2E_PASSPHRASE'),
     mapped: required('COFFRET_E2E_MAPPED'),

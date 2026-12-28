@@ -70,17 +70,40 @@ export function explorerWindowOpener(
   warn: (message: string) => void,
 ): (details: Pick<HandlerDetails, 'url'>) => WindowOpenHandlerResponse {
   return ({ url }) => {
-    if (isHttps(url)) {
-      // Said without the error, which may quote the address: a consent page's
-      // carries the state that ties Google's answer to this asking.
-      openExternal(url).catch(() => {
-        warn('the system browser could not be asked to open a page');
-      });
-    } else {
-      warn('the explorer was refused a window for an address that is not https');
-    }
+    openInBrowser(url, openExternal, warn, 'the explorer was refused a window for an address that is not https');
     return DENY;
   };
+}
+
+/**
+ * Opens the consent page a join waits on in the system browser, and nothing
+ * whose address is not `https:` (spec: LA-51).
+ */
+export function consentPageOpener(
+  openExternal: (url: string) => Promise<void>,
+  warn: (message: string) => void,
+): (url: string) => void {
+  return (url) => {
+    openInBrowser(url, openExternal, warn, 'a consent page was refused for an address that is not https');
+  };
+}
+
+/** Hands `url` to the system browser where it is `https:`, and says `refusal` where it is not. */
+function openInBrowser(
+  url: string,
+  openExternal: (url: string) => Promise<void>,
+  warn: (message: string) => void,
+  refusal: string,
+): void {
+  if (!isHttps(url)) {
+    warn(refusal);
+    return;
+  }
+  // Said without the error, which may quote the address: a consent page's
+  // carries the state that ties Google's answer to this asking.
+  openExternal(url).catch(() => {
+    warn('the system browser could not be asked to open a page');
+  });
 }
 
 function isHttps(target: string): boolean {

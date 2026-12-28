@@ -13,7 +13,7 @@ use coffret_logging::testing::CapturedLogs;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use super::submission::MAX_BODY_BYTES;
+use super::read_body::MAX_BODY_BYTES;
 use super::windows::MAX_REFUSED;
 use super::*;
 use crate::testing::{self, create, PASSPHRASE};
@@ -22,6 +22,7 @@ use crate::{Desktop, Event};
 mod drops;
 mod events;
 mod fences;
+mod joining;
 mod page;
 mod submissions;
 mod tokens;
@@ -89,7 +90,12 @@ impl Case {
     /// A submission as the door's own page would send it, with whatever
     /// `body` brings in place of the JSON the page sends.
     fn raw_submission(&self, token: &str, body: Body) -> Request<Body> {
-        self.request(Method::POST, "/submit")
+        self.post("/submit", token, body)
+    }
+
+    /// A `POST` to `path` as the door's own page would send it.
+    fn post(&self, path: &str, token: &str, body: Body) -> Request<Body> {
+        self.request(Method::POST, path)
             .header("origin", &self.origin)
             .header("sec-fetch-site", "same-origin")
             .header("authorization", format!("Door {token}"))
@@ -100,7 +106,12 @@ impl Case {
 
     /// What the door's own page sends to learn what `token`'s window is for.
     fn look(&self, token: &str) -> Request<Body> {
-        self.request(Method::GET, "/window")
+        self.look_at("/window", token)
+    }
+
+    /// A `GET` of `path` as the door's own page would send it.
+    fn look_at(&self, path: &str, token: &str) -> Request<Body> {
+        self.request(Method::GET, path)
             .header("sec-fetch-site", "same-origin")
             .header("authorization", format!("Door {token}"))
             .body(Body::empty())

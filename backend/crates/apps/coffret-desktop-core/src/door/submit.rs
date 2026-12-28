@@ -91,7 +91,7 @@ impl Door {
     /// shell is told that a window is spent (spec: LA-24); a token that was
     /// already gone was told of as it went, or was never the shell's to load
     /// again.
-    fn refused(&self, presented: &str) -> bool {
+    pub(super) fn refused(&self, presented: &str) -> bool {
         match self.shared.windows.refused(presented) {
             AfterRefusal::Stands => false,
             AfterRefusal::Ended => {

@@ -2,8 +2,8 @@
 ///
 /// Each is a kind and nothing else: no event carries a door token, a launch
 /// ticket, an address or a URL (spec: EL-1, LA-25). Whatever the shell needs
-/// next — a ticket for the explorer, the door's URL for an unlock — it asks
-/// for, through a call of its own.
+/// next — a ticket for the explorer, the door's URL for an unlock, the consent
+/// page's for a join — it asks for, through a call of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     /// A Library was opened through the door, and the explorer is served in
@@ -23,6 +23,11 @@ pub enum Event {
     /// was is not said, since that would take the token: a shell that keeps
     /// one Passphrase window knows it is that one.
     PassphraseWindowSpent,
+    /// A join waits for its consent, or the window asked for the consent page
+    /// again: the shell asks for the page's URL
+    /// ([`Desktop::consent_url`](crate::Desktop::consent_url)) and opens it in
+    /// the system browser (spec: LA-51).
+    ConsentWaiting,
     /// The server stopped. Every browser session, launch ticket and door token
     /// was discarded before this was sent, and nothing is served any more: the
     /// shell ends, as the core never ends the process itself.
@@ -37,6 +42,7 @@ impl Event {
             Self::LibraryUnlocked => "library_unlocked",
             Self::UnlockRequested => "unlock_requested",
             Self::PassphraseWindowSpent => "passphrase_window_spent",
+            Self::ConsentWaiting => "consent_waiting",
             Self::ServerStopped => "server_stopped",
         }
     }

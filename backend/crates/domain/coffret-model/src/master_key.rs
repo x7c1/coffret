@@ -22,6 +22,7 @@
 //! | [`MasterKey`] | `coffret-model` | the 256 bits everything else derives from (spec: KD-1) | its own `Drop` |
 //! | `UnlockedMasterKey` | `coffret-format` | a `MasterKey` and its epoch | its `MasterKey` field |
 //! | `RecoveryCode` | `coffret-format` | a `MasterKey` and the Bech32m text carrying the same bytes (spec: KD-11) | its own `Drop` |
+//! | `EnteredRecoveryCode` | `coffret-desktop-core` | a Recovery Code as the desktop app's Passphrase window hands it over (spec: LA-50) | its `Zeroizing` field |
 //! | typed code text | `coffret-format` | a Recovery Code as a person wrote it down, before it is a value (spec: KD-11) | `Zeroizing`, inside `recovery_code::parse` |
 //! | `PurposeKey` | `coffret-format` | one HKDF output over the Master Key (spec: KD-3) | its own `Drop` |
 //! | `ControlKeys` | `coffret-usecase` | the four control-object purpose keys | its `PurposeKey` fields |
@@ -32,8 +33,9 @@
 //! | [`AccountCacheKey`](crate::AccountCacheKey) | `coffret-model` | the 256 bits one account's token cache is sealed under on a device (spec: KD-12) | its own `Drop` |
 //!
 //! Two rules keep the list honest, and both are pinned by the assertions in
-//! `zeroization.rs` — for every type but `EnteredPassphrase`, which lives in a
-//! shell that crate cannot see and is pinned by the same two checks beside it:
+//! `zeroization.rs` — for every type but `EnteredPassphrase` and
+//! `EnteredRecoveryCode`, which live in a shell that crate cannot see and are
+//! pinned by the same two checks beside them:
 //!
 //! - every type on it wipes its bytes when it is dropped, either through a
 //!   `Drop` of its own or through a field that has one, and says so by

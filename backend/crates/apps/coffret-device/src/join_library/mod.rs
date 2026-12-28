@@ -31,5 +31,9 @@ pub use run::join_library;
 #[cfg(test)]
 pub(crate) use run::join_library_through;
 
+// A join over a consent: cancelled at it, refused at it, and granted.
+#[cfg(test)]
+mod let_go_tests;
+
 #[cfg(test)]
 mod tests;

@@ -6,15 +6,19 @@
 //! A process holds one [`Desktop`] ([`start`]), and with it one tokio runtime
 //! that the server, the explorer's host and the Passphrase door all run on.
 //! The shell asks it for a handful of things — the Libraries on this device, a
-//! Passphrase window's URL, whether a Library is open, a launch ticket and the
-//! explorer's address — and is told what happens through [`Event`]s. None of
-//! those calls takes a Passphrase.
+//! Passphrase window's URL, whether a Library is open, a launch ticket, the
+//! explorer's address and the consent page a join waits on — and is told what
+//! happens through [`Event`]s. None of those calls takes a Passphrase or a
+//! Recovery Code.
 //!
 //! The Passphrase goes through the Passphrase door alone: a loopback listener
 //! of the core's own that serves the Passphrase page and takes what it
 //! submits, so that the Passphrase never passes through the shell's own
 //! process (spec: LA-22, DK-10). It is read from the request's body straight
-//! into [`EnteredPassphrase`], where DK-7's claim over it begins.
+//! into [`EnteredPassphrase`], where DK-7's claim over it begins. Where the
+//! device holds no Library, the same door takes a join of one kept in Google
+//! Drive, and the Recovery Code with it, into [`EnteredRecoveryCode`]
+//! (spec: LA-50).
 //!
 //! The explorer is served through `coffret-explorer-host`, with no launch file
 //! written for it: the shell is handed tickets directly
@@ -42,6 +46,9 @@ pub use drawn::Drawn;
 mod entered_passphrase;
 pub use entered_passphrase::EnteredPassphrase;
 
+mod entered_recovery_code;
+pub use entered_recovery_code::EnteredRecoveryCode;
+
 mod error;
 pub use error::{Error, Result};
 
@@ -57,6 +64,9 @@ pub use idle_minutes::{idle_minutes, IDLE_MINUTES};
 mod io_step;
 pub use io_step::IoStep;
 
+mod join;
+pub use join::ConsentUrl;
+
 mod open_library;
 mod opened;
 
@@ -65,6 +75,9 @@ pub use page_source::PAGE_DIR;
 
 mod process;
 pub use process::{start, started};
+
+mod recovery_code_defect;
+pub use recovery_code_defect::RecoveryCodeDefect;
 
 mod refusal_line;
 pub use refusal_line::{refusal_evidence, refusal_line};

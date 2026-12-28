@@ -5,6 +5,7 @@ use coffret_explorer_host::{HostKind, PageSource};
 
 use crate::door::Windows;
 use crate::events::Events;
+use crate::join::Joins;
 use crate::opened::Opened;
 use crate::Event;
 
@@ -32,6 +33,9 @@ pub(crate) struct Shared {
     stopped: AtomicBool,
     /// The door's tokens, one per Passphrase window opened (spec: LA-23).
     pub(crate) windows: Windows,
+    /// The one join that may be under way, and where the last one stands
+    /// (spec: LA-50).
+    pub(crate) joins: Joins,
     /// Where the shell is told what happened.
     pub(crate) events: Events,
 }
@@ -46,6 +50,7 @@ impl Shared {
             opened: OnceLock::new(),
             stopped: AtomicBool::new(false),
             windows: Windows::default(),
+            joins: Joins::default(),
             events: Events::default(),
         }
     }

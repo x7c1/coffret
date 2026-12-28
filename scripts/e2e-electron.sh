@@ -17,7 +17,9 @@
 # suite the rest. The app is started with that state directory, a browser-data
 # directory of its own and a one-minute idle interval, so it touches neither
 # the development state directory nor an installed app's data, and runs beside
-# either.
+# either. A second, shorter journey starts it over a state directory with nothing
+# in it, and walks the form that joins a Library up to the refusal of a
+# malformed Recovery Code, which is made before anybody is asked for a consent.
 #
 # On Linux the app is started with `--no-sandbox`, for this run alone: the
 # Electron binary of the npm package carries a `chrome-sandbox` that is not
@@ -200,10 +202,13 @@ teardown
 rm -rf "$WORK"
 readonly STATE_DIR="$WORK/state"
 readonly USER_DATA_DIR="$WORK/user-data"
+readonly JOINING_STATE_DIR="$WORK/joining/state"
+readonly JOINING_USER_DATA_DIR="$WORK/joining/user-data"
 readonly MAPPED_ROOT="$WORK/$PREFIX"
 readonly SPARE="$WORK/spare"
 readonly DROP_FILE="$WORK/dropped/dropped.jpg"
 mkdir -p "$WORK" "$LOG_DIR" "$SCREENSHOTS" "$STATE_DIR" "$USER_DATA_DIR" \
+  "$JOINING_STATE_DIR" "$JOINING_USER_DATA_DIR" \
   "$MAPPED_ROOT" "$SPARE" "$(dirname "$DROP_FILE")"
 
 echo "=== the desktop app's journey, against MinIO ==="
@@ -338,6 +343,8 @@ COFFRET_E2E_ELECTRON_BIN="$ELECTRON_BIN" \
   COFFRET_E2E_STATE_DIR="$STATE_DIR" \
   COFFRET_E2E_LOG_DIR="$LOG_DIR" \
   COFFRET_E2E_USER_DATA_DIR="$USER_DATA_DIR" \
+  COFFRET_E2E_JOINING_STATE_DIR="$JOINING_STATE_DIR" \
+  COFFRET_E2E_JOINING_USER_DATA_DIR="$JOINING_USER_DATA_DIR" \
   COFFRET_E2E_LIBRARY="$LIBRARY" \
   COFFRET_E2E_PASSPHRASE="$PASSPHRASE" \
   COFFRET_E2E_MAPPED="$PREFIX" \

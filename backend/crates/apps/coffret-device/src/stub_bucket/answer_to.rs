@@ -138,7 +138,7 @@ fn etag(len: usize) -> String {
 }
 
 /// The first and last byte a `Range` header asks for, both inclusive.
-fn range(header: &str) -> Option<(usize, usize)> {
+pub(crate) fn range(header: &str) -> Option<(usize, usize)> {
     let (start, end) = header.strip_prefix("bytes=")?.split_once('-')?;
     Some((start.parse().ok()?, end.parse().ok()?))
 }

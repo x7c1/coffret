@@ -15,6 +15,9 @@ pub enum DesktopEvent {
     /// A Passphrase window's token ended after its last refused submission:
     /// load that window afresh the next time it is brought forward.
     PassphraseWindowSpent,
+    /// A join waits for its consent: ask for the consent page's URL and open it
+    /// in the system browser.
+    ConsentWaiting,
     /// The server stopped, and every session, ticket and door token was
     /// discarded: the shell ends.
     ServerStopped,
@@ -27,6 +30,7 @@ impl From<Event> for DesktopEvent {
             Event::LibraryUnlocked => Self::LibraryUnlocked,
             Event::UnlockRequested => Self::UnlockRequested,
             Event::PassphraseWindowSpent => Self::PassphraseWindowSpent,
+            Event::ConsentWaiting => Self::ConsentWaiting,
             Event::ServerStopped => Self::ServerStopped,
         }
     }

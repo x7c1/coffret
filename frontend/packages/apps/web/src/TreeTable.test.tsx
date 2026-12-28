@@ -1367,7 +1367,9 @@ describe('only the rows on show are drawn', () => {
 
   it('walks a long list with ↓ alone, every focused row drawn and in view', () => {
     // Twice past the rows drawn at the start (the area's ten and ROWS_BEYOND
-    // below), and no further: each press renders the tree again.
+    // below), and no further: each press renders the tree again, which on a
+    // busy machine takes this case past Vitest's default limit. Hence the limit
+    // of its own; what it checks is the rows, not how long they take.
     const presses = 2 * (10 + ROWS_BEYOND);
     const { tree } = mountPages(500);
     for (let press = 0; press < presses; press += 1) {
@@ -1375,7 +1377,7 @@ describe('only the rows on show are drawn', () => {
     }
     expect(focusedName()).toBe(page(presses - 1));
     expect(tree.scrollTop).toBe((presses + 1 + 3) * ROW - AREA);
-  });
+  }, 30_000);
 
   it('keeps the focus in view as a folder opens and closes above it', () => {
     // albums/ holds big/ (closed, 2000 pages) and then six pages; the focus on

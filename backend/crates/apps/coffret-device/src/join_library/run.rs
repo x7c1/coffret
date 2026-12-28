@@ -90,7 +90,17 @@ pub(super) const OPERATION: &str = "join_library";
 /// outside what this call can take up. The Recovery Code carries no Library ID
 /// (spec: KD-11), and nothing else here is told one, so the folder's name is
 /// the only place it can be read from.
-pub async fn join_library<R, P, F>(
+///
+/// `open_url` is handed the consent page's URL where a consent is needed, and
+/// what it hands back is held for exactly as long as the consent is waited for:
+/// it is dropped once the wait is over, however it ended, so a caller showing
+/// somebody where the join stands can tell the wait from the work after it. A
+/// caller with nothing to tell hands back `()`.
+///
+/// A caller that lets go of the future ends the join where it stands, and
+/// nothing of it is left on the device: the Library takes its name, and the
+/// account its own, in one step with no wait in it.
+pub async fn join_library<R, P, F, G>(
     request: JoinLibraryRequest,
     enter_recovery_code: R,
     enter_passphrase: P,
@@ -99,7 +109,8 @@ pub async fn join_library<R, P, F>(
 where
     R: FnOnce() -> Result<Zeroizing<String>> + Send,
     P: FnOnce() -> Result<Passphrase> + Send,
-    F: FnOnce(&str) + Send,
+    F: FnOnce(&str) -> G + Send,
+    G: Send,
 {
     join_library_through(
         &Reach::this_device(),
@@ -115,7 +126,7 @@ where
 ///
 /// The whole flow, which is what lets a case stand in for the two things it
 /// reaches past this crate for and nothing else.
-pub(crate) async fn join_library_through<R, P, F>(
+pub(crate) async fn join_library_through<R, P, F, G>(
     reach: &Reach,
     request: JoinLibraryRequest,
     enter_recovery_code: R,
@@ -125,7 +136,8 @@ pub(crate) async fn join_library_through<R, P, F>(
 where
     R: FnOnce() -> Result<Zeroizing<String>> + Send,
     P: FnOnce() -> Result<Passphrase> + Send,
-    F: FnOnce(&str) + Send,
+    F: FnOnce(&str) -> G + Send,
+    G: Send,
 {
     // Validate what was typed outside the secret prompts first. In particular,
     // a malformed S3 prefix leaves both lines of a script's stdin unread, and
@@ -306,7 +318,7 @@ struct Built {
 
 /// Runs the steps, in the one order they work in.
 #[allow(clippy::too_many_arguments)]
-async fn build<P, F>(
+async fn build<P, F, G>(
     reach: &Reach,
     request: &JoinLibraryRequest,
     code: &RecoveryCode,
@@ -318,7 +330,8 @@ async fn build<P, F>(
 ) -> Result<Built>
 where
     P: FnOnce() -> Result<Passphrase> + Send,
-    F: FnOnce(&str) + Send,
+    F: FnOnce(&str) -> G + Send,
+    G: Send,
 {
     // The Master Key first, because the account-cache key envelope the Drive
     // step writes is sealed under a key derived from it (spec: SA-9). The epoch
@@ -412,7 +425,7 @@ where
 /// that cannot answer it is a grant that cannot do the Library's work either,
 /// and keeping it would only move the same failure to a place with less to say
 /// about it.
-async fn drive_folder<F>(
+async fn drive_folder<F, G>(
     reach: &Reach,
     request: &JoinLibraryRequest,
     staging: &mut Staging,
@@ -427,7 +440,8 @@ async fn drive_folder<F>(
     Option<Arc<dyn ObjectStore>>,
 )>
 where
-    F: FnOnce(&str) + Send,
+    F: FnOnce(&str) -> G + Send,
+    G: Send,
 {
     let JoinedProvider::Drive {
         folder_id,
@@ -464,6 +478,7 @@ where
                 None if accounts.count() == 0 => Choice::New(AccountName::default_name()),
                 None => return Err(authorization(Error::NoAccountReachesFolder)),
             };
+            let mut waited = None;
             let bound = account_grant::chosen(
                 &transport,
                 accounts,
@@ -471,10 +486,11 @@ where
                 passphrase,
                 &request.referencing_passphrase,
                 credentials,
-                open_url,
+                |url| waited = Some(open_url(url)),
             )
-            .await
-            .map_err(authorization)?;
+            .await;
+            drop(waited);
+            let bound = bound.map_err(authorization)?;
             (bound, None)
         }
     };

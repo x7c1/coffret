@@ -28,6 +28,9 @@ s3-store = { workspace = true }
 aws-config = { workspace = true }
 aws-sdk-s3 = { workspace = true }
 
+# The gateway's transport trait, for the `stub-drive` feature's stand-in alone.
+async-trait = { workspace = true, optional = true }
+
 # The four random bytes that separate two batches started in the same second
 # (spec: OC-2), and the thirty-two drawn for the key a server admits its
 # callers by (spec: LA-3). Neither is Library key material: what a device calls
@@ -56,6 +59,12 @@ zeroize = { workspace = true }
 # on from its `[dev-dependencies]`, which under resolver 2 never reaches a
 # normal build. It is the standard library alone, so it pulls nothing in.
 stub-bucket = []
+# The Google Drive `stub_drive` answers from, over what the loopback bucket
+# holds, and the device of one thread's own a case joins a Library onto, for
+# coffret-desktop-core's cases that join one through the Passphrase door. From
+# its `[dev-dependencies]` alone, for the reason `stub-bucket` is: no normal
+# build can reach a Drive that is not Google's.
+stub-drive = ["stub-bucket", "dep:async-trait"]
 # `Findings::assembled`, for coffret-cli's cases that say what a run's findings
 # print and exit with: a shell cannot assemble the use-case outcomes findings
 # are otherwise read off. Turned on from its `[dev-dependencies]` alone, for
@@ -103,8 +112,7 @@ coffret-usecase = { workspace = true, features = ["conformance", "assembled-repa
 # the one case that has to start from a layout this build refuses.
 rusqlite = { workspace = true }
 
-# Reading a consent URL the way a browser does, for the cases that stand a
-# person at one: the redirect it names and the state it carries.
+# Reading the form a token exchange posts, for the stub Drive that answers it.
 url = { workspace = true }
 
 # The state directory every case runs under, so nothing a case writes lands in

@@ -140,7 +140,7 @@ fn untyped() -> String {
 
 /// `clause` with its first letter in capitals and a full stop after it, unless
 /// it already ends in one.
-fn as_sentence(clause: &str) -> String {
+pub(crate) fn as_sentence(clause: &str) -> String {
     let mut chars = clause.chars();
     let mut sentence: String = match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),

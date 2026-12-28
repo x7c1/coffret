@@ -12,6 +12,8 @@ function setup(residency: Residency = { platform: 'linux', tray: true }) {
   const core = {
     openDoor: vi.fn((mode: DoorMode) => `http://127.0.0.1:9/#door=${mode}-${++tokens}`),
     served: vi.fn(() => served),
+    consentUrl: vi.fn((): string | null => null),
+    cancelJoin: vi.fn(),
   };
   const passphrase = {
     load: vi.fn((url: string) => {
@@ -42,6 +44,7 @@ function setup(residency: Residency = { platform: 'linux', tray: true }) {
       explorer = 'hidden';
     }),
     reloadExplorer: vi.fn(),
+    openConsentPage: vi.fn(),
     reportServerStopped: vi.fn(),
     quit: vi.fn(),
     warn: vi.fn(),
@@ -105,6 +108,46 @@ describe('LibraryOpened', () => {
     fixture.desktop.handle('LibraryOpened');
     expect(fixture.shell.openExplorer).toHaveBeenCalledOnce();
     expect(fixture.shell.warn).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a join', () => {
+  const CONSENT = 'https://accounts.google.com/o/oauth2/v2/auth?state=y';
+
+  it('has its consent page opened, each time the addon says one waits', () => {
+    fixture.core.consentUrl.mockReturnValue(CONSENT);
+    fixture.desktop.handle('ConsentWaiting');
+    fixture.desktop.handle('ConsentWaiting');
+    expect(fixture.shell.openConsentPage.mock.calls).toEqual([[CONSENT], [CONSENT]]);
+    expect(fixture.shell.warn).not.toHaveBeenCalled();
+  });
+
+  it('has nothing opened where the wait ended before the page was asked for', () => {
+    fixture.desktop.handle('ConsentWaiting');
+    expect(fixture.shell.openConsentPage).not.toHaveBeenCalled();
+  });
+
+  it('is given up as its window closes, before the app quits', () => {
+    fixture.desktop.passphraseClosing(closing());
+    expect(fixture.core.cancelJoin).toHaveBeenCalledOnce();
+    expect(fixture.core.cancelJoin.mock.invocationCallOrder[0]).toBeLessThan(
+      fixture.shell.quit.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('that cannot be given up is said, and the app quits all the same', () => {
+    fixture.core.cancelJoin.mockImplementation(() => {
+      throw new Error('no core');
+    });
+    fixture.desktop.passphraseClosing(closing());
+    expect(fixture.shell.warn).toHaveBeenCalledOnce();
+    expect(fixture.shell.quit).toHaveBeenCalledOnce();
+  });
+
+  it('is over once a Library is served: closing the window gives nothing up', () => {
+    fixture.desktop.handle('LibraryOpened');
+    fixture.desktop.passphraseClosing(closing());
+    expect(fixture.core.cancelJoin).not.toHaveBeenCalled();
   });
 });
 

@@ -15,6 +15,12 @@ body {
   padding: 16px 20px;
 }
 
+/* `!important`, because the rules below set a `display` on these elements, and
+   that would show the hidden ones too. */
+[hidden] {
+  display: none !important;
+}
+
 /* As tall as the window and no taller: the refusal's row takes what the
    controls leave, so a long refusal scrolls inside the window instead of
    pushing the form past its bottom edge. */
@@ -23,6 +29,34 @@ form {
   gap: 4px;
   height: 100%;
   grid-template-rows: repeat(5, auto) minmax(1.4em, 1fr);
+}
+
+#join {
+  grid-template-rows: repeat(19, auto) minmax(1.4em, 1fr);
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.15em;
+}
+
+#join p,
+#under-way p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+#join .hint {
+  margin-top: -4px;
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 select,
@@ -43,7 +77,8 @@ button {
 
 /* A word with no spaces in it (a path, a name) breaks where it must rather
    than running off the edge, and past four lines the refusal scrolls. */
-#refusal {
+#refusal,
+#join #join-refusal {
   margin: 4px 0 0;
   min-height: 1.4em;
   max-height: 5.6em;

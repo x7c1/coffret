@@ -101,16 +101,20 @@ function confined(partition: string, preload?: string): WebPreferences {
   };
 }
 
-/** The small window the Passphrase is typed into on `platform`, served by the door. */
+/**
+ * The small window the Passphrase is typed into on `platform`, served by the
+ * door: larger where `joins` says it is to hold the form that joins a Library,
+ * which asks for more than a Passphrase.
+ */
 export function passphraseWindowOptions(
   platform: NodeJS.Platform,
   look: WindowLook = INSTALLED,
+  joins = false,
 ): BrowserWindowConstructorOptions {
   return {
     ...shown(look),
     ...menuBar(platform),
-    width: 380,
-    height: 260,
+    ...(joins ? { width: 560, height: 730 } : { width: 380, height: 260 }),
     resizable: false,
     maximizable: false,
     fullscreenable: false,
