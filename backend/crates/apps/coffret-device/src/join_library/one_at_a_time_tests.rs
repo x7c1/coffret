@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::{join_library, JoinLibraryRequest, JoinedLibrary, JoinedProvider};
 use crate::error::{Error, JoinRefusal};
-use crate::library_dir::{join_lock_file, libraries_root, LibraryDir};
+use crate::library_dir::{libraries_root, staging_lock_file, LibraryDir};
 use crate::stored_master_key_file::StoredMasterKeyFile;
 use crate::stub_drive::{decline, grant, StubDevice, StubDrive, StubFolder};
 use crate::testing::{create_elsewhere, passphrase, CLIENT_ID, PASSPHRASE};
@@ -132,8 +132,11 @@ async fn what_an_interrupted_join_left_is_cleared_by_the_next() {
         .join("joining-search.partial");
     std::fs::create_dir_all(&left).expect("the state directory is writable");
     std::fs::write(left.join("left-behind"), b"half a Library").expect("a file is written");
-    std::fs::write(join_lock_file().expect("the state directory is set"), b"1")
-        .expect("a file is written");
+    std::fs::write(
+        staging_lock_file().expect("the state directory is set"),
+        b"1",
+    )
+    .expect("a file is written");
 
     let joined = join(&created, grant).await.expect("nobody holds the lock");
     assert!(!left.exists());
