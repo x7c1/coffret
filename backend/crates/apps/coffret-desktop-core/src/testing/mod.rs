@@ -74,6 +74,10 @@ pub(crate) async fn create(name: &str) -> CreatedLibrary {
         },
         referencing_passphrase: ReferencingPassphrase::unasked(),
     };
+    // Creating a Library holds the device's one staging lock, and refuses where
+    // another holds it; the cases share this device, so they take turns.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = TURN.lock().await;
     create_library(
         request,
         || Ok(Passphrase::from_bytes(PASSPHRASE.as_bytes().to_vec())),

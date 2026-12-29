@@ -18,8 +18,8 @@ use crate::library_dir::{isolated, LibraryDir};
 use crate::reach::Reach;
 use crate::stored_master_key_file::StoredMasterKeyFile;
 use crate::testing::{
-    consent, create_s3, local_fs, passphrase, request, state_dir, unopenable_catalog, DriveStub,
-    CLIENT_ID, CREATED_FOLDER_ID, PASSPHRASE, REGION,
+    consent, create_s3, local_fs, passphrase, request, shared_device_turn, state_dir,
+    unopenable_catalog, DriveStub, CLIENT_ID, CREATED_FOLDER_ID, PASSPHRASE, REGION,
 };
 use crate::{LibraryNameDefect, LibraryRef};
 
@@ -243,6 +243,7 @@ fn staged(device: &isolated::Device) -> Vec<String> {
 #[tokio::test]
 async fn a_bucket_that_does_not_answer_creates_nothing() {
     state_dir();
+    let _turn = shared_device_turn().await;
     let mut request = request("nowhere");
     request.provider = NewProvider::S3 {
         bucket: "absent-bucket".to_owned(),
@@ -515,6 +516,7 @@ async fn recovered(store: &dyn ObjectStore, name: &str) -> (Vec<String>, InMemor
 #[tokio::test]
 async fn a_created_library_holds_its_first_head() {
     state_dir();
+    let _turn = shared_device_turn().await;
     let store = Arc::new(InMemoryStore::new(16));
 
     create_library_through(
