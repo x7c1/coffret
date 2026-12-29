@@ -5,7 +5,7 @@ import { browseFolders, mapFolder, type Mapped } from '@coffret/api';
 import { BUTTON, Dialog, LINE, PRIMARY } from './Dialog';
 import {
   BROWSE,
-  browseTo,
+  browse,
   chooseLine,
   chooseTitle,
   descend,
@@ -29,7 +29,8 @@ import { COLOR } from './theme';
  * and *Use this folder*, which records the choice. Browse… opens the folders
  * of this device under the field, through the server (see
  * [`mapping`](./mapping)), starting at the path in the field or at the home
- * folder; going into one puts its path in the field. `Enter` in the field
+ * folder; going into one puts its path in the field. Pressed again on the folder
+ * already shown, it starts over at the home folder. `Enter` in the field
  * browses the path typed, so a path can be typed and then looked into as well
  * as used outright.
  *
@@ -55,11 +56,6 @@ export function ChooseFolder({
     }),
     [onChosen],
   );
-  const browse = () => {
-    const typed = picker.typed.trim();
-    void browseTo(typed === '' ? null : typed, asking);
-  };
-
   const parent = picker.browsed?.parent ?? null;
   return (
     <Dialog
@@ -87,7 +83,7 @@ export function ChooseFolder({
         style={{ display: 'flex', gap: 8 }}
         onSubmit={(event) => {
           event.preventDefault();
-          browse();
+          void browse(picker, asking);
         }}
       >
         <input
@@ -99,7 +95,7 @@ export function ChooseFolder({
           spellCheck={false}
           style={{ ...FIELD, flex: 1, minWidth: 0 }}
         />
-        <button type="button" disabled={picker.busy} onClick={browse} style={BUTTON}>
+        <button type="button" disabled={picker.busy} onClick={() => void browse(picker, asking)} style={BUTTON}>
           {BROWSE}
         </button>
       </form>

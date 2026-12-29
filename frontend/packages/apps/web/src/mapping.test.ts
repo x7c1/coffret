@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Refusal, type Browsed, type Listing, type Mapped } from '@coffret/api';
 
 import {
+  browse,
   browseTo,
   chosen,
   chooseLine,
@@ -81,6 +82,24 @@ it('goes into a folder and holds its path', async () => {
   expect(picking.browse).toHaveBeenLastCalledWith('/home/someone/scans');
   expect(picking.now().browsed?.path).toBe('/home/someone/scans');
   expect(picking.now().typed).toBe('/home/someone/scans');
+});
+
+// Browse… on the folder already listed starts over at the home folder, since
+// listing it again would look like a button that does nothing.
+it('starts over at the home folder when the folder listed is browsed again', async () => {
+  const picking = held(null);
+  await browse(picking.now(), picking.asking);
+  expect(picking.browse).toHaveBeenLastCalledWith(null);
+  await browseTo('/home/someone/books', picking.asking);
+
+  await browse(picking.now(), picking.asking);
+  expect(picking.browse).toHaveBeenLastCalledWith(null);
+  expect(picking.now().typed).toBe('/home/someone');
+
+  // A path typed over it is looked into as ever.
+  picking.asking.update((picker) => typedOver(picker, ' /mnt/scans '));
+  await browse(picking.now(), picking.asking);
+  expect(picking.browse).toHaveBeenLastCalledWith('/mnt/scans');
 });
 
 // Going up: the parent the answer named is listed, and at the root of the

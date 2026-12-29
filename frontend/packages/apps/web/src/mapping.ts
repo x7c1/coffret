@@ -187,6 +187,19 @@ export async function browseTo(path: string | null, asking: Asking): Promise<voi
   }
 }
 
+/**
+ * What *Browse…* does: lists the folder in the text field, or the home folder
+ * where the field is empty.
+ *
+ * Where the field holds the folder already listed, listing it again would
+ * change nothing on the screen. Somebody who presses it then is choosing again,
+ * so it starts over at the home folder.
+ */
+export function browse(picker: Picker, asking: Asking): Promise<void> {
+  const typed = chosen(picker);
+  return browseTo(typed === '' || typed === picker.browsed?.path ? null : typed, asking);
+}
+
 /** Goes into one of the folders listed. */
 export function descend(folder: BrowsedFolder, asking: Asking): Promise<void> {
   return browseTo(folder.path, asking);
