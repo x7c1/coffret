@@ -744,6 +744,7 @@ fn join_request(folder_id: &str, account: Option<&str>) -> JoinLibraryRequest {
             account: account.map(str::to_owned),
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 

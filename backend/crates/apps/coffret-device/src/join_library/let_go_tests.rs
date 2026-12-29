@@ -26,6 +26,7 @@ fn request() -> JoinLibraryRequest {
             account: None,
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 

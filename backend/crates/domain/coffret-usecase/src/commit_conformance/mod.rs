@@ -139,6 +139,8 @@ pub use pieces::{
 
 #[cfg(test)]
 mod piece_tests;
+#[cfg(test)]
+mod read_at_once_tests;
 
 mod progress;
 pub use progress::{

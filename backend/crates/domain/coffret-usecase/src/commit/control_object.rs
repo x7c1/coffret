@@ -10,6 +10,17 @@ use crate::error::Result;
 use crate::object_store::ObjectStore;
 use crate::retry::RetryPolicy;
 
+/// How many control objects a flow that wants many of them asks Storage for at
+/// once.
+///
+/// What such a read waits on is Storage answering, a second or so an object on
+/// Google Drive whatever the object weighs, so asking for one after another
+/// costs that once per object. Eight is well under the rate a provider limits a
+/// client at, and is what bounds the memory: this many objects are in flight or
+/// waiting for their turn at once, a few hundred kilobytes each as a writer cuts
+/// them (spec: FM-16).
+pub(super) const READ_AT_ONCE: usize = 8;
+
 /// Reads one control object back and opens it.
 ///
 /// The kind is read off the plaintext header first, and only then is a key

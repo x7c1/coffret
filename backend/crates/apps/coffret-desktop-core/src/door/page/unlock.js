@@ -20,9 +20,10 @@
 // joins one kept in Google Drive, which is found by its Recovery Code. `POST /join` is answered as
 // soon as the join has begun, and the page asks where it stands (`GET /join`)
 // until it ends: waiting for the consent, which the app opens in the system
-// browser, being joined, or refused in one sentence. Once the Library is open
-// the app hides this window. The page never learns the consent page's address:
-// it asks the app to open it again.
+// browser, being joined, reading the file list with how much of it was read, or
+// refused in one sentence. Once the Library is open the app hides this window.
+// The page never learns the consent page's address: it asks the app to open it
+// again.
 //
 // To open or unlock, the one call is `POST /submit`, to the origin this page came
 // from, with the token in `Authorization`. What comes back on a refusal is the
@@ -49,6 +50,9 @@ const joinRefusal = document.getElementById("join-refusal");
 
 const underWay = document.getElementById("under-way");
 const standing = document.getElementById("standing");
+const share = document.getElementById("share");
+const read = document.getElementById("read");
+const percent = document.getElementById("percent");
 const cancel = document.getElementById("cancel");
 const consent = document.getElementById("consent");
 const acknowledge = document.getElementById("acknowledge");
@@ -140,7 +144,7 @@ async function load() {
   if (mode === "join") {
     // One already under way is taken up where it stands; one that ended before
     // this window was loaded is over, and the form starts afresh.
-    if (["joining", "waiting", "notice", "opening"].includes(described.join.stage)) {
+    if (["joining", "waiting", "reading", "saving", "notice", "opening"].includes(described.join.stage)) {
       follow(described.join);
     } else {
       offerJoin("");
@@ -205,6 +209,8 @@ function follow(join) {
     joining: "Joining the Library…",
     waiting:
       "On the page opened in your browser, choose the Google account that holds the Library, and allow access. Joining then goes on by itself.",
+    reading: "Reading the Library's file list…",
+    saving: "Saving the file list on this device…",
     notice: join.message,
     opening: "Opening the Library…",
   }[join.stage];
@@ -217,10 +223,24 @@ function follow(join) {
   if (standing.textContent !== says) {
     standing.textContent = says;
   }
+  showShare(join);
   consent.hidden = join.stage !== "waiting";
   acknowledge.hidden = join.stage !== "notice";
-  cancel.hidden = join.stage !== "joining" && join.stage !== "waiting";
+  cancel.hidden = !["joining", "waiting", "reading", "saving"].includes(join.stage);
   setTimeout(ask, ASK_AGAIN_MS);
+}
+
+// The bar under where the join stands: how much of the file list was read, or
+// that it goes on where nobody can say how much there is.
+function showShare(join) {
+  share.hidden = join.stage !== "reading" && join.stage !== "saving";
+  if (join.stage === "reading" && join.percent != null) {
+    read.value = join.percent;
+    percent.textContent = `${join.percent}%`;
+  } else {
+    read.removeAttribute("value");
+    percent.textContent = "";
+  }
 }
 
 // What a join that is no longer under way leaves the window at.

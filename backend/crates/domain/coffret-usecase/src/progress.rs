@@ -22,9 +22,9 @@
 /// is a stretch of time a person waiting could otherwise mistake for a run that
 /// has stopped.
 ///
-/// The first three of them cannot say how much work they hold — what the
-/// catch-up has to replay is known only as it is read, and the scan is the very
-/// thing that counts the files — which is why a [`Step`] may carry no total.
+/// The first three of them cannot say how much work they hold, or not from their
+/// start — what the catch-up has to read is known only once the newest Snapshot's
+/// manifest is, and the scan is the very thing that counts the files — which is why a [`Step`] may carry no total.
 /// They are reported all the same, because a phase that cannot count what it
 /// will do is exactly the phase that goes quiet for minutes. So is
 /// [`RemovingCopies`](Self::RemovingCopies), which learns which of the deleted
@@ -34,7 +34,11 @@ pub enum Phase {
     /// Bringing this device's catalog up to the Library's head (spec: CK-9).
     ///
     /// Every flow here begins with it, and on a device that has just joined it
-    /// replays the whole Journal before anything else happens.
+    /// reads the whole catalog before anything else happens. A flow that goes on
+    /// to other phases says only that it has begun. A catch-up run on its own
+    /// ([`catch_up_catalog`](crate::catch_up::catch_up_catalog)) counts the
+    /// control objects it reads, from where it knows how many there are; with
+    /// the last of them the count is complete, and the catalog takes them in.
     CatchingUp,
     /// Settling the pending rows an interrupted run left behind
     /// (spec: OC-2, OC-3, OC-7).
@@ -107,8 +111,8 @@ pub enum Phase {
 /// equal to `total` when the phase is over.
 ///
 /// `total` is absent where the phase cannot say how much work it holds — a
-/// catch-up learns what it has to replay by replaying it, and a scan is the
-/// thing that counts the files. Such a phase says once that it has begun and
+/// catch-up learns what it has to read on the way, and a scan is the thing that
+/// counts the files. Such a phase says once that it has begun and
 /// nothing after that, which is all a caller can render: the phase's name,
 /// without numbers. It is not the same state as a phase with nothing to do,
 /// and the two must not be shown alike — see [`Step::begun`].

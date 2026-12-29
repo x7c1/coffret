@@ -658,8 +658,9 @@ Concept background: [Library](../../concepts/library/),
     Whether the Recovery Code is one (KD-11) is the join's own first question,
     asked before a consent is.
   - A submission that is taken is answered at once, and the window asks where
-    the join stands: being joined, waiting for the consent, having something to
-    tell the person before the Library is opened, opening it, ended, or refused.
+    the join stands: being joined, waiting for the consent, reading the Library's
+    catalog and how much of it was read in percent, putting it on the device,
+    having something to tell the person before the Library is opened, opening it, ended, or refused.
     A refusal is one sentence that names no path and no folder and repeats
     nothing that was entered. That no Library of the account opens with the
     Recovery Code, that the account shows the client no Library at all, and that a

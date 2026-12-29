@@ -70,7 +70,7 @@ fn a_join_ends_with_the_library_open() {
         .collect();
     assert_eq!(
         stages,
-        ["joining", "waiting", "joining", "opening", "ended"]
+        ["joining", "waiting", "joining", "reading", "saving", "opening", "ended"]
     );
     assert!(
         logs.text().contains(r#""target":"google_drive_store"#),

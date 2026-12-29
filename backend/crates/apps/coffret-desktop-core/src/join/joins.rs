@@ -159,7 +159,10 @@ impl Joins {
 
 impl State {
     fn move_to(&mut self, stage: JoinStage) {
-        tracing::info!(kind = "join_stage", stage = stage.word(), "a join moved on");
+        // Once a stage, however often what it says of itself changes.
+        if stage.word() != self.stage.word() {
+            tracing::info!(kind = "join_stage", stage = stage.word(), "a join moved on");
+        }
         self.stage = stage;
     }
 }

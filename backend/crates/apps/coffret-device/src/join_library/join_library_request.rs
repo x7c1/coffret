@@ -11,6 +11,8 @@ pub struct JoinLibraryRequest {
     /// Who is asked for the Passphrase of a Library already referencing an
     /// account, where the new Library's own opens none of them (spec: SA-9).
     pub referencing_passphrase: crate::ReferencingPassphrase,
+    /// Who is told how far the join has got in reading the Library's catalog.
+    pub progress: super::JoinProgress,
 }
 
 /// Where a Library this device is joining already is.

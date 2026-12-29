@@ -276,7 +276,7 @@ mod folder_paths;
 
 mod join_library;
 pub use join_library::{
-    join_library, FoundOnStorage, JoinLibraryRequest, JoinedLibrary, JoinedProvider,
+    join_library, FoundOnStorage, JoinLibraryRequest, JoinProgress, JoinedLibrary, JoinedProvider,
 };
 
 mod kept_parcels;

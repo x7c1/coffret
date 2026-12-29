@@ -52,6 +52,24 @@ h1 {
   opacity: 0.85;
 }
 
+#share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+#read {
+  flex: 1;
+}
+
+/* As wide as "100%", so that the bar keeps its length as the digits grow. */
+#percent {
+  min-width: 3em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

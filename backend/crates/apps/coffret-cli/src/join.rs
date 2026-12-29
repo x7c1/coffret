@@ -2,7 +2,7 @@
 
 use clap::{ArgGroup, Args};
 use coffret_device::{
-    join_library, FoundOnStorage, JoinLibraryRequest, JoinedLibrary, JoinedProvider,
+    join_library, FoundOnStorage, JoinLibraryRequest, JoinProgress, JoinedLibrary, JoinedProvider,
 };
 
 use crate::answer::{Answer, Joined, Ran};
@@ -112,6 +112,7 @@ pub async fn run(args: JoinArgs) -> anyhow::Result<Ran> {
         JoinLibraryRequest {
             provider,
             referencing_passphrase: passphrase::referencing(args.passphrase_stdin),
+            progress: JoinProgress::unwatched(),
         },
         recovery_code::entering(args.recovery_code_stdin),
         passphrase::choosing(args.passphrase_stdin),
