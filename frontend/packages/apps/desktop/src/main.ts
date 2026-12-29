@@ -3,8 +3,9 @@
 // The server runs inside this process, through the Node-API addon
 // (coffret-napi). The app has two windows. The Passphrase window is served
 // by the addon's door, and is where a Library is chosen and its Passphrase
-// typed: the page submits to the door it came from, so the Passphrase never
-// passes through this process's JavaScript. The explorer's window is served
+// typed — or, on a device that holds none, where one kept in Google Drive is
+// joined: the page submits to the door it came from, so neither the Passphrase
+// nor a Recovery Code passes through this process's JavaScript. The explorer's window is served
 // by the explorer host the addon runs in front of the server, and is admitted
 // by a one-time launch ticket in the fragment of the URL it is loaded from.
 //
@@ -54,6 +55,7 @@ import { identityFor, type Identity } from './identity.js';
 import { loadAfresh } from './load.js';
 import { menuTemplate } from './menu.js';
 import {
+  consentPageOpener,
   denyEveryWindow,
   explorerLaunchUrl,
   explorerOrigin,
@@ -127,6 +129,20 @@ function retire(addon: Addon): void {
   }
 }
 
+/**
+ * Whether the Passphrase window is to hold the form that joins a Library. The
+ * door decides what the window shows, and says so where the Libraries cannot
+ * be listed; this only sizes the window for it.
+ */
+function holdsNoLibrary(addon: Addon): boolean {
+  try {
+    return addon.libraries().length === 0;
+  } catch (error) {
+    warn(`the Libraries on this device could not be listed: ${message(error)}`);
+    return false;
+  }
+}
+
 /** Where the app is between the windows, once it has started. */
 let desktop: Desktop | null = null;
 
@@ -169,7 +185,9 @@ function assemble(
     title: identity.title,
     ...(identity.windowIcon === null ? {} : { icon: join(ASSETS, identity.windowIcon) }),
   };
-  const passphraseWindow = new BrowserWindow(passphraseWindowOptions(process.platform, look));
+  const passphraseWindow = new BrowserWindow(
+    passphraseWindowOptions(process.platform, look, holdsNoLibrary(addon)),
+  );
   keepTitle(passphraseWindow);
   // The door's origin, fixed for the run, once its first URL is known.
   let doorOrigin: string | null = null;
@@ -311,6 +329,7 @@ function assemble(
     reloadExplorer() {
       reloadExplorer();
     },
+    openConsentPage: consentPageOpener((url) => shell.openExternal(url), warn),
     reportServerStopped() {
       dialog.showErrorBox(
         "The Library's server stopped",

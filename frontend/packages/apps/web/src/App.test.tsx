@@ -349,9 +349,7 @@ describe('starting a Library from the explorer', () => {
 
     await waitFor(() => expect(tree().getByTitle('comics').textContent).toContain('not in Library'));
     expect(tree().getByTitle('albums').textContent).not.toContain('not in Library');
-    // The root is not mapped, and a root of folders keeps the banner back; no
-    // path can be prepared right under it.
-    expect(screen.queryByText('Choose a folder…')).toBeNull();
+    // The root is not mapped, so no path can be prepared right under it.
     expect(tree().queryByRole('button', { name: 'New folder…' })).toBeNull();
     await newFolder('comics', 'Series');
     expect(await tree().findByTitle('Series')).toBeTruthy();

@@ -327,6 +327,7 @@ async fn no_event_carries_the_library_name() {
                 path_style: true,
             },
             referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+            progress: crate::JoinProgress::unwatched(),
         },
         || Ok(Zeroizing::new(created.recovery_code.to_grouped_string())),
         passphrase,

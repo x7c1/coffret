@@ -36,33 +36,15 @@
 
 use std::sync::Arc;
 
-use coffret_logging::redact::PrivateValues;
 use coffret_model::ControlObjectName;
-use coffret_usecase::Missing;
 
-use crate::answer_ceiling::MAX_LISTING_PAGE_LEN;
-use crate::api::{
-    authorization, name_prefixes_query, DriveApi, Endpoints, FailedResponse, FileList,
-};
+use crate::api::{listing_page, name_prefixes_query, DriveApi, Endpoints};
 use crate::error::{AppFolderDefect, Error, Result};
-use crate::http::{HttpRequest, HttpTransport, Method};
+use crate::http::HttpTransport;
 use crate::oauth::AccessTokens;
 
 /// What the call is recorded and reported as.
 const OPERATION: &str = "check_any_head_or_snapshot";
-
-/// How many files one page of this listing asks for.
-///
-/// The whole page Drive gives, which is the page the port's own listing asks
-/// for (`DriveSettings` defaults to it). Not for the sake of the answer — one
-/// head or Snapshot is enough — but for the sake of the pages that come before
-/// it: Drive cuts a page and then applies the query to what it cut, so a page
-/// of one can come back empty once for every file in the folder it had to look
-/// past. A Library's app folder holds a Container for every file it has ever
-/// packed, so a page of one would spend a round trip on each of them on the way
-/// to a head or a Snapshot — which is the bound below being reached by a folder
-/// for being large rather than by a provider for saying nothing.
-const PAGE_SIZE: u32 = 1000;
 
 /// How many pages this question may take before the folder is called
 /// unanswerable.
@@ -73,7 +55,7 @@ const PAGE_SIZE: u32 = 1000;
 /// grow. This one asks whether any head or Snapshot is in one folder, and the
 /// first one on a page ends it — so every page counted here is one with
 /// neither on it, put in front of the answer by Drive filtering a page after it
-/// had cut it. Each of them is a whole [`PAGE_SIZE`] page with nothing of the
+/// had cut it. Each of them is a whole page ([`listing_page`]) with nothing of the
 /// kind left on it, so a thousand is already far past what the contents of a
 /// folder explain, and it is also a thousand round trips: beyond it, waiting
 /// longer is waiting on something that is not making progress.
@@ -120,57 +102,16 @@ pub async fn check_any_head_or_snapshot(
             ControlObjectName::INDEX_SNAPSHOT_NAME_PREFIX,
         ],
     );
-    let page_size = PAGE_SIZE.to_string();
     let mut page: Option<String> = None;
     let mut pages: usize = 0;
     loop {
-        // The identifier and the name, beside the continuation: the name is
-        // what says whether a file on the page is a head or a Snapshot, and
-        // the token is what says whether a page without one is the end.
-        let url = {
-            let mut pairs = url::form_urlencoded::Serializer::new(String::new());
-            pairs.extend_pairs([
-                ("q", query.as_str()),
-                ("fields", "nextPageToken,files(id,name)"),
-                ("pageSize", page_size.as_str()),
-            ]);
-            if let Some(token) = &page {
-                pairs.append_pair("pageToken", token);
-            }
-            format!("{}?{}", api.endpoints().files(), pairs.finish())
-        };
-
-        let response = api
-            .send(|token| {
-                let (header, value) = authorization(token);
-                HttpRequest::new(Method::Get, &url)
-                    .with_header(header, value)
-                    // A page of a listing rather than one of the documents the
-                    // ordinary ceiling is for, and held against the same number
-                    // the port's own listing is.
-                    .within(MAX_LISTING_PAGE_LEN)
-            })
+        // Nothing private in the query: the folder is the Library's own app
+        // folder and the prefixes are control objects', which the format
+        // composes. The folder somebody chose is the app folder's parent, which
+        // this call never names.
+        let listing = listing_page(&api, OPERATION, &query, page.as_deref())
             .await
-            .map_err(|cause| unreadable(AppFolderDefect::Call(cause)))?;
-
-        if !response.is_success() {
-            // Nothing private here: the folder is the Library's own app folder
-            // and the prefixes are control objects', which the format composes —
-            // EL-5 leaves both as permitted evidence. The folder somebody chose
-            // is the app folder's parent, which this call never names.
-            let cause = FailedResponse::read(response, OPERATION, &PrivateValues::none())
-                .await
-                .into_error(Missing::Listing);
-            return Err(unreadable(AppFolderDefect::Call(cause)));
-        }
-
-        let body = response
-            .into_body()
-            .into_bytes_within(MAX_LISTING_PAGE_LEN)
-            .await
-            .map_err(|cause| unreadable(AppFolderDefect::Call(cause)))?;
-        let listing: FileList = serde_json::from_slice(&body)
-            .map_err(|cause| unreadable(AppFolderDefect::Answer(cause)))?;
+            .map_err(unreadable)?;
 
         let found = listing
             .files
@@ -208,7 +149,10 @@ mod tests {
     use async_trait::async_trait;
     use coffret_model::Generation;
 
-    use crate::http::{HttpResponse, StubAnswer, StubTransport, TransportError};
+    use crate::api::PAGE_SIZE;
+    use crate::http::{
+        HttpRequest, HttpResponse, Method, StubAnswer, StubTransport, TransportError,
+    };
     use crate::test_support::CountingTokens;
 
     /// The name of the head at `generation`, as the format spells it.

@@ -14,6 +14,48 @@
       <button id="open" type="submit">Open</button>
       <p id="refusal" role="alert"></p>
     </form>
+    <form id="join" hidden>
+      <h1>Join a Library in Google Drive</h1>
+      <label for="client-id">OAuth client ID</label>
+      <p id="client-id-hint" class="hint">From the Library's Google Cloud project</p>
+      <input
+        id="client-id"
+        type="text"
+        placeholder="….apps.googleusercontent.com"
+        aria-describedby="client-id-hint"
+        autocomplete="off"
+        spellcheck="false"
+        required
+      />
+      <label for="client-secret">OAuth client secret</label>
+      <input id="client-secret" type="password" autocomplete="off" required />
+      <label for="recovery-code">Recovery Code</label>
+      <input
+        id="recovery-code"
+        type="password"
+        placeholder="coffret1…"
+        autocomplete="off"
+        required
+      />
+      <label for="chosen">New Passphrase for this device</label>
+      <input id="chosen" type="password" autocomplete="off" required />
+      <label for="chosen-again">Repeat the Passphrase</label>
+      <input id="chosen-again" type="password" autocomplete="off" required />
+      <button id="begin" type="submit">Join</button>
+      <p id="join-refusal" role="alert"></p>
+    </form>
+    <section id="under-way" hidden>
+      <p id="standing" role="status"></p>
+      <div id="share">
+        <progress id="read" max="100" aria-labelledby="standing"></progress>
+        <span id="percent"></span>
+      </div>
+      <div class="actions">
+        <button id="cancel" type="button">Cancel</button>
+        <button id="consent" type="button">Open the page again</button>
+        <button id="acknowledge" type="button">Open the Library</button>
+      </div>
+    </section>
     <script src="unlock.js"></script>
   </body>
 </html>

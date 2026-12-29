@@ -1,28 +1,26 @@
-use std::sync::Arc;
-
 use coffret_format::{RecoveryCode, StoredMasterKey};
-use coffret_model::{lowercase_hex, LibraryId, MasterKey, Passphrase};
-use coffret_usecase::{LibraryKeys, ObjectStore};
-use google_drive_store::{
-    check_any_head_or_snapshot, read_app_folder_name, DriveSettings, GoogleDrive,
-};
+use coffret_model::{lowercase_hex, LibraryId, Passphrase};
+use coffret_usecase::LibraryKeys;
 use tracing::info;
 use zeroize::Zeroizing;
 
+use super::drive_library::drive_library;
+use super::join_lock::JoinLock;
+use super::library_of_place::library_of_prefix;
+use super::located::Located;
 use super::name_from_catalog::{name_from_catalog, ReadFromCatalog};
+use super::s3_library::{resolved_provider, s3_library};
 use super::{FoundOnStorage, JoinLibraryRequest, JoinedLibrary, JoinedProvider};
-use crate::account_envelope::AccountEnvelope;
-use crate::account_grant::{self, Bound};
 use crate::account_name::AccountName;
 use crate::accounts::{Accounts, Choice, NewAccount};
 use crate::device_settings::{DeviceSettings, ProviderSettings};
 use crate::error::{CreationStep, Error, JoinedPlace, MismatchedLibrary, Result};
 use crate::findings::Findings;
 use crate::library_dir::LibraryDir;
+use crate::library_files;
 use crate::reach::Reach;
 use crate::staging::{Flow, Staging};
 use crate::stored_master_key_file::StoredMasterKeyFile;
-use crate::{drive, library_files, s3};
 
 /// What this call is recorded as.
 pub(super) const OPERATION: &str = "join_library";
@@ -61,16 +59,24 @@ pub(super) const OPERATION: &str = "join_library";
 /// S3 before either secret is asked for, since the prefix names the ID, and on
 /// Drive once the folder's name has said which Library it is.
 ///
-/// Where the Library lives is stated rather than searched for, and what is
-/// checked is that the place given is one a Library's app folder could be: the
-/// Library ID is read back out of its name, and somewhere whose name is not
-/// `coffret-<library id>` is refused rather than recorded (spec: FM-18).
+/// On Drive the Library is found from the Recovery Code where no folder is
+/// given: every `coffret-<library id>` folder the account shows is a candidate,
+/// and the one whose Keyring opens under the code's Master Key is the Library
+/// (spec: FM-18, RV-3). A Library kept in S3 is always at the place given.
 ///
-/// That much is a refusal because the name carries the identity. Whether the
-/// place holds a Library is a second question and a softer one, and it is put
-/// to both providers: the flow asks Storage whether any head or Index Snapshot
-/// is there — under the prefix on S3, in the app folder on Drive — and says
-/// what it found in [`JoinedLibrary::found`]. Any of them rather than one named
+/// Where a place is given it is the only one looked at, and what is checked is
+/// that it is one a Library's app folder could be: the Library ID is read back
+/// out of its name, and somewhere whose name is not `coffret-<library id>` is
+/// refused rather than recorded (spec: FM-18). So is one whose Keyring is there
+/// and does not open under the code; one whose Keyring could not be read is not
+/// refused for that, since it says nothing against the code (spec: KL-15), and
+/// [`JoinedLibrary::code_opened`] says that the code was not established.
+///
+/// That much is a refusal because the name and the Keyring say which Library it
+/// is. Whether the place holds a Library is a second question and a softer one,
+/// and it is put to both providers: the flow asks Storage whether any head or
+/// Index Snapshot is there — under the prefix on S3, in the app folder on Drive
+/// — and says what it found in [`JoinedLibrary::found`]. Any of them rather than one named
 /// object, because which of them survive depends on what has been pruned (see
 /// [`FoundOnStorage`]). A place holding nothing is not refused: a Library an
 /// earlier build created and nobody synced holds nothing either — one created
@@ -90,7 +96,21 @@ pub(super) const OPERATION: &str = "join_library";
 /// outside what this call can take up. The Recovery Code carries no Library ID
 /// (spec: KD-11), and nothing else here is told one, so the folder's name is
 /// the only place it can be read from.
-pub async fn join_library<R, P, F>(
+///
+/// `open_url` is handed the consent page's URL where a consent is needed, and
+/// what it hands back is held for exactly as long as the consent is waited for:
+/// it is dropped once the wait is over, however it ended, so a caller showing
+/// somebody where the join stands can tell the wait from the work after it. A
+/// caller with nothing to tell hands back `()`.
+///
+/// One join runs on a device at a time, whatever each was given: another started
+/// meanwhile is refused with [`Error::AnotherJoinRunning`], before either secret
+/// is asked for.
+///
+/// A caller that lets go of the future ends the join where it stands, and
+/// nothing of it is left on the device: the Library takes its name, and the
+/// account its own, in one step with no wait in it.
+pub async fn join_library<R, P, F, G>(
     request: JoinLibraryRequest,
     enter_recovery_code: R,
     enter_passphrase: P,
@@ -99,7 +119,8 @@ pub async fn join_library<R, P, F>(
 where
     R: FnOnce() -> Result<Zeroizing<String>> + Send,
     P: FnOnce() -> Result<Passphrase> + Send,
-    F: FnOnce(&str) + Send,
+    F: FnOnce(&str) -> G + Send,
+    G: Send,
 {
     join_library_through(
         &Reach::this_device(),
@@ -115,7 +136,7 @@ where
 ///
 /// The whole flow, which is what lets a case stand in for the two things it
 /// reaches past this crate for and nothing else.
-pub(crate) async fn join_library_through<R, P, F>(
+pub(crate) async fn join_library_through<R, P, F, G>(
     reach: &Reach,
     request: JoinLibraryRequest,
     enter_recovery_code: R,
@@ -125,12 +146,17 @@ pub(crate) async fn join_library_through<R, P, F>(
 where
     R: FnOnce() -> Result<Zeroizing<String>> + Send,
     P: FnOnce() -> Result<Passphrase> + Send,
-    F: FnOnce(&str) + Send,
+    F: FnOnce(&str) -> G + Send,
+    G: Send,
 {
     // Validate what was typed outside the secret prompts first. In particular,
     // a malformed S3 prefix leaves both lines of a script's stdin unread, and
     // so does a Library already here.
-    let dir = match validate_provider(&request.provider)? {
+    let named = validate_provider(&request.provider)?;
+    // Before anything another join may be building is looked at, and declared
+    // before the staging, so that it is let go of after it however this ends.
+    let _one_at_a_time = JoinLock::take()?;
+    let dir = match named {
         Some(library_id) => Staging::vacant(library_id)?.called(location(&request.provider)),
         None => joining_folder(&request.provider)?,
     };
@@ -160,9 +186,10 @@ where
         Ok(Built {
             settings,
             found,
+            code_opened,
             new_account,
             findings,
-        }) => publish(staging, settings, found, new_account, findings),
+        }) => publish(staging, settings, found, code_opened, new_account, findings),
         Err(failure) => {
             staging.discard();
             Err(failure)
@@ -175,8 +202,8 @@ where
 ///
 /// A name that is no account name, and an account the device holds consented
 /// to through another client than the one named, are refusals that need no key.
-/// Without a name the answer waits for the Master Key: which account holds the
-/// folder is asked of each one's Drive, and reaching an account's grant takes
+/// Without a name the answer waits for the Master Key: which account has the
+/// Library is asked of each one's Drive, and reaching an account's grant takes
 /// unlocking a Library that references it.
 fn account_of(request: &JoinLibraryRequest) -> Result<Option<(Accounts, Option<Choice>)>> {
     let JoinedProvider::Drive {
@@ -215,11 +242,18 @@ fn validate_provider(provider: &JoinedProvider) -> Result<Option<LibraryId>> {
 }
 
 /// The place a join was given, as what is said about the join calls the
-/// Library until its name is known: the S3 prefix, or the Drive folder's id.
+/// Library until its name is known: the S3 prefix, the Drive folder's id, or
+/// Google Drive where the Library is to be found there.
 fn location(provider: &JoinedProvider) -> String {
     match provider {
         JoinedProvider::S3 { prefix, .. } => prefix.clone(),
-        JoinedProvider::Drive { folder_id, .. } => folder_id.clone(),
+        JoinedProvider::Drive {
+            folder_id: Some(folder_id),
+            ..
+        } => folder_id.clone(),
+        JoinedProvider::Drive {
+            folder_id: None, ..
+        } => JoinedPlace::GoogleDrive.to_string(),
     }
 }
 
@@ -231,9 +265,15 @@ fn place(provider: &JoinedProvider) -> JoinedPlace {
             bucket: bucket.clone(),
             prefix: prefix.clone(),
         },
-        JoinedProvider::Drive { folder_id, .. } => JoinedPlace::DriveFolder {
+        JoinedProvider::Drive {
+            folder_id: Some(folder_id),
+            ..
+        } => JoinedPlace::DriveFolder {
             folder_id: folder_id.clone(),
         },
+        JoinedProvider::Drive {
+            folder_id: None, ..
+        } => JoinedPlace::GoogleDrive,
     }
 }
 
@@ -243,62 +283,27 @@ fn place(provider: &JoinedProvider) -> JoinedPlace {
 ///
 /// Spelled in hex, because the id is whatever was typed and has to be one path
 /// component whatever it holds; a second join of the same folder discards what
-/// an interrupted first one left there, as a creation does.
+/// an interrupted first one left there, as a creation does. A join that is to
+/// find the Library has no id to be named after, and is built under a word no
+/// hex spells, so that it and a join given a folder never share a directory.
 fn joining_folder(provider: &JoinedProvider) -> Result<LibraryDir> {
-    let folder = location(provider);
-    let spelled: String = folder
-        .bytes()
-        .map(|byte| lowercase_hex::encode(&[byte]))
-        .collect();
-    Ok(LibraryDir::beside(&format!("joining-{spelled}"))?.called(folder))
-}
-
-/// Where the Library turns out to be, for a provider whose answer is knowable
-/// before a grant exists, and what that place turned out to hold.
-///
-/// S3, and only S3: the prefix that was typed says which Library it is, and two
-/// questions go to Storage — whether the bucket is there at all, and whether the
-/// prefix holds any head or Index Snapshot of the Library. Drive is
-/// asked the second of those too, but only in [`drive_folder`]: every call to
-/// Drive needs a grant, and asking for one is a browser and a person.
-///
-/// Both questions are asked here, before either secret is read, because neither
-/// needs one: nobody should type a Passphrase to be told their bucket does not
-/// answer.
-async fn resolved_provider(
-    provider: &JoinedProvider,
-) -> Result<Option<(ProviderSettings, FoundOnStorage)>> {
-    let JoinedProvider::S3 {
-        bucket,
-        prefix,
-        endpoint,
-        region,
-        path_style,
-    } = provider
-    else {
-        return Ok(None);
+    let spelled = match provider {
+        JoinedProvider::Drive {
+            folder_id: None, ..
+        } => "search".to_owned(),
+        _ => location(provider)
+            .bytes()
+            .map(|byte| lowercase_hex::encode(&[byte]))
+            .collect(),
     };
-
-    let client = s3::client(endpoint.as_deref(), region.as_deref(), *path_style).await;
-    s3::check_bucket(&client, bucket).await?;
-    let found = s3::check_any_head_or_snapshot(&client, bucket, prefix).await?;
-
-    Ok(Some((
-        ProviderSettings::S3 {
-            bucket: bucket.clone(),
-            prefix: prefix.clone(),
-            endpoint: endpoint.clone(),
-            region: region.clone(),
-            path_style: *path_style,
-        },
-        FoundOnStorage::of(found),
-    )))
+    Ok(LibraryDir::beside(&format!("joining-{spelled}"))?.called(location(provider)))
 }
 
 /// What the steps of a join leave to be published.
 struct Built {
     settings: DeviceSettings,
     found: FoundOnStorage,
+    code_opened: bool,
     new_account: Option<NewAccount>,
     /// What the catch-up the join ends with found (spec: KL-15).
     findings: Findings,
@@ -306,7 +311,7 @@ struct Built {
 
 /// Runs the steps, in the one order they work in.
 #[allow(clippy::too_many_arguments)]
-async fn build<P, F>(
+async fn build<P, F, G>(
     reach: &Reach,
     request: &JoinLibraryRequest,
     code: &RecoveryCode,
@@ -318,7 +323,8 @@ async fn build<P, F>(
 ) -> Result<Built>
 where
     P: FnOnce() -> Result<Passphrase> + Send,
-    F: FnOnce(&str) + Send,
+    F: FnOnce(&str) -> G + Send,
+    G: Send,
 {
     // The Master Key first, because the account-cache key envelope the Drive
     // step writes is sealed under a key derived from it (spec: SA-9). The epoch
@@ -331,23 +337,22 @@ where
         StoredMasterKey::create(&passphrase, master_key, code.epoch()).map_err(key_material)?;
     StoredMasterKeyFile::write(staging.staged(), &stored).map_err(key_step)?;
 
-    let (library_id, provider, found, new_account, store) = match (resolved, account) {
-        (Some((provider, found)), _) => {
-            let store = s3_store(&provider).await;
-            (
-                library_of_resolved(&provider)?,
-                provider,
-                found,
-                None,
-                store,
-            )
-        }
+    let keys = LibraryKeys::derive(master_key, code.epoch());
+    let Located {
+        library_id,
+        provider,
+        found,
+        code_opened,
+        new_account,
+        store,
+    } = match (resolved, account) {
+        (Some((provider, found)), _) => s3_library(reach, provider, found, &keys, staging).await?,
         (None, Some((accounts, choice))) => {
-            drive_folder(
+            drive_library(
                 reach,
                 request,
                 staging,
-                master_key,
+                (master_key, &keys),
                 (&accounts, choice, &passphrase),
                 open_url,
             )
@@ -358,16 +363,8 @@ where
 
     let settings = DeviceSettings::new(library_id, provider);
     library_files::write(staging, &settings, reach)?;
-    let ReadFromCatalog { name, findings } = match store {
-        Some(store) => {
-            let keys = LibraryKeys::derive(master_key, code.epoch());
-            name_from_catalog(reach.library_store(store), staging, &keys).await?
-        }
-        None => ReadFromCatalog {
-            name: None,
-            findings: Findings::default(),
-        },
-    };
+    let ReadFromCatalog { name, findings } =
+        name_from_catalog(store, staging, &keys, &request.progress).await?;
     let settings = match name {
         Some(name) => {
             let settings = settings.named(Some(name.into_string()));
@@ -381,237 +378,10 @@ where
     Ok(Built {
         settings,
         found,
+        code_opened,
         new_account,
         findings,
     })
-}
-
-/// Reaches a grant that sees the folder that was named, reads which Library the
-/// folder holds, and asks that folder whether anything of the Library is in it.
-///
-/// The grant is an account's (spec: SA-8). Without a name, each account the
-/// device holds is tried and the one whose Drive lists the folder is taken, so
-/// a second Library of an account costs no second consent; the person is asked
-/// for one only when no account does, and the new account is called
-/// [`AccountName::DEFAULT`] on a device that held none. On a device that held
-/// some, it needs a name, and the join stops to ask for one rather than choose.
-///
-/// Two questions of one grant, in that order and never merged: the name decides
-/// whether this folder is the Library's at all (spec: FM-18) and a folder that
-/// is not is refused, while what the contents turn out to be decides nothing and
-/// is reported. The second is what the S3 half of this flow asks its prefix, and
-/// asking it here too is what makes `join` one command rather than two that
-/// answer differently depending on where the Library happens to live.
-///
-/// Not getting an answer at all is the other thing, and it ends the join: the
-/// error goes through the staging, which is then discarded — and a new account
-/// consented to for it goes with it, so the next attempt is another browser
-/// consent. That is not a harsh reading of a soft question. The answer is soft
-/// because either value is a Library somebody can go on using; the call is not,
-/// because it is the same `files.list` the very next `fetch` makes, so a grant
-/// that cannot answer it is a grant that cannot do the Library's work either,
-/// and keeping it would only move the same failure to a place with less to say
-/// about it.
-async fn drive_folder<F>(
-    reach: &Reach,
-    request: &JoinLibraryRequest,
-    staging: &mut Staging,
-    master_key: &MasterKey,
-    (accounts, choice, passphrase): (&Accounts, Option<Choice>, &Passphrase),
-    open_url: F,
-) -> Result<(
-    LibraryId,
-    ProviderSettings,
-    FoundOnStorage,
-    Option<NewAccount>,
-    Option<Arc<dyn ObjectStore>>,
-)>
-where
-    F: FnOnce(&str) + Send,
-{
-    let JoinedProvider::Drive {
-        folder_id,
-        client_id,
-        client_secret,
-        ..
-    } = &request.provider
-    else {
-        unreachable!("every provider but Drive resolves its place before a file is written");
-    };
-
-    let authorization = |cause| staging.failed(CreationStep::Authorization, cause);
-    let transport = reach.drive_transport().map_err(authorization)?;
-    let credentials = drive::credentials(client_id, client_secret.as_deref());
-
-    let found = match choice {
-        Some(_) => None,
-        None => account_grant::search(
-            &transport,
-            accounts,
-            passphrase,
-            &request.referencing_passphrase,
-            &credentials,
-            folder_id,
-        )
-        .await
-        .map_err(authorization)?,
-    };
-    let (bound, name): (Bound, Option<String>) = match (found, choice) {
-        (Some((bound, name)), _) => (bound, Some(name)),
-        (None, choice) => {
-            let choice = match choice {
-                Some(choice) => choice,
-                None if accounts.count() == 0 => Choice::New(AccountName::default_name()),
-                None => return Err(authorization(Error::NoAccountReachesFolder)),
-            };
-            let bound = account_grant::chosen(
-                &transport,
-                accounts,
-                choice,
-                passphrase,
-                &request.referencing_passphrase,
-                credentials,
-                open_url,
-            )
-            .await
-            .map_err(authorization)?;
-            (bound, None)
-        }
-    };
-    AccountEnvelope::write(staging.staged(), master_key, &bound.account, &bound.key)
-        .map_err(|cause| staging.failed(CreationStep::AccountEnvelope, cause))?;
-
-    let name = match name {
-        Some(name) => name,
-        None => read_app_folder_name(Arc::clone(&transport), Arc::clone(&bound.tokens), folder_id)
-            .await
-            .map_err(|cause| {
-                staging.failed(
-                    CreationStep::AppFolderName,
-                    Error::Drive {
-                        cause: Box::new(cause),
-                    },
-                )
-            })?,
-    };
-
-    // The folder's name is the only thing that says which Library it holds, so a
-    // folder called anything else is refused rather than recorded under a
-    // Library ID invented here (spec: FM-18).
-    let library_id = library_of_folder_name(&name)
-        .map_err(|cause| staging.failed(CreationStep::AppFolderName, cause))?;
-    // And a Library already on this device is not joined a second time.
-    Staging::vacant(library_id)?;
-
-    // And now the other question, which the name cannot answer however certain
-    // it is: a Library an earlier build created and nobody synced holds nothing
-    // in its own folder, and somebody joining one is owed that word rather than
-    // an empty `fetch` they have to make sense of themselves.
-    let found =
-        check_any_head_or_snapshot(Arc::clone(&transport), Arc::clone(&bound.tokens), folder_id)
-            .await
-            .map_err(|cause| {
-                staging.failed(
-                    CreationStep::LibraryObject,
-                    Error::Drive {
-                        cause: Box::new(cause),
-                    },
-                )
-            })?;
-
-    let store: Arc<dyn ObjectStore> = Arc::new(GoogleDrive::new(
-        transport,
-        bound.tokens,
-        DriveSettings::new(folder_id),
-    ));
-    Ok((
-        library_id,
-        ProviderSettings::Drive {
-            folder_id: folder_id.clone(),
-            client_id: client_id.clone(),
-            client_secret: client_secret.clone(),
-            account: Some(bound.account.as_str().to_owned()),
-        },
-        FoundOnStorage::of(found),
-        bound.new_account,
-        Some(store),
-    ))
-}
-
-/// The store over an S3 Library's place, which the join replays its Journal
-/// from.
-async fn s3_store(provider: &ProviderSettings) -> Option<Arc<dyn ObjectStore>> {
-    let ProviderSettings::S3 {
-        bucket,
-        prefix,
-        endpoint,
-        region,
-        path_style,
-    } = provider
-    else {
-        return None;
-    };
-    Some(
-        s3::store(
-            bucket,
-            prefix,
-            endpoint.as_deref(),
-            region.as_deref(),
-            *path_style,
-        )
-        .await,
-    )
-}
-
-/// The Library a resolved provider's place names.
-fn library_of_resolved(provider: &ProviderSettings) -> Result<LibraryId> {
-    match provider {
-        ProviderSettings::S3 { prefix, .. } => library_of_prefix(prefix),
-        ProviderSettings::Drive { folder_id, .. } => {
-            unreachable!("a Drive Library at {folder_id:?} resolves its place with a call")
-        }
-    }
-}
-
-/// The Library the app folder called `name` holds (spec: FM-18).
-pub(super) fn library_of_folder_name(name: &str) -> Result<LibraryId> {
-    library_in(name).map_err(|cause| Error::NotALibraryFolder {
-        location: name.to_owned(),
-        cause,
-    })
-}
-
-/// The Library a folder name spells, or why it spells none.
-///
-/// The cause without the location, so that the caller reporting a prefix and
-/// the caller reporting a folder name each name what was actually handed over.
-/// Apart from them rather than unwrapped from a refusal afterwards: a name is
-/// refused as one thing and one thing only, and a `match` over that would carry
-/// an arm nothing can ever reach.
-fn library_in(name: &str) -> std::result::Result<LibraryId, Option<coffret_model::Error>> {
-    let hex = name
-        .strip_prefix(LibraryId::APP_FOLDER_PREFIX)
-        .ok_or(None)?;
-    LibraryId::from_hex(hex).map_err(Some)
-}
-
-/// The Library the key prefix `prefix` holds (spec: FM-18).
-///
-/// The prefix is the app folder's name as a key prefix, so it is the folder name
-/// with a `/` after it — and the `/` is required rather than forgiven: a prefix
-/// without it names keys starting with the folder's name rather than keys inside
-/// it, which is a different place and one nothing else would look in.
-pub(super) fn library_of_prefix(prefix: &str) -> Result<LibraryId> {
-    let not_one = |cause| Error::NotALibraryFolder {
-        location: prefix.to_owned(),
-        cause,
-    };
-
-    let folder = prefix.strip_suffix('/').ok_or_else(|| not_one(None))?;
-    let name = folder.rsplit('/').next().unwrap_or(folder);
-    // Reported against what was typed rather than against the tail of it: the
-    // person handed over a prefix, and that is what has to be corrected.
-    library_in(name).map_err(not_one)
 }
 
 /// Moves the finished directory to the name the Library is known by: its ID.
@@ -619,6 +389,7 @@ fn publish(
     staging: Staging,
     settings: DeviceSettings,
     found: FoundOnStorage,
+    code_opened: bool,
     new_account: Option<NewAccount>,
     findings: Findings,
 ) -> Result<JoinedLibrary> {
@@ -646,6 +417,7 @@ fn publish(
         settings,
         path,
         found,
+        code_opened,
         findings,
     })
 }

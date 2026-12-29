@@ -33,11 +33,67 @@ Without one there is no tray icon: quit the app with Ctrl+Q in its window, or by
 closing the explorer's window. Where this guide says to quit from the tray icon,
 do that instead.
 
-The app opens Libraries that already exist on the device; it does not create
-or join one. That is done with the `coffret` command line, which the bundles
-do not include: build it from a checkout of this repository (see
-[Environments](../environments.md)), and point it at the same state directory
-as the app (below).
+The app opens Libraries that already exist on the device, and joins one kept in
+Google Drive where the device holds none ([below](#joining-a-library)). It does
+not create one, join a second one, or join one kept in S3. That is done with
+the `coffret` command line, which the bundles do not include: build it from a
+checkout of this repository (see [Environments](../environments.md)), and point
+it at the same state directory as the app (below).
+
+## Joining a Library
+
+On a device that holds no Library, the app's first window is a form that joins
+one another device created in Google Drive. Have these at hand:
+
+- **An OAuth client**, the registration in Google Cloud that Coffret reaches
+  Google Drive through: its client ID, which ends in
+  `.apps.googleusercontent.com`, and its client secret. Coffret
+  ships no client of its own, and Google shows the Library only to clients of the
+  Google Cloud project it was created through. In that project, the
+  [Clients page](https://console.cloud.google.com/auth/clients) lists the clients
+  there are and makes new ones. It has to be of the type *Desktop app*. Which to
+  use is up to you:
+  - *One made for this device.* No secret has to be
+    carried between devices, and if the device is lost its client can be deleted
+    without touching the others.
+  - *The one another device uses.* Google shows a client secret in full only as
+    it is made; if you did not keep it, add another with *Add Secret*, and leave
+    the old one in place for the devices that use it.
+- **The Recovery Code**, which `coffret init` printed as the Library was
+  created, and which `coffret recovery-code` prints again on a device that holds
+  the Library.
+- **A new Passphrase**, for this device alone. It need not be the one another
+  device uses, and is typed twice.
+
+You need not know where in Google Drive the Library is: Coffret looks through the
+Libraries of the account and takes the one your Recovery Code opens.
+If it says that it found none, check the account you chose in the browser, the
+OAuth client and the code; do not rename the Library's folder in Google Drive,
+since Coffret looks for it by its name, `coffret-` and 16 characters after it.
+
+Press *Join*, and Google's consent page opens in your default browser. Choose
+the account that holds the Library and allow what it asks for; the window waits
+meanwhile, opens the page again if you closed it, and can cancel. Then the
+Library is joined: its file list is read, and the window shows how much of it was,
+which takes the longer the more files there are. The explorer then opens on it, and
+you are not asked for the Passphrase again. A join that is refused or cancelled, or whose
+window you close, leaves nothing on the device; the form keeps the client, and
+asks for the Recovery Code and the Passphrase again.
+
+The files themselves stay in Google Drive until you open them, and this device
+needs a folder to keep them in. Press *Choose a folder…* over the list, which
+asks for one for the whole Library: a folder `books` of the Library is then kept
+as `books` in it. To keep one folder of the Library somewhere else, open it before
+that and choose a folder for it alone.
+
+The window may have something to tell you before it opens the Library, which it
+does once you press *Open the Library*. The Library is on the device by then:
+close the window instead, and the app asks for its Passphrase the next time it
+starts.
+
+If the window said that the Library's name could not be read, Coffret tries again
+each time it opens the Library. If the explorer still shows nothing once the network
+is back, [the logs](#where-the-app-keeps-its-state) say why.
 
 ## Where the app keeps its state
 

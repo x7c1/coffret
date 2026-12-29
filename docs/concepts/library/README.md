@@ -140,7 +140,8 @@ drop can land. A prospective folder is one of two kinds:
 
 Either becomes an ordinary folder of the Library once an Entry under it is
 committed. A Library with nothing in it and nothing mapped is started from the
-explorer by mapping the root from the banner over it; there is no explorer
+explorer by mapping the root from the banner over it, and so is a device that
+has joined a Library and maps nothing yet; there is no explorer
 control for a sync, since a drop starts one.
 
 ## Examples
@@ -468,7 +469,11 @@ control for a sync, since a drop starts one.
   at the [Journal](../journal/) commit point, so no device is the permanently
   designated writer (spec: CP-2).
   - A device **joins** a Library by entering its
-    [Recovery Code](../recovery-code/) and naming the Library's app folder. It
+    [Recovery Code](../recovery-code/). In Google Drive the code finds the
+    Library's app folder: of the Libraries the account shows, it is the one whose
+    [Keyring](../keyring/) opens under the code's Master Key. The folder may be
+    named instead, and in S3 its prefix has to be. A named place whose Keyring
+    opens under another Master Key is refused (spec: FM-18, RV-3). The device
     then holds the same [Master Key](../master-key/), at the epoch the code
     carries, under a [Passphrase](../passphrase/) of its own — the stored form
     is per device — and it maps its own folders, so it may arrange the Library

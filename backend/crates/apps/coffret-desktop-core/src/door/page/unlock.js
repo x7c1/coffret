@@ -4,7 +4,7 @@
 // the fragment: `#door=<token>`. The token is taken out of the address before
 // anything else, so that nothing that reads the address afterwards sees it.
 // The page then asks the door what this window is for (`GET /window`), in one
-// of two modes:
+// of three modes:
 //
 // *Open*, as the app starts: which Library to open, and its Passphrase. Each
 // Library is listed under its name and chosen by its ID, since two Libraries
@@ -16,11 +16,21 @@
 // that one Library alone and cannot be changed, and the Library is unlocked in
 // place.
 //
-// Either way the one call is `POST /submit`, to the origin this page came
+// *Join*, as the app starts on a device that holds no Library: the form that
+// joins one kept in Google Drive, which is found by its Recovery Code. `POST /join` is answered as
+// soon as the join has begun, and the page asks where it stands (`GET /join`)
+// until it ends: waiting for the consent, which the app opens in the system
+// browser, being joined, reading the file list with how much of it was read, or
+// refused in one sentence. Once the Library is open the app hides this window.
+// The page never learns the consent page's address: it asks the app to open it
+// again.
+//
+// To open or unlock, the one call is `POST /submit`, to the origin this page came
 // from, with the token in `Authorization`. What comes back on a refusal is the
 // sentence to show, and whether the token has ended with it: after a few
 // refused tries the window has to be opened again from the app. The Passphrase
-// field is emptied whatever the answer.
+// fields and the Recovery Code's are emptied whatever the answer; where a join
+// is refused, the OAuth client stays as it was typed.
 "use strict";
 
 const form = document.getElementById("unlock");
@@ -29,16 +39,47 @@ const passphrase = document.getElementById("passphrase");
 const open = document.getElementById("open");
 const refusal = document.getElementById("refusal");
 
+const join = document.getElementById("join");
+const clientId = document.getElementById("client-id");
+const clientSecret = document.getElementById("client-secret");
+const recoveryCode = document.getElementById("recovery-code");
+const chosen = document.getElementById("chosen");
+const chosenAgain = document.getElementById("chosen-again");
+const begin = document.getElementById("begin");
+const joinRefusal = document.getElementById("join-refusal");
+
+const underWay = document.getElementById("under-way");
+const standing = document.getElementById("standing");
+const share = document.getElementById("share");
+const read = document.getElementById("read");
+const percent = document.getElementById("percent");
+const cancel = document.getElementById("cancel");
+const consent = document.getElementById("consent");
+const acknowledge = document.getElementById("acknowledge");
+
 const token = new URLSearchParams(window.location.hash.slice(1)).get("door");
 history.replaceState(null, "", window.location.pathname);
 
 const AGAIN = "This window can no longer take the Passphrase. Open it again from the app.";
+// Closing the window quits the app while no Library is open.
+const START_AGAIN = "This window takes no more tries. Close it, and start Coffret again.";
+const NO_ANSWER = "The app did not answer. Close this window, and start Coffret again.";
+
+const ASK_AGAIN_MS = 500;
 
 let mode = null;
+
+// Shows one of the page's three parts in place of the others.
+function show(part) {
+  for (const each of [form, join, underWay]) {
+    each.hidden = each !== part;
+  }
+}
 
 // Nothing more can be submitted from this window: what it says is the last
 // thing it says.
 function end(sentence) {
+  show(form);
   refusal.textContent = sentence;
   library.disabled = true;
   passphrase.disabled = true;
@@ -100,6 +141,18 @@ async function load() {
   }
   const described = await answer.json();
   mode = described.mode;
+  if (mode === "join") {
+    // One already under way is taken up where it stands; one that ended before
+    // this window was loaded is over, and the form starts afresh.
+    if (["joining", "waiting", "reading", "saving", "notice", "opening"].includes(described.join.stage)) {
+      follow(described.join);
+    } else {
+      offerJoin("");
+    }
+    return;
+  }
+  show(form);
+  library.replaceChildren();
   if (mode === "unlock") {
     if (!described.library) {
       end("No Library is open in this app to unlock.");
@@ -114,7 +167,7 @@ async function load() {
       offer(listed.id, labelOf(listed));
     }
     if (libraries.length === 0) {
-      end("There is no Library on this device.");
+      end("The Library on this device could not be read.");
       return;
     }
     if (libraries.length > 1) {
@@ -122,9 +175,172 @@ async function load() {
       library.selectedIndex = -1;
     }
   }
+  library.disabled = mode === "unlock";
+  passphrase.disabled = false;
   open.disabled = false;
   passphrase.focus();
 }
+
+// Shows the form that joins a Library, with `sentence` under it.
+function offerJoin(sentence) {
+  show(join);
+  begin.disabled = false;
+  begin.textContent = "Join";
+  joinRefusal.textContent = sentence;
+  (clientId.value ? recoveryCode : clientId).focus();
+}
+
+// Asks the door afresh what this window is for, and says `sentence` under the
+// form that comes of it: a Library may be on this device by now, put here by the
+// join that ended or by the command line meanwhile, and then the ordinary form
+// is the one that leads anywhere.
+async function reload(sentence) {
+  await load();
+  if (!join.hidden) {
+    joinRefusal.textContent = sentence;
+  } else if (!form.hidden && !open.disabled) {
+    refusal.textContent = sentence;
+  }
+}
+
+// Shows where a join stands, and asks again until it has ended.
+function follow(join) {
+  const says = {
+    joining: "Joining the Library…",
+    waiting:
+      "On the page opened in your browser, choose the Google account that holds the Library, and allow access. Joining then goes on by itself.",
+    reading: "Reading the Library's file list…",
+    saving: "Saving the file list on this device…",
+    notice: join.message,
+    opening: "Opening the Library…",
+  }[join.stage];
+  if (says === undefined) {
+    ended(join);
+    return;
+  }
+  show(underWay);
+  // Only where it changed, so that what reads the page aloud says it once.
+  if (standing.textContent !== says) {
+    standing.textContent = says;
+  }
+  showShare(join);
+  consent.hidden = join.stage !== "waiting";
+  acknowledge.hidden = join.stage !== "notice";
+  cancel.hidden = !["joining", "waiting", "reading", "saving"].includes(join.stage);
+  setTimeout(ask, ASK_AGAIN_MS);
+}
+
+// The bar under where the join stands: how much of the file list was read, or
+// that it goes on where nobody can say how much there is.
+function showShare(join) {
+  share.hidden = join.stage !== "reading" && join.stage !== "saving";
+  if (join.stage === "reading" && join.percent != null) {
+    read.value = join.percent;
+    percent.textContent = `${join.percent}%`;
+  } else {
+    read.removeAttribute("value");
+    percent.textContent = "";
+  }
+}
+
+// What a join that is no longer under way leaves the window at.
+function ended(join) {
+  if (join.stage === "ended") {
+    end("The Library is open.");
+    refusal.className = "done";
+  } else if (join.stage === "unopened") {
+    reload(`The Library was joined, and could not be opened. ${join.message}`);
+  } else {
+    reload(join.message || "");
+  }
+}
+
+async function ask() {
+  let answer;
+  try {
+    answer = await call("/join", { method: "GET" });
+  } catch {
+    end(NO_ANSWER);
+    return;
+  }
+  if (answer.ok) {
+    follow(await answer.json());
+    return;
+  }
+  // The token ends with the join that opened the Library, so that is what an
+  // ended token says here; the app hides this window as it does.
+  const refused = await refusalOf(answer);
+  if (refused.ended) {
+    ended({ stage: "ended" });
+  } else {
+    end(refused.message);
+  }
+}
+
+// Tells the join under way something. The answer is not read: `ask`, which is
+// scheduled already, shows where the join then stands.
+async function tell(path, button) {
+  button.disabled = true;
+  try {
+    await call(path, { method: "POST" });
+  } catch {
+    // `ask` fails in the same way, and says so.
+  } finally {
+    button.disabled = false;
+  }
+}
+
+cancel.addEventListener("click", () => tell("/join/cancel", cancel));
+consent.addEventListener("click", () => tell("/join/consent", consent));
+acknowledge.addEventListener("click", () => tell("/join/acknowledge", acknowledge));
+
+join.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (chosen.value !== chosenAgain.value) {
+    // Said here, without a submission: the door counts those it refuses.
+    joinRefusal.textContent = "The two Passphrases are not the same.";
+    chosenAgain.value = "";
+    chosenAgain.focus();
+    return;
+  }
+  begin.disabled = true;
+  begin.textContent = "Joining…";
+  joinRefusal.textContent = "";
+  let answer = null;
+  try {
+    answer = await call("/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId.value,
+        client_secret: clientSecret.value,
+        recovery_code: recoveryCode.value,
+        passphrase: chosen.value,
+        passphrase_again: chosenAgain.value,
+      }),
+    });
+  } catch {
+    answer = null;
+  } finally {
+    recoveryCode.value = "";
+    chosen.value = "";
+    chosenAgain.value = "";
+  }
+  if (answer === null) {
+    offerJoin(NO_ANSWER);
+    return;
+  }
+  if (answer.ok) {
+    follow(await answer.json());
+    return;
+  }
+  const refused = await refusalOf(answer);
+  if (refused.ended) {
+    end(refused.message === AGAIN ? START_AGAIN : `${refused.message} ${START_AGAIN}`);
+    return;
+  }
+  await reload(refused.message);
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();

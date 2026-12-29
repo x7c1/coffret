@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -256,47 +254,4 @@ impl HttpTransport for DriveStub {
             ByteStream::from(answer.into_bytes()),
         ))
     }
-}
-
-/// What a person at a browser does with a consent URL: grants it, and is sent
-/// back to the loopback redirect the URL names, carrying a code and the state.
-///
-/// On a thread of its own, because the flow calls this before it waits for the
-/// redirect and must get the call back to go on to waiting. The connection is
-/// queued by the listener the flow bound before it built the URL, so nothing
-/// here races the wait.
-pub(crate) fn consent(url: &str) {
-    let parsed = url::Url::parse(url).expect("a consent URL is a URL");
-    let param = |name: &str| {
-        parsed
-            .query_pairs()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.into_owned())
-            .unwrap_or_else(|| panic!("a consent URL carries {name}"))
-    };
-    let redirect = url::Url::parse(&param("redirect_uri")).expect("a redirect URI is a URL");
-    let state = param("state");
-    let address = format!(
-        "{}:{}",
-        redirect.host_str().expect("the redirect names a host"),
-        redirect
-            .port()
-            .expect("the redirect names the port it was bound at"),
-    );
-
-    std::thread::spawn(move || {
-        let mut stream =
-            TcpStream::connect(&address).expect("the flow is listening for the redirect");
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("code", "stub-code")
-            .append_pair("state", &state)
-            .finish();
-        stream
-            .write_all(format!("GET /?{query} HTTP/1.1\r\nHost: {address}\r\n\r\n").as_bytes())
-            .expect("the redirect can be sent");
-        // The completion page, which a browser would show; read so the flow's
-        // answer is not written into a connection nobody reads.
-        let mut page = Vec::new();
-        let _ = stream.read_to_end(&mut page);
-    });
 }

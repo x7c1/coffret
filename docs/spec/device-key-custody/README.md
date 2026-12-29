@@ -33,10 +33,12 @@ Concept background: [Passphrase](../../concepts/passphrase/),
     key or a Passphrase (the server key stays off it, LA-3, LA-6, and what it
     holds instead is a browser token, LA-15), and the desktop app's
     Passphrase window, a page the app itself ships, which is the one surface
-    that takes the Passphrase. That window is a window of the app's own that
+    that takes the Passphrase, and the Recovery Code of a Library being joined
+    (LA-50). That window is a window of the app's own that
     loads the page from the app's Passphrase door (LA-22, LA-23). The prompt
     is that window, not the explorer's page.
-    The window comes forward only when the person asks for it — a press of
+    Once a Library is open, the window comes forward only when the person asks for
+    it — a press of
     *Unlock* in the explorer, the tray's *Unlock…*, or bringing the app back
     (a second launch, the Dock, the tray's *Open the explorer* or a click on
     its icon) while the Library is locked — and which of these it was decides
@@ -118,6 +120,8 @@ Concept background: [Passphrase](../../concepts/passphrase/),
     the claim, and so is the scratch copy the JSON parser makes of a secret
     holding a character JSON escapes. The page shortens the field's life — it
     is emptied after every submission — without guaranteeing its erasure.
+    The window takes two such secrets, each into a type of its own: the
+    Passphrase, and the Recovery Code of a Library being joined (LA-50).
   - Inventory membership is the testable half of this rule: every type on the
     list overwrites its bytes when it is dropped and none of them is copyable,
     which one place asserts over the domain's types rather than each type
@@ -136,16 +140,19 @@ Concept background: [Passphrase](../../concepts/passphrase/),
   user's own session, which has no test form.)*
 - **DK-10.** A secret a device is given to hold — the Passphrase that protects
   its stored Master Key, and the Recovery Code that carries the Master Key
-  onto it — is taken from a non-echoing prompt, or, where a script selects
+  onto it — is taken from a non-echoing prompt, which in the desktop app is a
+  masked field of its Passphrase window (DK-1), or, where a script selects
   that explicitly, from one line of standard input. Neither is ever taken from
   a command-line argument, so neither becomes part of the process's argument
   list or of a shell history, and no refusal repeats what was entered.
   *(Form: test)*
   - A Recovery Code is bounded in length whichever way it is given: an entry
     longer than any spelling of a code (KD-11) is refused rather than read on
-    as a candidate, and nothing a pipe offers is truncated into a shorter code.
+    as a candidate, and nothing a pipe or a window offers is truncated into a
+    shorter code.
     A Passphrase has no form to be checked against and so no such bound; what
-    ends it is the line it was read from.
+    ends it is the line it was read from, or, from the app's window, the bound
+    on the whole submission (LA-22).
   - Where both are given on standard input, the Recovery Code is the first
     line and this device's Passphrase the next, and the reader of the first
     takes exactly one line so the second is still there for the reader of the

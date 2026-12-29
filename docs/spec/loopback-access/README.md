@@ -16,7 +16,8 @@ token.
 LA-1 to LA-12, with LA-30 and LA-31 for the move of files and folders,
 LA-46 for the preview of a deletion and LA-49 for that of a freeze, are
 the contract of the server itself, LA-13 to LA-21 the
-contract of the explorer host, LA-22 to LA-25 that of the desktop app's
+contract of the explorer host, LA-22 to LA-25, with LA-50 and LA-51 for
+joining a Library, that of the desktop app's
 **Passphrase door**: a listener of the app's own that serves the page a
 Passphrase is typed into and takes what that page submits, and LA-26 to LA-29
 that of the **import**: the files a drop onto the explorer's window in the
@@ -597,7 +598,11 @@ Concept background: [Library](../../concepts/library/),
   what the window is for (`GET /window`) passes the same `Host`,
   `Sec-Fetch-Site` and token fences, and `Origin` only where one is given,
   which a same-origin `GET` does not send. A refused open or unlock is
-  answered with one sentence that names no path.
+  answered with one sentence that names no path. A join (LA-50) is submitted
+  (`POST /join`) past the same fences in the same order; what its window then
+  tells it (`POST /join/consent`, `/join/acknowledge` and `/join/cancel`,
+  which take no body) passes them up to the token, and asking where it stands
+  (`GET /join`) is a look.
   *(Form: test)*
 - **LA-23.** The door admits a window by a **door token**: one per opening of
   the window, 32 bytes from the operating system's CSPRNG written as unpadded
@@ -618,10 +623,12 @@ Concept background: [Library](../../concepts/library/),
   ending; prose for the comparison's timing and the digest being all that is
   held, for the reasons LA-20 gives.)*
 - **LA-24.** A token ends when its window's submission opens or unlocks the
-  Library, and after 5 refused submissions. Every submission refused once its
+  Library — a join's (LA-50) once the Library it joined is open — and after 5
+  refused submissions. Every submission refused once its
   token was admitted counts — a body over its bound or not a submission, a
-  Passphrase that does not open the Library, another Library already open —
-  and none refused before its token is looked at does. The answer to a
+  Passphrase that does not open the Library, another Library already open, a
+  join refused before it begins — and none refused before its token is looked
+  at does, nor does a join that was begun and then refused or cancelled. The answer to a
   refusal says whether the token has ended with it; once it has, the window
   says it has to be opened again from the app, and the app is told that a
   window's token ended unused, so that it loads that window afresh, from a
@@ -634,9 +641,58 @@ Concept background: [Library](../../concepts/library/),
   submission refused, and a token ending are recorded by their kind, a fixed
   reason and the counts they left. Nor does anything the app tells its shell
   carry one: the shell is told what happened — a Library opened or unlocked,
-  an unlock asked for, a window's token ended unused, the server stopped — by
-  its kind alone, and asks for a URL or a ticket through a call of its own.
+  an unlock asked for, a window's token ended unused, a consent waited for, the
+  server stopped — by its kind alone, and asks for a URL or a ticket through a
+  call of its own. *(Form: test)*
+- **LA-50.** A window opened to open a Library on a device that holds none is
+  given a form that **joins** one kept in Google Drive instead, and on a device
+  that holds one, whole and readable or not, the ordinary form and nothing
+  else. The form asks for an OAuth client ID, its client secret, the
+  Recovery Code, and a new Passphrase for this device, twice. The
+  Library is the one the Recovery Code opens among those the account holds
+  (FM-18), so its folder is not asked for.
+  - What can be refused without asking anybody is refused as the submission is
+    taken: no client ID or no client secret, a Recovery Code that is
+    missing or longer than any is (DK-10), a Passphrase that is empty or typed
+    two ways, a Library already on the device, and a join already under way.
+    Whether the Recovery Code is one (KD-11) is the join's own first question,
+    asked before a consent is.
+  - A submission that is taken is answered at once, and the window asks where
+    the join stands: being joined, waiting for the consent, reading the Library's
+    catalog and how much of it was read in percent, putting it on the device,
+    having something to tell the person before the Library is opened, opening it, ended, or refused.
+    A refusal is one sentence that names no path and no folder and repeats
+    nothing that was entered. That no Library of the account opens with the
+    Recovery Code, that the account shows the client no Library at all, and that a
+    Library there could not be read each have a sentence of their own.
+  - Once the join has ended, the Library is opened with the Passphrase just
+    chosen, along the path an ordinary submission takes, and nobody is asked for
+    it again. Where the folder holds nothing of the Library yet, the person is
+    told so first; they are told likewise where the Library's name could not be
+    read from what the folder holds. Where the Library was joined and does not
+    open, the window says so and shows the ordinary form, which now lists it.
+  - One join is under way at a time, on the device and not in the window alone: a
+    join holds an exclusive advisory lock of the operating system's while it
+    builds, `coffret join` as much as the app's, and one started meanwhile is
+    refused before it reads a secret or touches anything of the first, saying
+    that another is running and to wait for it or end it. The lock goes however
+    its holder ends. One that is cancelled from its window, refused, or left
+    waiting until the consent's own time runs out leaves nothing of it on the
+    device — no Library, no account, nothing half built — and so does one whose
+    window closes or whose app quits; the next one starts from nothing. Once the
+    join has put its Library on the device, the Library stays: a join cancelled
+    after that and before it opens the Library leaves it unopened, for the
+    ordinary form. A window loaded afresh while the join goes on is told where it
+    stands.
   *(Form: test)*
+- **LA-51.** The consent page a join waits on is opened in the system browser by
+  the app's shell, never in a window of the app's. The shell is told that a
+  consent is waited for by the kind of the event alone (LA-25), asks for the
+  page's URL through a call of its own, which answers only while the consent is
+  waited for, and opens nothing that is not `https`. The window is never given
+  the URL: it asks for the page to be opened again, and the shell is told again.
+  No event the app records carries the URL, the Recovery Code, the Passphrase or
+  the client secret (EL-1). *(Form: test)*
 
 ### The import
 

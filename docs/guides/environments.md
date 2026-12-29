@@ -351,10 +351,12 @@ MinIO's port is written into the Library's settings when it is seeded, so
 
 ## Production CLI operations
 
-The desktop app opens a Library and serves it; it does not offer the
-commands that create or change one: `init`, `join`, `authorize`, `map`
-with a prefix, and `change-passphrase`. A person runs those on the
-production Library through `make cli`, naming the default state directory
+The desktop app opens a Library and serves it, and on a device that holds none
+joins one kept in Google Drive ([below](#the-desktop-app)). It does not offer
+the other commands that put one on the device or change one: `init`, `join` for
+a second Library or one in S3, `authorize`, `map` with a prefix, and
+`change-passphrase`. A person runs those on the production Library through
+`make cli`, naming the default state directory
 on the command line:
 
 ```bash
@@ -469,6 +471,17 @@ a minute. On Linux and Windows the windows keep that menu's bar
 hidden until Alt is pressed; its shortcuts work either way. Addresses the
 explorer opens a window for, such as Google's consent page, open in the system
 browser.
+
+On a device that holds no Library, the Passphrase window is a larger one, with a
+form that joins a Library kept in Google Drive ([what it asks
+for](install/README.md#joining-a-library)). It is the join `coffret join
+--drive` runs, on the same core: the Recovery Code and the Passphrase go to the
+door as a Passphrase does, the consent page opens in the system browser, the
+Library is found by its Recovery Code where no folder is given, and once the
+join ends the Library is opened with the Passphrase just chosen. Until then the
+window says where the join stands and can cancel it; closing it cancels too, and
+quits the app. To try it from a checkout, start the development app over an
+empty state directory: `make desktop-dev COFFRET_STATE_DIR="$PWD/.tmp/empty"`.
 
 Closing the Passphrase window before a Library is open quits the app, since
 nothing is served yet. Once one is open the app stays resident: closing the

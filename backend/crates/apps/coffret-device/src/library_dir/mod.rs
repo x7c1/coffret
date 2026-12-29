@@ -13,6 +13,9 @@ use crate::library_ref::LibraryRef;
 // out of them.
 mod find;
 
+#[cfg(any(test, feature = "stub-drive"))]
+pub(crate) mod isolated;
+
 /// Names the directory Libraries are kept under, in place of the default one.
 ///
 /// The default is the state directory the platform names — `$XDG_STATE_HOME`,
@@ -289,6 +292,12 @@ pub fn state_directory() -> Result<PathBuf> {
     state_root()
 }
 
+/// The file the one join a device runs at a time holds its lock on, beside
+/// the directories that join builds in rather than inside either.
+pub(crate) fn join_lock_file() -> Result<PathBuf> {
+    Ok(state_root()?.join("join.lock"))
+}
+
 /// The directory Libraries are kept under.
 pub(crate) fn libraries_root() -> Result<PathBuf> {
     Ok(state_root()?.join("libraries"))
@@ -306,7 +315,7 @@ pub(crate) fn accounts_root() -> Result<PathBuf> {
 /// rather than a request to keep Libraries at the root of the filesystem —
 /// the reading `coffret-logging` gives the same variables.
 fn state_root() -> Result<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "stub-drive"))]
     if let Some(root) = isolated::root() {
         return Ok(root);
     }
@@ -321,53 +330,6 @@ fn state_root() -> Result<PathBuf> {
         }
     };
     Ok(state.join("coffret"))
-}
-
-/// A state directory one case has to itself.
-///
-/// Libraries are told apart by ID, so cases sharing one state directory stay
-/// out of each other's way; accounts are the device's and not a Library's, so a
-/// case that counts them, or removes the Libraries that reference one, needs a
-/// device of its own. The override is the calling thread's, which is every
-/// thread a `#[tokio::test]` runs its flow on.
-#[cfg(test)]
-pub(crate) mod isolated {
-    use std::cell::RefCell;
-    use std::path::PathBuf;
-
-    thread_local! {
-        static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-    }
-
-    /// The directory this thread's state is kept under, where a case set one.
-    pub(super) fn root() -> Option<PathBuf> {
-        ROOT.with(|root| root.borrow().clone())
-    }
-
-    /// Gives this thread a fresh state directory until the guard is dropped.
-    pub(crate) fn device() -> Device {
-        let directory = tempfile::tempdir().expect("a temporary directory must be available");
-        ROOT.with(|root| *root.borrow_mut() = Some(directory.path().to_path_buf()));
-        Device { directory }
-    }
-
-    /// One case's device, for as long as it is held.
-    pub(crate) struct Device {
-        directory: tempfile::TempDir,
-    }
-
-    impl Device {
-        /// Where this device keeps everything.
-        pub(crate) fn path(&self) -> &std::path::Path {
-            self.directory.path()
-        }
-    }
-
-    impl Drop for Device {
-        fn drop(&mut self) {
-            ROOT.with(|root| *root.borrow_mut() = None);
-        }
-    }
 }
 
 #[cfg(test)]

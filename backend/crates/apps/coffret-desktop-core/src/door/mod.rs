@@ -9,6 +9,10 @@
 //! the window is for, and submits the Passphrase to the same origin it was
 //! served from, so no cross-origin request is ever made or answered.
 //!
+//! Where the device holds no Library, the window is given a form that joins
+//! one kept in Google Drive instead, and submits that to the same door
+//! ([`join`], spec: LA-50): the Recovery Code goes the way the Passphrase does.
+//!
 //! What a request passes is the explorer host's fences, held more strictly:
 //! the fixed `Host` on every path ([`fences::fixed_host`]); on a submission an
 //! `Origin` that is the door's own and `Sec-Fetch-Site: same-origin`, both
@@ -31,7 +35,14 @@ pub use door_url::DoorUrl;
 
 mod fences;
 
+mod join;
+
+mod join_submission;
+use join_submission::JoinSubmission;
+
 mod page;
+
+mod read_body;
 
 mod refusal;
 use refusal::Refusal;
@@ -81,8 +92,9 @@ impl Door {
     }
 
     /// The router that answers on the door's listener: the page and its two
-    /// assets, `GET /window`, `POST /submit`, and a fixed `404` for everything
-    /// else, all behind the fixed `Host`.
+    /// assets, `GET /window`, `POST /submit`, a join's `/join` and the three
+    /// calls beneath it, and a fixed `404` for everything else, all behind the
+    /// fixed `Host`.
     pub(crate) fn router(self) -> Router {
         let door = Arc::new(self);
         Router::new()
@@ -91,6 +103,10 @@ impl Door {
             .route("/unlock.css", get(page::style))
             .route("/window", get(describe::describe))
             .route("/submit", post(submit::submit))
+            .route("/join", get(join::stands).post(join::submit))
+            .route("/join/consent", post(join::show_consent))
+            .route("/join/acknowledge", post(join::acknowledge))
+            .route("/join/cancel", post(join::cancel))
             .fallback(page::not_found)
             .layer(from_fn_with_state(Arc::clone(&door), fences::fixed_host))
             .layer(from_fn(fences::answer_headers))

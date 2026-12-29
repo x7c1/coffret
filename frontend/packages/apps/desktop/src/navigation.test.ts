@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  consentPageOpener,
   denyEveryWindow,
   explorerLaunchUrl,
   explorerOrigin,
@@ -121,6 +122,37 @@ describe('window opening', () => {
     const warn = vi.fn();
     const open = explorerWindowOpener(() => Promise.reject(new Error('could not open https://x/?state=s')), warn);
     open({ url: 'https://x/?state=s' });
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+    expect(warn.mock.calls[0]?.[0]).not.toContain('state=s');
+  });
+});
+
+describe('consentPageOpener', () => {
+  it('opens an https: page in the system browser', () => {
+    const openExternal = vi.fn(() => Promise.resolve());
+    const consent = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y';
+    consentPageOpener(openExternal, vi.fn())(consent);
+    expect(openExternal).toHaveBeenCalledWith(consent);
+  });
+
+  it('opens nothing else, and says so without the address', () => {
+    const openExternal = vi.fn(() => Promise.resolve());
+    const warn = vi.fn();
+    const open = consentPageOpener(openExternal, warn);
+    const refused = ['http://example.com/?state=s', 'file:///etc/passwd', 'javascript:alert(1)', 'coffret://s', 'not a url'];
+    for (const url of refused) {
+      open(url);
+    }
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(refused.length);
+    for (const [said] of warn.mock.calls) {
+      expect(refused.some((url) => String(said).includes(url))).toBe(false);
+    }
+  });
+
+  it('says a refusal of the system browser without the address', async () => {
+    const warn = vi.fn();
+    consentPageOpener(() => Promise.reject(new Error('could not open https://x/?state=s')), warn)('https://x/?state=s');
     await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
     expect(warn.mock.calls[0]?.[0]).not.toContain('state=s');
   });

@@ -74,7 +74,7 @@ pub(crate) use after_commit::{checkpoint_head, Checkpointed};
 mod candidate;
 
 mod catch_up;
-pub(crate) use catch_up::{catch_up, read_records, CaughtUp};
+pub(crate) use catch_up::{catch_up, catch_up_watched, read_records, CaughtUp};
 
 #[cfg(test)]
 mod catch_up_tests;
@@ -190,6 +190,11 @@ pub(crate) use kept_envelopes::{keep as keep_envelopes, keep_caught_up};
 
 mod keyring_repair;
 pub use keyring_repair::KeyringRepair;
+
+// Whether the Library at a place is the one a Master Key belongs to, for a
+// device that is joining it and holds no catalog yet (spec: FM-18, RV-3).
+mod keyring_trial;
+pub use keyring_trial::{try_keyring, KeyringTrial};
 
 // Reading back a commit slot a batch recorded, which is how settling proves a
 // batch of unknown outcome did not commit (spec: OC-3).

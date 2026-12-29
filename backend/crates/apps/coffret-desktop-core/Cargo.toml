@@ -55,8 +55,9 @@ zeroize = { workspace = true }
 # The app's events read back as the log file would hold them, for the cases that
 # hold them to what an event may carry (spec: EL-1).
 coffret-logging = { workspace = true, features = ["testing"] }
-# The loopback bucket the cases' Libraries are created in.
-coffret-device = { workspace = true, features = ["stub-bucket"] }
+# The loopback bucket the cases' Libraries are created in, and the Google Drive
+# a case joins one from.
+coffret-device = { workspace = true, features = ["stub-drive"] }
 # Reaching the explorer's host over its socket, as a browser would.
 reqwest = { workspace = true }
 # A state directory of the cases' own.

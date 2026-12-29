@@ -5,7 +5,6 @@ use coffret_format::RecoveryCode;
 use coffret_model::{ControlObjectName, Generation, Passphrase};
 use zeroize::Zeroizing;
 
-use super::run::{library_of_folder_name, library_of_prefix};
 use super::{
     join_library, join_library_through, FoundOnStorage, JoinLibraryRequest, JoinedLibrary,
     JoinedProvider,
@@ -49,6 +48,7 @@ fn request(prefix: &str) -> JoinLibraryRequest {
             path_style: true,
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 
@@ -77,6 +77,7 @@ async fn join(code: &RecoveryCode, prefix: &str) -> JoinedLibrary {
 // its own, named after the Library's ID, with its own Passphrase on it.
 #[tokio::test]
 async fn a_joined_library_holds_the_same_master_key_under_this_device_s_passphrase() {
+    let _device = isolated::device();
     let created = create_elsewhere("first-device").await;
     let prefix = prefix_of(&created.settings);
 
@@ -119,6 +120,7 @@ async fn a_joined_library_holds_the_same_master_key_under_this_device_s_passphra
 // the Library and the list of the Libraries on this device.
 #[tokio::test]
 async fn a_joined_library_carries_the_name_it_was_created_with() {
+    let _device = isolated::device();
     let created = create_elsewhere("named-by-its-creator").await;
     let joined = join(&created.recovery_code, &prefix_of(&created.settings)).await;
 
@@ -147,6 +149,7 @@ async fn a_joined_library_carries_the_name_it_was_created_with() {
 // for, since the prefix names the Library's ID.
 #[tokio::test]
 async fn a_library_is_joined_once() {
+    let _device = isolated::device();
     let created = create_elsewhere("joined-once").await;
     let prefix = prefix_of(&created.settings);
     join(&created.recovery_code, &prefix).await;
@@ -170,6 +173,7 @@ async fn a_library_is_joined_once() {
 // which leaves the name free and the Library on Storage untouched.
 #[tokio::test]
 async fn a_passphrase_that_is_refused_joins_nothing() {
+    let _device = isolated::device();
     let created = create_elsewhere("passphrase-asked").await;
     let prefix = prefix_of(&created.settings);
     let dir = LibraryDir::of(created.settings.library_id).expect("the state directory is set");
@@ -196,6 +200,7 @@ async fn a_passphrase_that_is_refused_joins_nothing() {
 
 #[tokio::test]
 async fn a_recovery_code_that_is_not_given_joins_nothing() {
+    let _device = isolated::device();
     let created = create_elsewhere("recovery-code-asked").await;
     let prefix = prefix_of(&created.settings);
     let dir = LibraryDir::of(created.settings.library_id).expect("the state directory is set");
@@ -224,6 +229,7 @@ async fn a_recovery_code_that_is_not_given_joins_nothing() {
 // different one, and the check it failed travels as the format crate named it.
 #[tokio::test]
 async fn a_code_that_is_not_one_is_refused_as_the_format_layer_refused_it() {
+    let device = isolated::device();
     let created = create_elsewhere("code-checked").await;
     let prefix = prefix_of(&created.settings);
 
@@ -250,7 +256,8 @@ async fn a_code_that_is_not_one_is_refused_as_the_format_layer_refused_it() {
         "expected the format layer's own refusal, got {result:?}"
     );
     assert!(!created.path.exists());
-    assert!(!state_dir()
+    assert!(!device
+        .path()
         .join("libraries")
         .join(format!("{}.partial", created.settings.library_id.to_hex()))
         .exists());
@@ -261,6 +268,7 @@ async fn a_code_that_is_not_one_is_refused_as_the_format_layer_refused_it() {
 // this device at a place nothing else is configured against.
 #[tokio::test]
 async fn a_prefix_that_is_not_a_library_s_own_is_refused() {
+    let _device = isolated::device();
     let created = create_elsewhere("prefix-checked").await;
     let prefix = prefix_of(&created.settings);
 
@@ -303,6 +311,7 @@ async fn a_prefix_that_is_not_a_library_s_own_is_refused() {
 // created and never synced, which this flow cannot tell from it.
 #[tokio::test]
 async fn a_created_library_is_found_and_a_prefix_holding_nothing_says_so() {
+    let _device = isolated::device();
     let created = create_elsewhere("never-synced").await;
     let its_own = prefix_of(&created.settings);
 
@@ -338,55 +347,6 @@ fn a_place_without_any_head_or_snapshot_holds_nothing_of_the_library() {
     assert_eq!(FoundOnStorage::of(true), FoundOnStorage::TheLibrary);
 }
 
-// The same rule the prefix is held to, on the one thing Drive has instead of a
-// prefix: the folder's name is what says which Library it holds, so a folder
-// called anything else is refused rather than recorded under an ID invented
-// here (spec: FM-18).
-#[test]
-fn only_a_folder_named_after_a_library_names_one() {
-    let named = library_of_folder_name("coffret-0123456789abcdef")
-        .expect("a folder named after a Library names it");
-    assert_eq!(named.to_hex(), "0123456789abcdef");
-
-    for name in [
-        "photos",
-        "coffret",
-        // The prefix and too few characters after it.
-        "coffret-0123456789abcde",
-        // Uppercase is a second spelling of one ID, which would name one folder
-        // twice.
-        "coffret-0123456789ABCDEF",
-    ] {
-        assert!(
-            matches!(
-                library_of_folder_name(name),
-                Err(Error::NotALibraryFolder { .. })
-            ),
-            "{name:?} must not name a Library"
-        );
-    }
-}
-
-// A prefix is that same name as a key prefix, under whatever base the person
-// chose — including no base at all.
-#[test]
-fn a_prefix_names_the_library_its_last_component_does() {
-    for prefix in [
-        "coffret-0123456789abcdef/",
-        "archive/coffret-0123456789abcdef/",
-        "photos/2026/coffret-0123456789abcdef/",
-    ] {
-        assert_eq!(
-            library_of_prefix(prefix)
-                .unwrap_or_else(|error| {
-                    panic!("{prefix:?} names a Library: {}", every_link(&error))
-                })
-                .to_hex(),
-            "0123456789abcdef"
-        );
-    }
-}
-
 /// The id the Drive a join case stands in for gave the Library's app folder.
 const DRIVE_FOLDER_ID: &str = "stub-library-folder";
 
@@ -394,12 +354,13 @@ const DRIVE_FOLDER_ID: &str = "stub-library-folder";
 fn drive_request() -> JoinLibraryRequest {
     JoinLibraryRequest {
         provider: JoinedProvider::Drive {
-            folder_id: DRIVE_FOLDER_ID.to_owned(),
+            folder_id: Some(DRIVE_FOLDER_ID.to_owned()),
             client_id: CLIENT_ID.to_owned(),
             client_secret: None,
             account: None,
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 
@@ -408,6 +369,7 @@ fn drive_request() -> JoinLibraryRequest {
 // directory, and nothing under the name that the next command could open.
 #[tokio::test]
 async fn a_catalog_that_will_not_open_leaves_no_joined_library_behind() {
+    let _device = isolated::device();
     let created = create_elsewhere("catalog-first").await;
     let prefix = prefix_of(&created.settings);
     let dir = LibraryDir::of(created.settings.library_id).expect("the state directory is set");
@@ -607,6 +569,7 @@ async fn a_drive_folder_that_is_not_a_library_s_is_refused() {
 // not only in the log.
 #[tokio::test]
 async fn a_keyring_found_short_by_the_join_s_catch_up_is_in_its_answer() {
+    let _device = isolated::device();
     use coffret_model::ReplicaPosition;
     use coffret_usecase::device_state::{BatchId, DeviceTime, Mapping};
     use coffret_usecase::sync::{sync_folders, SyncRequest};
@@ -791,6 +754,7 @@ async fn checkpoint_in_an_older_schema(code: &RecoveryCode, prefix: &str) {
 // command line does — and nothing of it is left on this device.
 #[tokio::test]
 async fn a_library_checkpointed_in_an_older_schema_is_refused_as_predating_the_format() {
+    let _device = isolated::device();
     use coffret_format::INDEX_SNAPSHOT_LOWEST_READ_SCHEMA;
 
     let created = create_elsewhere("checkpointed-before-this-format").await;

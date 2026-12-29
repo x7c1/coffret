@@ -19,6 +19,10 @@ use crate::error::Result;
 
 /// The transport every call to Drive goes out through.
 pub(crate) fn transport() -> Result<Arc<dyn HttpTransport>> {
+    #[cfg(any(test, feature = "stub-drive"))]
+    if let Some(stub) = crate::stub_drive::on_this_thread() {
+        return Ok(stub);
+    }
     let transport = ReqwestTransport::with_default_client()?;
     Ok(Arc::new(transport))
 }

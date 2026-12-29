@@ -31,6 +31,8 @@
 //! coffret/accounts/<account name>/
 //!   token-cache.cftc   the account's sealed OAuth grant (spec: KD-10)
 //!   settings.json      the OAuth client that grant was issued to
+//!
+//! coffret/join.lock    the lock a running join holds, so that one runs at a time
 //! ```
 //!
 //! `<library id>` is the Library's ID (spec: FM-18), so nothing a person chose
@@ -253,7 +255,9 @@ mod entry_fetches;
 pub use entry_fetches::EntryFetches;
 
 mod error;
-pub use error::{ClientMismatch, CreationStep, Error, JoinedPlace, MismatchedLibrary, Result};
+pub use error::{
+    ClientMismatch, CreationStep, Error, JoinRefusal, JoinedPlace, MismatchedLibrary, Result,
+};
 
 mod finding;
 pub use finding::Finding;
@@ -272,7 +276,7 @@ mod folder_paths;
 
 mod join_library;
 pub use join_library::{
-    join_library, FoundOnStorage, JoinLibraryRequest, JoinedLibrary, JoinedProvider,
+    join_library, FoundOnStorage, JoinLibraryRequest, JoinProgress, JoinedLibrary, JoinedProvider,
 };
 
 mod kept_parcels;
@@ -381,6 +385,9 @@ mod s3;
 mod server_key;
 pub use server_key::ServerKey;
 
+// The operating system's lock on a file, shared by `server_lock` and the join.
+mod lock_file;
+
 mod server_lock;
 pub use server_lock::ServerLock;
 
@@ -398,6 +405,12 @@ pub use stored_master_key_file::StoredMasterKeyFile;
 mod stub_bucket;
 #[cfg(feature = "stub-bucket")]
 pub use stub_bucket::stub_endpoint;
+
+// A Google Drive holding what the loopback bucket holds, and a device of one
+// thread's own to join a Library of it onto: for the desktop core's cases,
+// which turn on the `stub-drive` feature from their `[dev-dependencies]` only.
+#[cfg(any(test, feature = "stub-drive"))]
+pub mod stub_drive;
 
 mod the_library;
 pub use the_library::TheLibrary;

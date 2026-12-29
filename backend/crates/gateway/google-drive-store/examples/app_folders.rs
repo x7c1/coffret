@@ -57,16 +57,13 @@ use coffret_usecase::Missing;
 use google_drive_store::http::{HttpRequest, HttpTransport, Method};
 use google_drive_store::{
     authorization, live_files_query, AccessTokens, ClientCredentials, DriveApi, Endpoints,
-    FailedResponse, OAuthTokens, ReqwestTransport, TokenCache,
+    FailedResponse, OAuthTokens, ReqwestTransport, TokenCache, FOLDER_MIME_TYPE,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 mod support;
 use support::every_link;
-
-/// What Drive calls a folder.
-const FOLDER_MIME_TYPE: &str = "application/vnd.google-apps.folder";
 
 /// The beginning of every folder name coffret creates (spec: FM-18).
 ///

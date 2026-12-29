@@ -5,6 +5,8 @@ use coffret_format::{
     SnapshotPiece,
 };
 
+use futures_util::stream::{self, StreamExt};
+
 use crate::commit::catch_up::skippable;
 use crate::commit::commit_error::{CommitError, CommitResult};
 use crate::commit::control_keys::ControlKeys;
@@ -19,11 +21,12 @@ use crate::retry::RetryPolicy;
 /// Reads every piece `manifest` lists and assembles them into the Snapshot
 /// they hold (spec: FM-16).
 ///
-/// One piece at a time: each is fetched, opened under the piece purpose key,
-/// held to the digest and the range the manifest gives it, and kept decoded —
-/// its bytes dropped — before the next is fetched, so what a read holds at
-/// once is the catalog and one piece's bytes, never the encoded Library in one
-/// buffer. A piece Storage lists more than once is read copy by copy until one
+/// [`READ_AT_ONCE`](control_object::READ_AT_ONCE) pieces at a time: each is
+/// fetched, opened under the piece purpose key, held to the digest and the range
+/// the manifest gives it, and kept decoded, its bytes dropped. So what a read
+/// holds at once is the catalog and that many pieces' bytes, never the encoded
+/// Library in one buffer. They are taken in the manifest's order, whichever
+/// arrives first, and `read_one` is called for each as it is. A piece Storage lists more than once is read copy by copy until one
 /// is valid (spec: FM-12).
 ///
 /// Answers with the [`PieceDefect`] that makes the manifest no Snapshot rather
@@ -36,11 +39,19 @@ pub(crate) async fn read_pieces(
     keys: &ControlKeys,
     pieces: &PieceListing,
     manifest: &IndexSnapshotManifest,
+    mut read_one: impl FnMut() + Send,
 ) -> CommitResult<Result<IndexSnapshotPayload, PieceDefect>> {
     let mut read = Vec::with_capacity(manifest.pieces().len());
-    for position in 0..manifest.pieces().len() {
-        match read_piece(store, retry, keys, pieces, manifest, position).await? {
-            Ok(piece) => read.push(piece),
+    let reads: Vec<_> = (0..manifest.pieces().len())
+        .map(|position| read_piece(store, retry, keys, pieces, manifest, position))
+        .collect();
+    let mut coming = stream::iter(reads).buffered(control_object::READ_AT_ONCE);
+    while let Some(piece) = coming.next().await {
+        match piece? {
+            Ok(piece) => {
+                read.push(piece);
+                read_one();
+            }
             Err(defect) => return Ok(Err(defect)),
         }
     }

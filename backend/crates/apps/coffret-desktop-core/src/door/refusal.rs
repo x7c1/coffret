@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::RefusalReason;
 use crate::attempt::AttemptRefused;
+use crate::join::JoinRefused;
 
 /// Every answer the door gives in place of the one a request asked for.
 ///
@@ -35,6 +36,9 @@ pub(crate) enum Refusal {
     /// refused it; the sentence is the refusal's own line
     /// ([`AttemptRefused::line()`]).
     Attempt(AttemptRefused),
+    /// `422`: the join was read, and refused before it was begun; the sentence
+    /// is the refusal's own line ([`JoinRefused::line()`]).
+    Join(JoinRefused),
     /// `500`: the Libraries on this device could not be listed.
     LibrariesUnread,
     /// `404`: a path the door does not answer.
@@ -94,7 +98,7 @@ impl Refusal {
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TooSlow => StatusCode::REQUEST_TIMEOUT,
             Self::NotJson => StatusCode::BAD_REQUEST,
-            Self::Attempt(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Attempt(_) | Self::Join(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::LibrariesUnread => StatusCode::INTERNAL_SERVER_ERROR,
             Self::NotFound => StatusCode::NOT_FOUND,
         }
@@ -110,6 +114,7 @@ impl Refusal {
             Self::TooSlow => "request_timeout",
             Self::NotJson => "bad_request",
             Self::Attempt(_) => "refused",
+            Self::Join(_) => "join_refused",
             Self::LibrariesUnread => "libraries_unread",
             Self::NotFound => "not_found",
         }
@@ -123,9 +128,10 @@ impl Refusal {
                 "This window can no longer take the Passphrase. Open it again from the app."
             }
             Self::NotJsonContent | Self::NotJson => "The window sent something it should not.",
-            Self::BodyTooLarge => "The Passphrase is too long.",
-            Self::TooSlow => "The window took too long to send the Passphrase.",
+            Self::BodyTooLarge => "What was entered is too long.",
+            Self::TooSlow => "The window took too long to send what was entered.",
             Self::Attempt(refused) => return Cow::Owned(refused.line()),
+            Self::Join(refused) => refused.line(),
             Self::LibrariesUnread => "The Libraries on this device could not be listed.",
             Self::NotFound => "There is nothing here.",
         };

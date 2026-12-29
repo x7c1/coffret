@@ -16,6 +16,7 @@
 //! The server's lock file joins them for a reason of its own: nothing in it is
 //! secret, but a file another account could take the lock on is a file another
 //! account could keep this device's own server from ever starting (spec: LA-8).
+//! The one a join holds is kept the same way for the same reason.
 //!
 //! A file is written to a temporary neighbour and renamed over the target, so a
 //! run that dies mid-write leaves the previous contents rather than a truncated
@@ -23,7 +24,7 @@
 //! truncated by an interrupted write would have to authorize again, and the
 //! whole point of the cache is that it does not.
 //!
-//! The lock file is the one exception, and [`open_or_create_file`] is why it
+//! A lock file is the one exception, and [`open_or_create_file`] is why it
 //! needs one: what a lock belongs to is an open file description rather than a
 //! name, so the file has to be opened where it is and the descriptor kept. A
 //! rename under a holder would leave it holding a lock on a file nothing can

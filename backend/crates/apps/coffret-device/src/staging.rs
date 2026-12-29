@@ -57,6 +57,9 @@ pub(crate) struct Staging {
     staging: LibraryDir,
     /// The app folder this attempt cannot take back, where it created one.
     folder: Option<String>,
+    /// Whether the directory has taken its real name, so that there is nothing
+    /// left here to clear away.
+    published: bool,
 }
 
 impl Staging {
@@ -114,6 +117,7 @@ impl Staging {
             name: dir.name().to_owned(),
             staging,
             folder: None,
+            published: false,
         })
     }
 
@@ -154,7 +158,7 @@ impl Staging {
 
     /// Moves the finished directory to `dir`, the name the Library is known
     /// by, and reports where it now is.
-    pub(crate) fn publish(self, dir: &LibraryDir) -> Result<PathBuf> {
+    pub(crate) fn publish(mut self, dir: &LibraryDir) -> Result<PathBuf> {
         if let Err(cause) = fs::rename(self.staging.path(), dir.path()) {
             let failure = self.failed(
                 CreationStep::Publish,
@@ -163,17 +167,34 @@ impl Staging {
             self.discard();
             return Err(failure);
         }
+        self.published = true;
         Ok(dir.path().to_path_buf())
     }
 
+    /// Ends an attempt that did not finish, removing what it had built so far:
+    /// what letting go of it does anyway, said where a flow decides it.
+    pub(crate) fn discard(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Staging {
     /// Removes what an attempt that did not finish had built so far.
+    ///
+    /// On the drop rather than on a call alone, because a flow is a future and
+    /// a future may be let go of at any of its waits: a person who cancels a
+    /// join while its consent is waited for ends it there, with no line of it
+    /// left to run, and what it built is cleared away all the same.
     ///
     /// Nothing is checked first: this is the device clearing away what it wrote
     /// for its own purposes, where absence is the outcome being sought rather
     /// than a state to find out about (spec: OC-8). A directory already gone is
     /// that outcome and is recorded as nothing at all — what is recorded below
     /// is a refusal, which is the only thing here a person could ever act on.
-    pub(crate) fn discard(self) {
+    fn drop(&mut self) {
+        if self.published {
+            return;
+        }
         if let Err(refused) = discard_directory(self.staging.path()) {
             // There is nothing to do about it and nothing that depends on it —
             // the Library is not on this device either way — so it is recorded

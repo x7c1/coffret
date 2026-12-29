@@ -67,6 +67,21 @@ fn a_library_already_being_served_is_recorded_without_its_name() {
     );
 }
 
+// LA-50: the person is told what is in the way and what to do about it, and of
+// no path.
+#[test]
+fn a_join_refused_for_another_says_to_wait_or_end_it() {
+    let refused = Error::AnotherJoinRunning { by: Some(4213) };
+    assert_eq!(
+        refused.to_string(),
+        "another join is running on this device as process 4213; wait for it to finish, or end \
+         it, and run this again"
+    );
+    assert_eq!(refused.redacted(), "Device::AnotherJoinRunning(by=4213)");
+    let anonymous = Error::AnotherJoinRunning { by: None };
+    assert!(!anonymous.to_string().contains("process"), "{anonymous}");
+}
+
 // The entropy source's refusal travels as the value it reported, so a
 // caller can read the kind it named off the chain. That kind is one of the
 // few things this vocabulary may write down, since it is about this
@@ -694,6 +709,14 @@ fn the_account_refusals_name_the_account_for_a_person_and_never_for_the_log() {
              a name while this device holds any: give --account with a name for the account the \
              folder is in",
             "Device::NoAccountReachesFolder",
+        ),
+        (
+            Error::NoAccountHoldsLibrary,
+            "none of the accounts this device reaches through this OAuth client has a Library \
+             that opens with this Recovery Code: check the code and the client, or, if the \
+             Library is in another Google account, give --account with a new name to consent with \
+             that one",
+            "Device::NoAccountHoldsLibrary",
         ),
         (
             Error::AccountNameRequired { held: 3 },

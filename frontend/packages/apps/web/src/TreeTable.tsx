@@ -26,7 +26,7 @@ import { droppedFiles, type Drop } from './drop';
 import { dropOutcome, type DropOutcome } from './dropTarget';
 import { freezingHere, isFreezing, rowFill, type RowFill } from './fill';
 import { size, time } from './humanize';
-import { CHOOSE_A_FOLDER, noFolderChosenLine } from './mapping';
+import { CHOOSE_A_FOLDER, noFolderChosenLine, rootLine } from './mapping';
 import { grabbed, moveLandingOver, moveLine } from './moving';
 import { parentOf, PROSPECTIVE } from './prospective';
 import { TRY_AGAIN } from './Region';
@@ -429,17 +429,16 @@ export function TreeTable({
   // would read as nothing at all.
   const nowhere = unheld && strandedKnown;
   const childFolders = rows.filter((row) => row.kind === 'folder' && parentOf(row.path) === contextPath).length;
-  // A Library root with no mapping of its own, no files sitting in it and
-  // folders below it is the ordinary shape of a device that mapped one
-  // top-level folder: the rows are folders that say for themselves, and there
-  // is nothing for a banner to explain. Nor over a path the Library names
-  // nothing at, where being offered to map it would have somebody choose a
-  // folder on this device for a part of the Library that does not exist.
+  // Over the Library root it stands for as long as anything in it has no folder
+  // on this device ([`rootLine`](./mapping)), and over a root with nothing in it.
+  // Not over a path the Library names nothing at, where being offered to map it
+  // would have somebody choose a folder on this device for a part of the Library
+  // that does not exist.
   const sayUnmapped =
     listing !== null &&
     !listing.mapped &&
     !unheld &&
-    !(root && listing.files.length === 0 && childFolders > 0);
+    !(root && childFolders > 0 && rootLine(listing) === null);
   // What is happening to this folder, said over the rows because it is true of
   // every one of them: the pages go up together, as Packs.
   const packing = listing !== null && freezingHere(freeze, listing.path);
@@ -875,6 +874,7 @@ export function TreeTable({
               path={listing.path}
               files={listing.files.length > 0}
               folders={childFolders > 0}
+              line={root ? rootLine(listing) : null}
               onMap={onMap}
             />
           )}
@@ -1660,12 +1660,15 @@ function Unmapped({
   path,
   files,
   folders,
+  line,
   onMap,
 }: {
   root: boolean;
   path: string;
   files: boolean;
   folders: boolean;
+  /** What it says over a Library root holding something. */
+  line: string | null;
   onMap: (prefix: string | null) => void;
 }) {
   const top = path.split('/')[0];
@@ -1679,16 +1682,15 @@ function Unmapped({
   );
   return (
     <Banner tone={COLOR.warn} background={COLOR.warnGround}>
-      {root && !files && !folders ? (
+      {line !== null ? (
         <>
-          {noFolderChosenLine(null)}: this Library holds nothing yet, and a folder on this
-          device is where its first files are kept
+          {line}
           {button(null)}
         </>
       ) : root ? (
         <>
-          {noFolderChosenLine(null)}: files sitting directly in it cannot be fetched, though
-          a folder below can have one of its own
+          {noFolderChosenLine(null)}: this Library holds nothing yet, and a folder on this
+          device is where its first files are kept
           {button(null)}
         </>
       ) : (

@@ -24,8 +24,15 @@ pub use file_resource::{FileResource, FILE_FIELDS, LIST_FIELDS};
 mod generated_ids;
 pub use generated_ids::GeneratedIds;
 
+mod listing_page;
+pub use listing_page::listing_page;
+#[cfg(test)]
+pub use listing_page::PAGE_SIZE;
+
 mod live_files_query;
-pub use live_files_query::{live_files_query, name_prefixes_query, name_query};
+pub use live_files_query::{
+    app_folders_query, live_files_query, name_prefixes_query, name_query, FOLDER_MIME_TYPE,
+};
 
 mod upload_session;
 pub use upload_session::UploadSession;

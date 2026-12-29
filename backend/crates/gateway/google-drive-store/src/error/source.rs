@@ -18,7 +18,8 @@ impl error::Error for Error {
             Self::EntropyUnavailable { cause } => Some(cause),
             Self::AppFolderNotCreated { cause, .. }
             | Self::AppFolderUnreadable { cause, .. }
-            | Self::LibraryObjectUnreadable { cause, .. } => Some(cause),
+            | Self::LibraryObjectUnreadable { cause, .. }
+            | Self::AppFoldersNotListed { cause } => Some(cause),
             // Nothing a Rust error reported: what these carry is what a remote
             // said, or a fact this layer put together itself — that nothing was
             // cached, that nothing came back in time, that the key handed over
