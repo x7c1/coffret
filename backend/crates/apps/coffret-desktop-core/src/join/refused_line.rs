@@ -19,10 +19,9 @@ pub(super) fn refused_line(refused: &Error) -> &'static str {
             "What was granted in the browser is not the access Coffret needs. \
              Try again, and allow what the page asks for."
         }
-        JoinRefusal::ClientSecretNeeded => {
-            "Google refused the OAuth client: it has a client secret, which has to be entered too."
-        }
-        JoinRefusal::ClientRefused => {
+        // The first is of a client given without its secret, which this window
+        // takes no submission without.
+        JoinRefusal::ClientSecretNeeded | JoinRefusal::ClientRefused => {
             "Google refused the OAuth client. Check its ID and its secret."
         }
         JoinRefusal::Unreachable => {

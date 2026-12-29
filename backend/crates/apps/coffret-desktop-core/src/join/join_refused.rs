@@ -9,6 +9,8 @@ use crate::RecoveryCodeDefect;
 pub(crate) enum JoinRefused {
     /// No OAuth client was named.
     NoClient,
+    /// The OAuth client's secret was not entered.
+    NoClientSecret,
     /// The Recovery Code is empty, or longer than one is.
     RecoveryCode(RecoveryCodeDefect),
     /// No Passphrase was chosen.
@@ -29,6 +31,7 @@ impl JoinRefused {
     pub(crate) fn line(&self) -> &'static str {
         match self {
             Self::NoClient => "Enter the OAuth client ID.",
+            Self::NoClientSecret => "Enter the OAuth client secret.",
             Self::RecoveryCode(RecoveryCodeDefect::Empty) => "Enter the Recovery Code.",
             Self::RecoveryCode(RecoveryCodeDefect::TooLong) => {
                 "That is too long to be a Recovery Code. Enter the code and nothing else."
@@ -47,6 +50,7 @@ impl JoinRefused {
     pub(crate) fn word(&self) -> &'static str {
         match self {
             Self::NoClient => "client",
+            Self::NoClientSecret => "client_secret",
             Self::RecoveryCode(RecoveryCodeDefect::Empty) => "recovery_code_empty",
             Self::RecoveryCode(RecoveryCodeDefect::TooLong) => "recovery_code_too_long",
             Self::EmptyPassphrase => "passphrase_empty",

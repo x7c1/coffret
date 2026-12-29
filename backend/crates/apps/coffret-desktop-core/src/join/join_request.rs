@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 /// wipes it, so it has no `Debug` and is not `Clone`.
 pub(crate) struct JoinRequest {
     pub(crate) client_id: String,
-    pub(crate) client_secret: Option<String>,
+    pub(crate) client_secret: String,
     pub(crate) recovery_code: Zeroizing<String>,
     /// The Passphrase the join stores the Master Key under, as typed first.
     pub(crate) passphrase: Passphrase,

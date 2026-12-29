@@ -37,7 +37,7 @@ pub(super) async fn run(turn: JoinTurn, token: Zeroizing<String>, request: JoinR
     let provider = JoinedProvider::Drive {
         folder_id: None,
         client_id,
-        client_secret,
+        client_secret: Some(client_secret),
         account: None,
     };
     let joined = tokio::select! {
