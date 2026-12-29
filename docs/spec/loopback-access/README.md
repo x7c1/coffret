@@ -673,13 +673,16 @@ Concept background: [Library](../../concepts/library/),
     open, the window says so and shows the ordinary form, which now lists it.
   - One join is under way at a time, on the device and not in the window alone: a
     join holds an exclusive advisory lock of the operating system's while it
-    builds, `coffret join` as much as the app's, and one started meanwhile is
-    refused before it reads a secret or touches anything of the first, saying
-    that another is running and to wait for it or end it. The lock goes however
-    its holder ends. One that is cancelled from its window, refused, or left
-    waiting until the consent's own time runs out leaves nothing of it on the
-    device — no Library, no account, nothing half built — and so does one whose
-    window closes or whose app quits; the next one starts from nothing. Once the
+    builds, `coffret join` as much as the app's, and creating a Library
+    (`coffret init`) takes the same hold while it builds, since it builds in the
+    same new account's directory. A join or a creation started meanwhile is
+    refused before it reads a secret or touches anything of the holder, saying
+    that another join or another Library being created is running and to wait
+    for it or end it. The lock goes however its holder ends. A join that is
+    cancelled from its window, refused, or left waiting until the consent's own
+    time runs out leaves nothing of it on the device — no Library, no account,
+    nothing half built — and so does one whose window closes or whose app quits;
+    the next one starts from nothing. Once the
     join has put its Library on the device, the Library stays: a join cancelled
     after that and before it opens the Library leaves it unopened, for the
     ordinary form. A window loaded afresh while the join goes on is told where it

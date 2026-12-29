@@ -31,4 +31,7 @@ pub use run::create_library;
 pub(crate) use run::create_library_through;
 
 #[cfg(test)]
+mod one_at_a_time_tests;
+
+#[cfg(test)]
 mod tests;

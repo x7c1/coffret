@@ -16,7 +16,8 @@
 //! The server's lock file joins them for a reason of its own: nothing in it is
 //! secret, but a file another account could take the lock on is a file another
 //! account could keep this device's own server from ever starting (spec: LA-8).
-//! The one a join holds is kept the same way for the same reason.
+//! The one a join or a Library's creation holds is kept the same way for the
+//! same reason.
 //!
 //! A file is written to a temporary neighbour and renamed over the target, so a
 //! run that dies mid-write leaves the previous contents rather than a truncated
