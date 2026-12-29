@@ -3,7 +3,7 @@ use std::sync::Arc;
 use coffret_model::Generation;
 use tracing::info;
 
-use crate::commit::{catch_up, keep_caught_up, CommitResult};
+use crate::commit::{catch_up_watched, keep_caught_up, CommitResult};
 use crate::index::Index;
 use crate::sync::{complete_after_catch_up, PendingWork};
 
@@ -56,12 +56,13 @@ pub async fn catch_up_catalog(request: CatchUpRequest<'_>) -> CommitResult<Catch
         now,
         policy,
         memory,
+        progress,
     } = request;
 
     let from = head_of(index).await?;
     let entries_before = entry_count(index).await?;
 
-    let caught = catch_up(store, index, keys.control(), &policy.retry).await?;
+    let caught = catch_up_watched(store, index, keys.control(), &policy.retry, progress).await?;
     // Where the catalog moved, the envelopes of the generation it now stands
     // at are kept on this device, so that the fetches after it open their
     // Containers without reading the Keyring (spec: KL-19).

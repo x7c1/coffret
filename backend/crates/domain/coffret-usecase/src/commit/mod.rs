@@ -74,7 +74,7 @@ pub(crate) use after_commit::{checkpoint_head, Checkpointed};
 mod candidate;
 
 mod catch_up;
-pub(crate) use catch_up::{catch_up, read_records, CaughtUp};
+pub(crate) use catch_up::{catch_up, catch_up_watched, read_records, CaughtUp};
 
 #[cfg(test)]
 mod catch_up_tests;

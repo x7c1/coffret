@@ -48,6 +48,7 @@ fn request(prefix: &str) -> JoinLibraryRequest {
             path_style: true,
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 
@@ -359,6 +360,7 @@ fn drive_request() -> JoinLibraryRequest {
             account: None,
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 

@@ -4,6 +4,7 @@ use crate::fetch::FetchMemory;
 use crate::index::Index;
 use crate::library_keys::LibraryKeys;
 use crate::object_store::ObjectStore;
+use crate::progress::{Progress, UNWATCHED};
 use crate::spool::Spool;
 
 /// Everything one run of [`catch_up_catalog`](super::catch_up_catalog) works
@@ -49,6 +50,9 @@ pub struct CatchUpRequest<'a> {
     /// fetches answer from the catalog as it stands is handed it here, rather
     /// than having each of them list again. `None`, the default, keeps nothing.
     pub memory: Option<&'a FetchMemory>,
+    /// Where the run says how many of the control objects it is to read it has
+    /// read.
+    pub progress: &'a dyn Progress,
 }
 
 impl<'a> CatchUpRequest<'a> {
@@ -69,6 +73,7 @@ impl<'a> CatchUpRequest<'a> {
             now,
             policy: CommitPolicy::default(),
             memory: None,
+            progress: &UNWATCHED,
         }
     }
 
@@ -79,6 +84,12 @@ impl<'a> CatchUpRequest<'a> {
     /// made untrue (spec: KL-15).
     pub fn remembering(mut self, memory: &'a FetchMemory) -> Self {
         self.memory = Some(memory);
+        self
+    }
+
+    /// The same run, reporting its progress to `progress`.
+    pub fn watched_by(mut self, progress: &'a dyn Progress) -> Self {
+        self.progress = progress;
         self
     }
 }

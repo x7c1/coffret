@@ -7,7 +7,9 @@ use coffret_model::{ControlObjectKind, ControlObjectName, Generation, Redacted};
 use tracing::warn;
 
 use super::adopt::Adoptable;
+use super::ahead::Ahead;
 use super::held::Held;
+use super::tally::Tally;
 use super::Reading;
 use crate::commit::commit_error::{CommitError, CommitResult, ControlObjectFault};
 use crate::commit::manifest_pieces::{kept_pieces, read_pieces};
@@ -51,8 +53,9 @@ use crate::error::Error;
 pub(super) async fn adoptable(
     reading: &Reading<'_>,
     generation: Generation,
-    fetched: &mut Held,
+    (ahead, fetched): (&mut Ahead<'_>, &mut Held),
     pieces: &mut Option<PieceListing>,
+    tally: &mut Tally<'_>,
 ) -> CommitResult<Option<Adoptable>> {
     let mut names = Vec::with_capacity(2);
     if reading.listing.has_snapshot(generation) {
@@ -64,7 +67,14 @@ pub(super) async fn adoptable(
 
     for name in names {
         let spelling = name.to_string();
-        let decoded = match reading.open(&name).await {
+        let opened = match ahead.take(&name).await {
+            Some(opened) => {
+                tally.read_one();
+                opened
+            }
+            None => reading.open(&name).await,
+        };
+        let decoded = match opened {
             Ok(Some(decoded)) => decoded,
             // Gone between the listing and the fetch: an object that is not
             // there is not a checkpoint this device can start from.
@@ -91,12 +101,14 @@ pub(super) async fn adoptable(
                     *pieces = Some(PieceListing::read(reading.store, reading.retry).await?);
                 }
                 let pieces = pieces.as_ref().expect("the pieces were just listed");
+                tally.expects(manifest.pieces().len());
                 let payload = match read_pieces(
                     reading.store,
                     reading.retry,
                     reading.keys,
                     pieces,
                     &manifest,
+                    || tally.read_one(),
                 )
                 .await?
                 {

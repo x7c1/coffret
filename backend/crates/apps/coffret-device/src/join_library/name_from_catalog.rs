@@ -10,6 +10,7 @@ use coffret_usecase::{Index, LibraryKeys, ObjectStore};
 use tracing::warn;
 
 use super::run::OPERATION;
+use super::JoinProgress;
 use crate::device_time::now;
 use crate::error::{Error, Result};
 use crate::findings::Findings;
@@ -43,16 +44,14 @@ pub(super) async fn name_from_catalog(
     store: Arc<dyn ObjectStore>,
     staging: &Staging,
     keys: &LibraryKeys,
+    progress: &JoinProgress,
 ) -> Result<ReadFromCatalog> {
     let caught: Result<ReadFromCatalog> = async {
         let index = SqliteIndex::open(staging.staged().index_file())?;
-        let outcome = catch_up_catalog(CatchUpRequest::new(
-            store.as_ref(),
-            &index,
-            keys,
-            &UnixFs::new(),
-            now(),
-        ))
+        let outcome = catch_up_catalog(
+            CatchUpRequest::new(store.as_ref(), &index, keys, &UnixFs::new(), now())
+                .watched_by(progress),
+        )
         .await?;
         Ok(ReadFromCatalog {
             name: index.library_name().await?,

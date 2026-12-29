@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use coffret_device::{
-    join_library, FoundOnStorage, JoinLibraryRequest, JoinedLibrary, JoinedProvider, Passphrase,
-    Redacted, ReferencingPassphrase,
+    join_library, FoundOnStorage, JoinLibraryRequest, JoinProgress, JoinedLibrary, JoinedProvider,
+    Passphrase, Redacted, ReferencingPassphrase,
 };
 use zeroize::Zeroizing;
 
@@ -88,6 +88,10 @@ async fn join(
         // The device holds no Library, so there is none whose Passphrase could
         // be asked for.
         referencing_passphrase: ReferencingPassphrase::unasked(),
+        progress: JoinProgress::by({
+            let shared = Arc::clone(shared);
+            move |step| shared.joins.move_to(JoinStage::reading(step))
+        }),
     };
     join_library(
         request,

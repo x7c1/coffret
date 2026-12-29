@@ -184,9 +184,19 @@ Concept background: [Index Snapshot](../../concepts/index-snapshot/),
     it by, and holds the range the manifest gives it, and the pieces together
     make one Snapshot (FM-16). A manifest whose pieces fail any of these is
     stepped over as a candidate that does not open is, a piece whose declared
-    length is past its kind's ceiling (FM-11) included. The pieces are read one
-    at a time and are not held under CK-12's budgets, which bound the records
-    the walk keeps. *(Form: test)*
+    length is past its kind's ceiling (FM-11) included. The pieces are not
+    held under CK-12's budgets, which bound the records the walk keeps.
+    *(Form: test)*
+  - A device asks Storage for eight of these objects at a time at most: the
+    records past the newest ordinary Snapshot, all of which the catch-up wants
+    whatever its walk finds, and the pieces of the manifest it reads. Whichever
+    arrives first, they are taken in the order they would be read one by one, so
+    the outcome does not vary with it. What waits for its turn is held beside
+    CK-12's budgets. The number is this build's parameter, not a format constant.
+    *(Form: test)*
+  - Whoever waits at a catch-up that a join runs is told how many of these
+    objects were read out of how many, from where the manifest says how many
+    pieces there are. *(Form: test)*
   - A candidate in a form no reader takes — a whole-Library Snapshot (FM-16)
     — is not stepped over: it opens, and is refused as a schema this build
     does not read (FM-16), not taken for a candidate that does not open. The

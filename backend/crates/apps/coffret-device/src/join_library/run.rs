@@ -363,7 +363,8 @@ where
 
     let settings = DeviceSettings::new(library_id, provider);
     library_files::write(staging, &settings, reach)?;
-    let ReadFromCatalog { name, findings } = name_from_catalog(store, staging, &keys).await?;
+    let ReadFromCatalog { name, findings } =
+        name_from_catalog(store, staging, &keys, &request.progress).await?;
     let settings = match name {
         Some(name) => {
             let settings = settings.named(Some(name.into_string()));

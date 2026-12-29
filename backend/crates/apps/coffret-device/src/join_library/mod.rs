@@ -27,6 +27,9 @@ mod join_lock;
 mod join_library_request;
 pub use join_library_request::{JoinLibraryRequest, JoinedProvider};
 
+mod join_progress;
+pub use join_progress::JoinProgress;
+
 mod joined_library;
 pub use joined_library::JoinedLibrary;
 

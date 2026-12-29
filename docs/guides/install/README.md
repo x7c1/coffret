@@ -73,8 +73,9 @@ since Coffret looks for it by its name, `coffret-` and 16 characters after it.
 Press *Join*, and Google's consent page opens in your default browser. Choose
 the account that holds the Library and allow what it asks for; the window waits
 meanwhile, opens the page again if you closed it, and can cancel. Then the
-Library is joined, which may take a while, and the explorer opens on it: you are
-not asked for the Passphrase again. A join that is refused or cancelled, or whose
+Library is joined: its file list is read, and the window shows how much of it was,
+which takes the longer the more files there are. The explorer then opens on it, and
+you are not asked for the Passphrase again. A join that is refused or cancelled, or whose
 window you close, leaves nothing on the device; the form keeps the client, and
 asks for the Recovery Code and the Passphrase again.
 

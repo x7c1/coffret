@@ -24,6 +24,7 @@ fn request(folder_id: Option<&str>) -> JoinLibraryRequest {
             account: None,
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 

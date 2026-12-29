@@ -25,6 +25,7 @@ fn request(folder_id: Option<&str>) -> JoinLibraryRequest {
             account: None,
         },
         referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+        progress: crate::JoinProgress::unwatched(),
     }
 }
 
@@ -298,6 +299,7 @@ async fn a_given_prefix_is_refused_to_another_librarys_recovery_code() {
                 path_style,
             },
             referencing_passphrase: crate::ReferencingPassphrase::unasked(),
+            progress: crate::JoinProgress::unwatched(),
         },
         || Ok(Zeroizing::new(wanted.recovery_code.to_grouped_string())),
         passphrase,

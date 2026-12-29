@@ -12,10 +12,14 @@ use crate::control_head::ControlHead;
 use crate::error::Error;
 use crate::index::Index;
 use crate::object_store::ObjectStore;
+use crate::progress::{Progress, UNWATCHED};
 use crate::retry::RetryPolicy;
 
 mod adopt;
 use adopt::adopt;
+
+mod ahead;
+use ahead::Ahead;
 
 mod candidates;
 use candidates::adoptable;
@@ -28,6 +32,9 @@ pub(super) use held::MAX_HELD_RECORDS;
 
 mod replay;
 use replay::replay;
+
+mod tally;
+use tally::Tally;
 
 /// What reading the Library's control state takes.
 ///
@@ -124,6 +131,21 @@ pub(crate) async fn catch_up(
     keys: &ControlKeys,
     retry: &RetryPolicy,
 ) -> CommitResult<CaughtUp> {
+    catch_up_watched(store, index, keys, retry, &UNWATCHED).await
+}
+
+/// [`catch_up`], reporting to `progress` how many of the control objects it is to
+/// read it has read.
+///
+/// The count is complete once everything was read, and says no more while the
+/// Index takes it in.
+pub(crate) async fn catch_up_watched(
+    store: &dyn ObjectStore,
+    index: &dyn Index,
+    keys: &ControlKeys,
+    retry: &RetryPolicy,
+    progress: &dyn Progress,
+) -> CommitResult<CaughtUp> {
     let listing = ControlListing::read(store, retry).await?;
     let newest_head = listing.newest_head();
     let mut newest_checkpoint = listing.newest_snapshot();
@@ -145,14 +167,34 @@ pub(crate) async fn catch_up(
     // none — one that keeps its own Index — never lists the pieces.
     let mut pieces = None;
 
-    for generation in listing.checkpoint_candidates() {
+    let candidates = listing.checkpoint_candidates();
+    let past_the_newest = |generation: &&Generation| {
+        Some(**generation) > held && Some(**generation) > listing.newest_snapshot()
+    };
+    let certain: Vec<Generation> = candidates
+        .iter()
+        .take_while(past_the_newest)
+        .copied()
+        .collect();
+    let then_a_snapshot = listing.newest_snapshot() > held;
+    let mut tally = Tally::of(progress, certain.len(), then_a_snapshot);
+    let mut ahead = Ahead::of(&reading, &certain);
+
+    for generation in candidates {
         if held.is_some_and(|held| generation <= held) {
             // Everything below here is older than what this Index already
             // stands at, and the older of the two starting points is not the
             // one CK-9 takes.
             break;
         }
-        let Some(adoptable) = adoptable(&reading, generation, &mut fetched, &mut pieces).await?
+        let Some(adoptable) = adoptable(
+            &reading,
+            generation,
+            (&mut ahead, &mut fetched),
+            &mut pieces,
+            &mut tally,
+        )
+        .await?
         else {
             continue;
         };
@@ -166,6 +208,8 @@ pub(crate) async fn catch_up(
         newest_checkpoint = newest_checkpoint.max(Some(generation));
         break;
     }
+
+    drop(ahead);
 
     if fetched.passed_over() > 0 {
         debug!(
