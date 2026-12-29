@@ -41,6 +41,10 @@ impl JoinSubmission {
         if client_id.is_empty() {
             return Err(JoinRefused::NoClient);
         }
+        let client_secret = self
+            .client_secret
+            .into_secret()
+            .ok_or(JoinRefused::NoClientSecret)?;
         let recovery_code = self
             .recovery_code
             .into_text()
@@ -55,7 +59,7 @@ impl JoinSubmission {
         }
         Ok(JoinRequest {
             client_id: client_id.to_owned(),
-            client_secret: self.client_secret.into_secret(),
+            client_secret,
             recovery_code,
             passphrase,
             opening,

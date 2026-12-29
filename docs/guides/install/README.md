@@ -47,12 +47,13 @@ one another device created in Google Drive. Have these at hand:
 
 - **An OAuth client**, the registration in Google Cloud that Coffret reaches
   Google Drive through: its client ID, which ends in
-  `.apps.googleusercontent.com`, and its client secret if it has one. Coffret
+  `.apps.googleusercontent.com`, and its client secret. Coffret
   ships no client of its own, and Google shows the Library only to clients of the
   Google Cloud project it was created through. In that project, the
   [Clients page](https://console.cloud.google.com/auth/clients) lists the clients
-  there are and makes new ones. Which to use is up to you:
-  - *One made for this device*, of the type *Desktop app*. No secret has to be
+  there are and makes new ones. It has to be of the type *Desktop app*. Which to
+  use is up to you:
+  - *One made for this device.* No secret has to be
     carried between devices, and if the device is lost its client can be deleted
     without touching the others.
   - *The one another device uses.* Google shows a client secret in full only as

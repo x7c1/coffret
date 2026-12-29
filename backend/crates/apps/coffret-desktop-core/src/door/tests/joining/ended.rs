@@ -268,7 +268,7 @@ fn a_join_submitted_as_the_app_quits_goes_no_further() {
     case.run(async {
         let request = crate::join::JoinRequest {
             client_id: CLIENT_ID.to_owned(),
-            client_secret: None,
+            client_secret: CLIENT_SECRET.to_owned(),
             recovery_code: zeroize::Zeroizing::new(joining.code()),
             passphrase: passphrase(),
             opening: passphrase(),
