@@ -650,12 +650,9 @@ Concept background: [Library](../../concepts/library/),
   else. The form asks for an OAuth client ID, the client secret where the client
   has one, the Recovery Code, and a new Passphrase for this device, twice. The
   Library is the one the Recovery Code opens among those the account holds
-  (FM-18), so its folder is not asked for. It may be given all the same, as its
-  address, `https://drive.google.com/drive/folders/<id>`, with `u/<n>/` before
-  `folders` and a query or a fragment after the ID where the browser put them, or
-  as the ID alone; the account's folders are then not listed.
+  (FM-18), so its folder is not asked for.
   - What can be refused without asking anybody is refused as the submission is
-    taken: a folder given as neither, no client ID, a Recovery Code that is
+    taken: no client ID, a Recovery Code that is
     missing or longer than any is (DK-10), a Passphrase that is empty or typed
     two ways, a Library already on the device, and a join already under way.
     Whether the Recovery Code is one (KD-11) is the join's own first question,
@@ -665,16 +662,13 @@ Concept background: [Library](../../concepts/library/),
     tell the person before the Library is opened, opening it, ended, or refused.
     A refusal is one sentence that names no path and no folder and repeats
     nothing that was entered. That no Library of the account opens with the
-    Recovery Code, that the account shows the client no Library at all, that a
-    Library there could not be read, and that the Library in the folder given
-    does not open with the code each have a sentence of their own.
+    Recovery Code, that the account shows the client no Library at all, and that a
+    Library there could not be read each have a sentence of their own.
   - Once the join has ended, the Library is opened with the Passphrase just
     chosen, along the path an ordinary submission takes, and nobody is asked for
     it again. Where the folder holds nothing of the Library yet, the person is
     told so first; they are told likewise where the Library's name could not be
-    read from what the folder holds, and, if the Recovery Code did not open the
-    Keyring there either, that the code may be another Library's. A code the
-    Keyring shows to be another Library's is refused instead (FM-18). Where the Library was joined and does not
+    read from what the folder holds. Where the Library was joined and does not
     open, the window says so and shows the ordinary form, which now lists it.
   - One join is under way at a time, on the device and not in the window alone: a
     join holds an exclusive advisory lock of the operating system's while it

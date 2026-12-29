@@ -17,8 +17,7 @@
 // place.
 //
 // *Join*, as the app starts on a device that holds no Library: the form that
-// joins one kept in Google Drive. The Library is found by its
-// Recovery Code, so its folder is an optional field. `POST /join` is answered as
+// joins one kept in Google Drive, which is found by its Recovery Code. `POST /join` is answered as
 // soon as the join has begun, and the page asks where it stands (`GET /join`)
 // until it ends: waiting for the consent, which the app opens in the system
 // browser, being joined, or refused in one sentence. Once the Library is open
@@ -30,8 +29,7 @@
 // sentence to show, and whether the token has ended with it: after a few
 // refused tries the window has to be opened again from the app. The Passphrase
 // fields and the Recovery Code's are emptied whatever the answer; where a join
-// is refused, the OAuth client and the folder, where one was given, stay as they
-// were typed.
+// is refused, the OAuth client stays as it was typed.
 "use strict";
 
 const form = document.getElementById("unlock");
@@ -41,7 +39,6 @@ const open = document.getElementById("open");
 const refusal = document.getElementById("refusal");
 
 const join = document.getElementById("join");
-const folder = document.getElementById("folder");
 const clientId = document.getElementById("client-id");
 const clientSecret = document.getElementById("client-secret");
 const recoveryCode = document.getElementById("recovery-code");
@@ -295,7 +292,6 @@ join.addEventListener("submit", async (event) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        folder: folder.value,
         client_id: clientId.value,
         client_secret: clientSecret.value,
         recovery_code: recoveryCode.value,

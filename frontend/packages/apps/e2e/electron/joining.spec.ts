@@ -1,6 +1,5 @@
 // The desktop app on a device that holds no Library: the Passphrase window
-// offers the form that joins one kept in Google Drive, which can be submitted
-// with no folder, and a Recovery Code that is not one is refused there.
+// offers the form that joins one kept in Google Drive, and a Recovery Code that is not one is refused there.
 //
 // It stops short of the consent, which is a person's to give: the refusal is
 // made before a consent page is asked for, so nothing is opened in a browser
@@ -45,16 +44,6 @@ test('offer to join a Library where the device holds none, and refuse a malforme
       }
     }
 
-    // The Library is found by its Recovery Code. Its folder is folded away, for
-    // whoever wants to give it, and the form goes without.
-    const folder = door.locator('#folder');
-    await expect(folder).toBeHidden();
-    await expect(folder).not.toHaveAttribute('required');
-    await door.locator('#locating summary').click();
-    await expect(folder).toBeVisible();
-    await door.locator('#locating summary').click();
-    await expect(folder).toBeHidden();
-
     await door.locator('#client-id').fill(CLIENT_ID);
     await door.locator('#recovery-code').fill(NOT_A_CODE);
     await door.locator('#chosen').fill(setting.passphrase);
@@ -62,8 +51,7 @@ test('offer to join a Library where the device holds none, and refuse a malforme
     await door.screenshot({ path: path.join(setting.screenshots, 'desktop', '07-join.png') });
     await door.locator('#begin').click();
 
-    // Said in the form, which was submitted without a folder and can be
-    // submitted again: what is not a secret is still there, and every secret is
+    // Said in the form, which can be submitted again: what is not a secret is still there, and every secret is
     // gone.
     const refusal = door.locator('#join-refusal');
     await expect(refusal).toContainText('not a Recovery Code');

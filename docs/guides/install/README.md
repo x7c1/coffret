@@ -65,10 +65,10 @@ one another device created in Google Drive. Have these at hand:
   device uses, and is typed twice.
 
 You need not know where in Google Drive the Library is: Coffret looks through the
-Libraries of the account and takes the one your Recovery Code opens. If it does
-not find the Library, unfold *The Library's folder (optional)* and give the
-folder's address, `https://drive.google.com/drive/folders/…`, or the ID at its
-end. The folder is called `coffret-` and 16 characters after it.
+Libraries of the account and takes the one your Recovery Code opens.
+If it says that it found none, check the account you chose in the browser, the
+OAuth client and the code; do not rename the Library's folder in Google Drive,
+since Coffret looks for it by its name, `coffret-` and 16 characters after it.
 
 Press *Join*, and Google's consent page opens in your default browser. Choose
 the account that holds the Library and allow what it asks for; the window waits
@@ -76,8 +76,7 @@ meanwhile, opens the page again if you closed it, and can cancel. Then the
 Library is joined, which may take a while, and the explorer opens on it: you are
 not asked for the Passphrase again. A join that is refused or cancelled, or whose
 window you close, leaves nothing on the device; the form keeps the client, and
-the folder if you gave one, and asks for the Recovery Code and the Passphrase
-again.
+asks for the Recovery Code and the Passphrase again.
 
 The window may have something to tell you before it opens the Library, which it
 does once you press *Open the Library*. The Library is on the device by then:
@@ -85,12 +84,8 @@ close the window instead, and the app asks for its Passphrase the next time it
 starts.
 
 If the window said that the Library's name could not be read, Coffret tries again
-each time it opens the Library. If the window also said that the Recovery Code
-could not be checked, and the explorer still shows nothing once the network is
-back, the code may have been another Library's. To join again with the right one,
-quit the app and delete the directory the join left under `libraries/` in
-[the state directory](#where-the-app-keeps-its-state); nothing in Google Drive is
-touched.
+each time it opens the Library. If the explorer still shows nothing once the network
+is back, [the logs](#where-the-app-keeps-its-state) say why.
 
 ## Where the app keeps its state
 

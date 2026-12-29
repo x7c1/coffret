@@ -1,3 +1,5 @@
+use coffret_model::ControlObjectName;
+
 use crate::device_settings::{DeviceSettings, ProviderSettings};
 
 /// One folder of a [`StubDrive`](super::StubDrive), whose objects are the ones
@@ -10,8 +12,10 @@ pub struct StubFolder {
     name: String,
     /// The bucket and the prefix its objects are kept under there.
     under: String,
-    /// Whether Drive refuses to hand over what is in it.
-    withheld: bool,
+    /// What Drive refuses to hand over of what is in it.
+    withheld: Withheld,
+    /// Whether its Keyring is all it holds.
+    keyring_alone: bool,
     /// Whether it is in the trash.
     trashed: bool,
 }
@@ -36,7 +40,8 @@ impl StubFolder {
             id: id.to_owned(),
             name: name.to_owned(),
             under: format!("{bucket}/{prefix}"),
-            withheld: false,
+            withheld: Withheld::Nothing,
+            keyring_alone: false,
             trashed: false,
         }
     }
@@ -48,7 +53,8 @@ impl StubFolder {
             name: name.to_owned(),
             // No bucket is called this, so nothing is ever found under it.
             under: format!("an empty Drive folder/{id}/"),
-            withheld: false,
+            withheld: Withheld::Nothing,
+            keyring_alone: false,
             trashed: false,
         }
     }
@@ -57,7 +63,24 @@ impl StubFolder {
     /// over.
     pub fn withheld(self) -> Self {
         Self {
-            withheld: true,
+            withheld: Withheld::All,
+            ..self
+        }
+    }
+
+    /// The same folder, whose Keyring Drive hands over and nothing else.
+    pub fn withheld_past_the_keyring(self) -> Self {
+        Self {
+            withheld: Withheld::AllButTheKeyring,
+            ..self
+        }
+    }
+
+    /// The same folder before anything was committed into it: its Keyring is
+    /// there, and no head nor anything else is.
+    pub fn with_the_keyring_alone(self) -> Self {
+        Self {
+            keyring_alone: true,
             ..self
         }
     }
@@ -71,8 +94,18 @@ impl StubFolder {
         }
     }
 
-    pub(super) fn is_withheld(&self) -> bool {
-        self.withheld
+    /// Whether Drive refuses to hand over the object called `name`.
+    pub(super) fn withholds(&self, name: &str) -> bool {
+        match self.withheld {
+            Withheld::Nothing => false,
+            Withheld::AllButTheKeyring => !of_the_keyring(name),
+            Withheld::All => true,
+        }
+    }
+
+    /// Whether the folder has the object called `name`, where the bucket does.
+    pub(super) fn has(&self, name: &str) -> bool {
+        !self.keyring_alone || of_the_keyring(name)
     }
 
     pub(super) fn is_trashed(&self) -> bool {
@@ -90,4 +123,16 @@ impl StubFolder {
     pub(super) fn under(&self) -> &str {
         &self.under
     }
+}
+
+/// What Drive refuses to hand over of a folder's objects.
+#[derive(Clone, Copy)]
+enum Withheld {
+    Nothing,
+    AllButTheKeyring,
+    All,
+}
+
+fn of_the_keyring(name: &str) -> bool {
+    name.starts_with(ControlObjectName::KEYRING_REPLICA_NAME_PREFIX)
 }

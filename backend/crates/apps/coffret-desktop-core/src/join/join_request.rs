@@ -3,13 +3,12 @@ use zeroize::Zeroizing;
 
 /// What a join needs of the person, as the door has read and checked it.
 ///
+/// No folder is among it: the Library is the one the Recovery Code opens
+/// (spec: FM-18).
+///
 /// It carries the Recovery Code and the Passphrase chosen, each in a type that
 /// wipes it, so it has no `Debug` and is not `Clone`.
 pub(crate) struct JoinRequest {
-    /// The Library's app folder, by the ID Drive minted for it, where the
-    /// person gave one: without it, the Library is the one the Recovery Code
-    /// opens (spec: FM-18).
-    pub(crate) folder_id: Option<String>,
     pub(crate) client_id: String,
     pub(crate) client_secret: Option<String>,
     pub(crate) recovery_code: Zeroizing<String>,

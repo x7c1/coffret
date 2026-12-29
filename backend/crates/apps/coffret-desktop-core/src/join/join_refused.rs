@@ -7,9 +7,6 @@ use crate::RecoveryCodeDefect;
 /// [`JoinStage::Refused`](super::JoinStage::Refused) instead.
 #[derive(Debug)]
 pub(crate) enum JoinRefused {
-    /// A folder was given, and is neither an address Drive shows a folder at nor
-    /// an ID.
-    NotAFolder,
     /// No OAuth client was named.
     NoClient,
     /// The Recovery Code is empty, or longer than one is.
@@ -31,11 +28,6 @@ impl JoinRefused {
     /// The one sentence the window shows, which repeats nothing entered.
     pub(crate) fn line(&self) -> &'static str {
         match self {
-            Self::NotAFolder => {
-                "That is not the address of a folder in Google Drive. \
-                 Open the Library's folder in your browser and copy the whole address, or leave \
-                 the field empty."
-            }
             Self::NoClient => "Enter the OAuth client ID.",
             Self::RecoveryCode(RecoveryCodeDefect::Empty) => "Enter the Recovery Code.",
             Self::RecoveryCode(RecoveryCodeDefect::TooLong) => {
@@ -54,7 +46,6 @@ impl JoinRefused {
     /// The fixed word the log records it by (spec: EL-1).
     pub(crate) fn word(&self) -> &'static str {
         match self {
-            Self::NotAFolder => "folder",
             Self::NoClient => "client",
             Self::RecoveryCode(RecoveryCodeDefect::Empty) => "recovery_code_empty",
             Self::RecoveryCode(RecoveryCodeDefect::TooLong) => "recovery_code_too_long",

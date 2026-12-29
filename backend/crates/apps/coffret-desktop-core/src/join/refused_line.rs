@@ -28,30 +28,16 @@ pub(super) fn refused_line(refused: &Error) -> &'static str {
         JoinRefusal::Unreachable => {
             "Google Drive could not be reached. Check the network and try again."
         }
-        JoinRefusal::FolderNotFound => {
-            "Google Drive shows no such folder to Coffret. Check the folder, the Google account \
-             chosen in the browser, and that the OAuth client is the one the Library was made with."
-        }
-        JoinRefusal::NotALibraryFolder => {
-            "That folder is not a Library's own folder. \
-             Open the one whose name starts with \u{201c}coffret-\u{201d} and copy its address, or \
-             leave the field empty."
-        }
-        JoinRefusal::NotThisRecoveryCode => {
-            "The Library in that folder does not open with this Recovery Code. The code is \
-             another Library's, or one from before that Library's keys were changed. Check the \
-             code, or leave the folder empty to have Coffret look for the Library the code opens."
-        }
         JoinRefusal::NoLibraryOpens => {
             "No Library in this Google account opens with this Recovery Code. The code may be \
              another Library's, or one from before the Library's keys were changed, or the \
              Library may be in another account. Check the code, and the account you choose in \
-             the browser. If both are right, fill in the Library's folder."
+             the browser."
         }
         JoinRefusal::NoLibraryInAccount => {
             "This OAuth client sees no Library in this Google account. The client has to be \
              of the Google Cloud project the Library was created through. Check the client ID, \
-             and the account you choose in the browser. If both are right, fill in the Library's folder."
+             and the account you choose in the browser."
         }
         JoinRefusal::LibraryUnread => {
             "A Library in this Google account could not be read from Google Drive, so it is not \
@@ -59,8 +45,8 @@ pub(super) fn refused_line(refused: &Error) -> &'static str {
         }
         JoinRefusal::KeyringDamaged => {
             "No Library in this Google account opens with this Recovery Code, but the keys of \
-             one there are damaged or missing, so that one may be yours. To join it all the same, \
-             fill in the Library's folder."
+             one there are damaged or missing, so that one may be yours. The coffret command can \
+             still join it, given its folder: coffret join --drive --folder-id."
         }
         JoinRefusal::LibraryHere => {
             "That Library is already on this device. Open it with its Passphrase."
@@ -69,7 +55,12 @@ pub(super) fn refused_line(refused: &Error) -> &'static str {
             "Coffret is already joining a Library on this device, in another window or from the \
              command line. Wait for that to finish, or cancel it there, and try again."
         }
-        JoinRefusal::Other => {
+        // The first three are of a folder that was given, and this window asks for
+        // none.
+        JoinRefusal::FolderNotFound
+        | JoinRefusal::NotALibraryFolder
+        | JoinRefusal::NotThisRecoveryCode
+        | JoinRefusal::Other => {
             "The Library could not be joined. Try again; if it fails again, Coffret's log says why."
         }
     }
