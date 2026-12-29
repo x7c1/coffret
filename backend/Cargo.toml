@@ -138,7 +138,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 # Reading a Passphrase from a terminal without echoing it, which no part of the
 # standard library does.
-rpassword = "7"
+rpassword = "8"
 # `bundled` compiles SQLite itself into the binary, so an Index file means the
 # same thing on every machine rather than whatever the host's libsqlite3 is.
 rusqlite = { version = "0.44", features = ["bundled"] }
