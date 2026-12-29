@@ -22,7 +22,6 @@ use crate::Event;
 /// opened.
 pub(super) async fn run(turn: JoinTurn, token: Zeroizing<String>, request: JoinRequest) {
     let JoinRequest {
-        folder_id,
         client_id,
         client_secret,
         recovery_code,
@@ -36,9 +35,9 @@ pub(super) async fn run(turn: JoinTurn, token: Zeroizing<String>, request: JoinR
         return turn.settle(cancelled());
     }
     let provider = JoinedProvider::Drive {
-        folder_id,
+        folder_id: None,
         client_id,
-        client_secret,
+        client_secret: Some(client_secret),
         account: None,
     };
     let joined = tokio::select! {
@@ -120,9 +119,8 @@ impl Drop for Waited<'_> {
 ///
 /// The last is a Library whose objects could not be read: the join stands, since
 /// what stopped the reading may be the network's, and the explorer would open on
-/// an empty Library with nobody told why. That the code may be another Library's
-/// is said only where it did not open the Keyring: a code that did is the
-/// Library's own.
+/// an empty Library with nobody told why. That the Recovery Code is the
+/// Library's is not in doubt there: the Library was found by it.
 fn notice(joined: &JoinedLibrary) -> Option<String> {
     let nothing_yet = (joined.found == FoundOnStorage::NothingYet).then(|| {
         "The folder holds nothing of this Library yet. That is usual for a Library an earlier \
@@ -132,17 +130,10 @@ fn notice(joined: &JoinedLibrary) -> Option<String> {
     });
     let nameless = (joined.found == FoundOnStorage::TheLibrary && joined.settings.name.is_none())
         .then(|| {
-            if joined.code_opened {
-                "The Library's name could not be read from its folder. Coffret tries again each \
-                 time it opens the Library. If the Library goes on having no name and looking \
-                 empty, Coffret's log says why."
-            } else {
-                "The Library's name could not be read from its folder, and the Recovery Code could \
-                 not be checked against the Library either. Coffret tries again each time it opens \
-                 the Library. If the Library goes on having no name and looking empty, the code \
-                 may be another Library's: Coffret's install guide says how to join again."
-            }
-            .to_owned()
+            "The Library's name could not be read. Coffret tries again each time it opens the \
+             Library. If the Library goes on having no name and looking empty, Coffret's log says \
+             why."
+                .to_owned()
         });
     let found = joined
         .findings

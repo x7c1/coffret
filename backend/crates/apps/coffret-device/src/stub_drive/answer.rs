@@ -38,11 +38,12 @@ pub(super) fn answer_to(drive: &StubDrive, request: &HttpRequest) -> (u16, Vec<u
     if !query.contains("alt=media") {
         return missing();
     }
-    let withheld = drive
-        .folders()
-        .iter()
-        .filter(|folder| folder.is_withheld())
-        .any(|folder| id.starts_with(&id_of(folder.under())));
+    let withheld = key_of(id).is_some_and(|key| {
+        drive.folders().iter().any(|folder| {
+            key.strip_prefix(folder.under())
+                .is_some_and(|name| folder.withholds(name))
+        })
+    });
     if withheld {
         return refused();
     }
@@ -119,6 +120,7 @@ fn objects_of(folder: &StubFolder, asked: &str) -> (u16, Vec<u8>) {
     let files: Vec<_> = objects
         .keys()
         .filter_map(|key| Some((key, key.strip_prefix(folder.under())?)))
+        .filter(|(_, name)| folder.has(name))
         .filter(|(_, name)| wanted.is_none_or(|wanted| wanted == *name))
         .map(|(key, name)| serde_json::json!({ "id": id_of(key), "name": name }))
         .collect();
@@ -168,4 +170,12 @@ fn refused() -> (u16, Vec<u8>) {
 /// one path segment whatever the key holds.
 fn id_of(key: &str) -> String {
     key.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The key of the object `id` names ([`id_of`]), where the bucket holds one.
+fn key_of(id: &str) -> Option<String> {
+    let objects = objects()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    objects.keys().find(|key| id_of(key) == id).cloned()
 }

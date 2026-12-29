@@ -67,7 +67,7 @@ describe('the Passphrase window', () => {
 
   it('is larger where it holds the form that joins a Library', () => {
     const joining = passphraseWindowOptions('linux', undefined, true);
-    expect(joining).toMatchObject({ width: 560, height: 730, resizable: false });
+    expect(joining).toMatchObject({ width: 560, height: 540, resizable: false });
     expect(joining.webPreferences).toEqual(windows.passphrase.webPreferences);
   });
 });

@@ -17,9 +17,6 @@ pub use consent_url::ConsentUrl;
 mod entered_client_secret;
 pub(crate) use entered_client_secret::EnteredClientSecret;
 
-mod folder_address;
-pub(crate) use folder_address::folder_id;
-
 mod join_refused;
 pub(crate) use join_refused::JoinRefused;
 

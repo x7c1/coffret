@@ -55,7 +55,6 @@ impl Joining {
     /// What the window submits where everything is typed as it should be.
     fn typed(&self) -> Value {
         json!({
-            "folder": format!("https://drive.google.com/drive/u/1/folders/{FOLDER_ID}?usp=sharing"),
             "client_id": CLIENT_ID,
             "client_secret": CLIENT_SECRET,
             "recovery_code": self.code(),

@@ -16,66 +16,31 @@
     </form>
     <form id="join" hidden>
       <h1>Join a Library in Google Drive</h1>
-      <p>
-        This device holds no Library yet. Fill this in to use one that another device keeps in
-        Google Drive. Your browser then asks you to allow Coffret access to it.
-      </p>
       <label for="client-id">OAuth client ID</label>
-      <p id="client-id-hint" class="hint">
-        A desktop client of the Google Cloud project the Library was created through: the same
-        client, or one made there for this device. Google Cloud lists and makes them under Clients.
-        The ID ends in “.apps.googleusercontent.com”.
-      </p>
+      <p id="client-id-hint" class="hint">From the Library's Google Cloud project</p>
       <input
         id="client-id"
         type="text"
+        placeholder="….apps.googleusercontent.com"
         aria-describedby="client-id-hint"
         autocomplete="off"
         spellcheck="false"
         required
       />
-      <label for="client-secret">OAuth client secret, if the client has one</label>
-      <input id="client-secret" type="password" autocomplete="off" />
+      <label for="client-secret">OAuth client secret</label>
+      <input id="client-secret" type="password" autocomplete="off" required />
       <label for="recovery-code">Recovery Code</label>
-      <p id="recovery-code-hint" class="hint">
-        The code you were given to keep when the Library was created. It starts with “coffret1”.
-      </p>
       <input
         id="recovery-code"
         type="password"
-        aria-describedby="recovery-code-hint"
+        placeholder="coffret1…"
         autocomplete="off"
         required
       />
-      <label for="chosen">A new Passphrase, for this device</label>
-      <p id="chosen-hint" class="hint">
-        Make one up. You will type it each time you open the Library on this device.
-      </p>
-      <input
-        id="chosen"
-        type="password"
-        aria-describedby="chosen-hint"
-        autocomplete="off"
-        required
-      />
-      <label for="chosen-again">The same Passphrase again</label>
+      <label for="chosen">New Passphrase for this device</label>
+      <input id="chosen" type="password" autocomplete="off" required />
+      <label for="chosen-again">Repeat the Passphrase</label>
       <input id="chosen-again" type="password" autocomplete="off" required />
-      <details id="locating">
-        <summary>The Library's folder (optional)</summary>
-        <label for="folder">The folder's address</label>
-        <p id="folder-hint" class="hint">
-          Leave this empty unless Coffret could not find the Library by its Recovery Code. To fill it
-          in, open the folder whose name starts with “coffret-” in Google Drive, and copy the
-          address from your browser.
-        </p>
-        <input
-          id="folder"
-          type="text"
-          aria-describedby="folder-hint"
-          autocomplete="off"
-          spellcheck="false"
-        />
-      </details>
       <button id="begin" type="submit">Join</button>
       <p id="join-refusal" role="alert"></p>
     </form>

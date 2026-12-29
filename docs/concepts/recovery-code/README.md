@@ -61,7 +61,7 @@ has the Master Key it carries and does not need a device's Passphrase.
   listing looks for, so a user does not rename the folder: a renamed one is not
   found (spec: FM-18, KL-1, RV-3).
   - `coffret join --drive` and the desktop app find a Library in Google Drive
-    this way, unless they are given its folder. In S3 the prefix is always
+    this way, unless the command is given its folder. In S3 the prefix is always
     given.
   - Where the folder or the prefix is given, a code that does not open the
     Keyring there is refused: it is another Library's, or one written before the

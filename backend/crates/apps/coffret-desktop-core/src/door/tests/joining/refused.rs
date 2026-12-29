@@ -33,7 +33,7 @@ fn a_join_is_refused_beside_a_library_and_beside_another_join() {
 }
 
 // LA-50, DK-10: everything that can be refused without asking anybody is: a
-// folder that is none, a client nobody named, a Recovery Code that is missing or
+// client nobody named or gave no secret of, a Recovery Code that is missing or
 // too long, and two Passphrases that differ. No consent page is asked for, and
 // no refusal repeats what was typed.
 #[test]
@@ -44,9 +44,8 @@ fn what_was_mistyped_is_refused_before_anybody_is_asked_for_a_consent() {
     let too_long = "qpzry".repeat(60);
     case.run(async {
         for (field, value, word) in [
-            ("folder", "https://example.com/drive/folders/abc", "folder"),
-            ("folder", "https://drive.google.com/drive/my-drive", "Drive"),
             ("client_id", "  ", "client"),
+            ("client_secret", "  ", "client secret"),
             ("recovery_code", "", "Recovery Code"),
             ("recovery_code", too_long.as_str(), "too long"),
             ("passphrase_again", "another passphrase", "not the same"),
@@ -156,7 +155,7 @@ fn refused_joins_count_against_the_window() {
     let token = case.token(DoorMode::Open);
     case.run(async {
         for attempt in 1..=MAX_REFUSED {
-            let typed = joining.typed_with("folder", "not a folder");
+            let typed = joining.typed_with("client_id", "");
             let answered = joining.submit(&token, typed).await;
             assert_refused(&answered, StatusCode::UNPROCESSABLE_ENTITY, "join_refused");
             assert_eq!(answered.json()["ended"], attempt == MAX_REFUSED);
