@@ -167,7 +167,7 @@ it('asks for a folder for a top-level folder or for the whole Library, in the sa
   expect(chooseLine('books')).toBe(
     'Files added are kept there as well as in the Library, and everything under “books” uses it.',
   );
-  expect(chooseLine(null)).toContain('everything in the Library uses it');
+  expect(chooseLine(null)).toContain('kept in it under their own names');
   expect(noFolderChosenLine('books')).toBe('No folder chosen for “books” yet');
   for (const said of [chooseTitle('books'), chooseLine(null), noFolderChosenLine(null)]) {
     expect(said).not.toMatch(/\bmap/i);

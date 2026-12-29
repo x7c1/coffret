@@ -140,7 +140,8 @@ drop can land. A prospective folder is one of two kinds:
 
 Either becomes an ordinary folder of the Library once an Entry under it is
 committed. A Library with nothing in it and nothing mapped is started from the
-explorer by mapping the root from the banner over it; there is no explorer
+explorer by mapping the root from the banner over it, and so is a device that
+has joined a Library and maps nothing yet; there is no explorer
 control for a sync, since a drop starts one.
 
 ## Examples

@@ -828,12 +828,31 @@ describe('the block over the rows', () => {
     cleanup();
 
     const root = mount(listing({ path: '', mapped: false, files: [file('loose.png', {}, '')] }));
-    expect(said()).toContain('No folder chosen for the Library yet');
+    expect(said()).toContain('Choose where this device keeps the Library’s files');
     fireEvent.click(screen.getByText('Choose a folder…'));
     expect(root.onMap).toHaveBeenCalledWith(null);
   });
 
-  it('keeps the banner back at a root holding only folders', () => {
+  // EP-9: one folder for the whole Library settles every top-level folder that
+  // has none, and leaves the ones that have their own.
+  it('offers one folder for the whole Library while a top-level folder has none', () => {
+    const none = [folder('albums', { mapped: false }, ''), folder('books', { mapped: false }, '')];
+    const { onMap } = mount(listing({ path: '', mapped: false, folders: none }));
+    expect(said()).toContain('Choose where this device keeps the Library’s files');
+    fireEvent.click(screen.getByText('Choose a folder…'));
+    expect(onMap).toHaveBeenCalledWith(null);
+    cleanup();
+
+    const one = [folder('albums', { mapped: true }, ''), folder('books', { mapped: false }, '')];
+    mount(listing({ path: '', mapped: false, folders: one }));
+    expect(said()).toContain('Choose where this device keeps the Library’s other files');
+    cleanup();
+
+    mount(listing({ path: '', mapped: true, folders: none.map((each) => ({ ...each, mapped: true })) }));
+    expect(screen.queryByText('Choose a folder…')).toBeNull();
+  });
+
+  it('keeps the banner back at a root whose folders each have one', () => {
     mount(listing({ path: '', mapped: false, folders: [folder('albums', { mapped: true }, '')] }));
     expect(screen.queryByText('Choose a folder…')).toBeNull();
   });
