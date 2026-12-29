@@ -121,13 +121,13 @@ pub async fn a_parcel_is_not_kept_for_an_entry_this_device_does_not_map(fixture:
         held(fixture, book.container_id).await.is_empty(),
         "nothing is held for the volume this device does not map",
     );
-    for page in 0..PAGES_PER_VOLUME {
+    for (page, (_, bytes)) in book.pages.iter().enumerate().take(PAGES_PER_VOLUME) {
         assert_eq!(
             read(
                 fixture.fs(),
                 &fixture.target_folder().join(format!("{page:03}.jpg")),
             ),
-            book.pages[page].1,
+            *bytes,
         );
     }
 }
