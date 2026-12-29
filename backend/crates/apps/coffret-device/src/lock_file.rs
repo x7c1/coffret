@@ -1,7 +1,8 @@
 //! A file one process at a time holds the operating system's lock on.
 //!
-//! [`ServerLock`] and the lock a join holds are both built on it. `flock` is
-//! released however its holder ends, `SIGKILL` included, so a file left behind
+//! [`ServerLock`] and the lock a join or a Library's creation holds are both
+//! built on it. `flock` is released however its holder ends, `SIGKILL`
+//! included, so a file left behind
 //! is one nobody holds, and the next run takes it with nothing deleted by hand.
 //! What the file says is for a refusal's sentence alone and never decides who
 //! holds it.

@@ -167,11 +167,24 @@ pub(crate) fn stub_bucket() -> &'static str {
 /// Creates an S3 Library called `name` against the stub bucket.
 pub(crate) async fn create_s3(name: &str) -> CreatedLibrary {
     state_dir();
+    let _turn = shared_device_turn().await;
     create_library(request(name), passphrase, |_| {
         panic!("an S3 Library asks nobody for consent")
     })
     .await
     .expect("an S3 Library needs nothing but this device and a bucket that answers")
+}
+
+/// The turn of a case creating a Library under [`state_dir`].
+///
+/// Creating a Library holds the device's one staging lock for as long as it
+/// runs, and refuses where another holds it (spec: LA-50). Every case under the
+/// shared state directory is on one device, so cases creating there take turns
+/// rather than refuse each other; a case on a device of its own
+/// ([`isolated`](crate::library_dir::isolated)) needs no turn.
+pub(crate) async fn shared_device_turn() -> tokio::sync::MutexGuard<'static, ()> {
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    TURN.lock().await
 }
 
 /// Creates an S3 Library called `name` the way another device would: on
