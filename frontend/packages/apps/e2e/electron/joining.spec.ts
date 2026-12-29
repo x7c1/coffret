@@ -16,6 +16,7 @@ const setting = fromEnvironment();
 
 /** It names no client: the join is refused before it is used. */
 const CLIENT_ID = 'coffret-e2e.apps.googleusercontent.com';
+const CLIENT_SECRET = 'not-a-client-secret';
 
 const NOT_A_CODE = 'coffret1notarecoverycode';
 
@@ -45,6 +46,7 @@ test('offer to join a Library where the device holds none, and refuse a malforme
     }
 
     await door.locator('#client-id').fill(CLIENT_ID);
+    await door.locator('#client-secret').fill(CLIENT_SECRET);
     await door.locator('#recovery-code').fill(NOT_A_CODE);
     await door.locator('#chosen').fill(setting.passphrase);
     await door.locator('#chosen-again').fill(setting.passphrase);
@@ -59,6 +61,7 @@ test('offer to join a Library where the device holds none, and refuse a malforme
     await expect(join).toBeVisible();
     await expect(door.locator('#begin')).toBeEnabled();
     await expect(door.locator('#client-id')).toHaveValue(CLIENT_ID);
+    await expect(door.locator('#client-secret')).toHaveValue(CLIENT_SECRET);
     for (const secret of ['#recovery-code', '#chosen', '#chosen-again']) {
       await expect(door.locator(secret)).toHaveValue('');
     }

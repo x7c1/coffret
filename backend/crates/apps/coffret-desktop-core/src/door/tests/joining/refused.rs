@@ -33,7 +33,7 @@ fn a_join_is_refused_beside_a_library_and_beside_another_join() {
 }
 
 // LA-50, DK-10: everything that can be refused without asking anybody is: a
-// client nobody named, a Recovery Code that is missing or
+// client nobody named or gave no secret of, a Recovery Code that is missing or
 // too long, and two Passphrases that differ. No consent page is asked for, and
 // no refusal repeats what was typed.
 #[test]
@@ -45,6 +45,7 @@ fn what_was_mistyped_is_refused_before_anybody_is_asked_for_a_consent() {
     case.run(async {
         for (field, value, word) in [
             ("client_id", "  ", "client"),
+            ("client_secret", "  ", "client secret"),
             ("recovery_code", "", "Recovery Code"),
             ("recovery_code", too_long.as_str(), "too long"),
             ("passphrase_again", "another passphrase", "not the same"),

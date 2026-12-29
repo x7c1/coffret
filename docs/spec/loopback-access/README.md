@@ -647,12 +647,12 @@ Concept background: [Library](../../concepts/library/),
 - **LA-50.** A window opened to open a Library on a device that holds none is
   given a form that **joins** one kept in Google Drive instead, and on a device
   that holds one, whole and readable or not, the ordinary form and nothing
-  else. The form asks for an OAuth client ID, the client secret where the client
-  has one, the Recovery Code, and a new Passphrase for this device, twice. The
+  else. The form asks for an OAuth client ID, its client secret, the
+  Recovery Code, and a new Passphrase for this device, twice. The
   Library is the one the Recovery Code opens among those the account holds
   (FM-18), so its folder is not asked for.
   - What can be refused without asking anybody is refused as the submission is
-    taken: no client ID, a Recovery Code that is
+    taken: no client ID or no client secret, a Recovery Code that is
     missing or longer than any is (DK-10), a Passphrase that is empty or typed
     two ways, a Library already on the device, and a join already under way.
     Whether the Recovery Code is one (KD-11) is the join's own first question,
