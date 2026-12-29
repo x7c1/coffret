@@ -114,7 +114,7 @@ export function passphraseWindowOptions(
   return {
     ...shown(look),
     ...menuBar(platform),
-    ...(joins ? { width: 560, height: 760 } : { width: 380, height: 260 }),
+    ...(joins ? { width: 560, height: 620 } : { width: 380, height: 260 }),
     resizable: false,
     maximizable: false,
     fullscreenable: false,

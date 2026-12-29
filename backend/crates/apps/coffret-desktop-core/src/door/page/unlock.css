@@ -32,7 +32,7 @@ form {
 }
 
 #join {
-  grid-template-rows: repeat(17, auto) minmax(1.4em, 1fr);
+  grid-template-rows: repeat(14, auto) minmax(1.4em, 1fr);
 }
 
 /* The optional field for the Library's folder, collapsed until it is opened. */
