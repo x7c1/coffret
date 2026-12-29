@@ -447,8 +447,9 @@ impl fmt::Display for Error {
                  or the Library may be in another account",
             ),
             Self::NoLibraryInAccount => f.write_str(
-                "this OAuth client sees no Library in this account: the client has to be the one \
-                 the Library was created with, and the account the one it is in",
+                "this OAuth client sees no Library in this account: the client has to be of the \
+                 Google Cloud project the Library was created through, and the account the one it \
+                 is in",
             ),
             Self::LibraryFolderUnread { .. } => f.write_str(
                 "no Library in this account that could be read opens with this Recovery Code, and \

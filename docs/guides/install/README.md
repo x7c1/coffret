@@ -45,14 +45,19 @@ it at the same state directory as the app (below).
 On a device that holds no Library, the app's first window is a form that joins
 one another device created in Google Drive. Have these at hand:
 
-- **The OAuth client** the Library was created with, the registration in Google
-  Cloud that Coffret reaches Google Drive through: its client ID, which ends in
+- **An OAuth client**, the registration in Google Cloud that Coffret reaches
+  Google Drive through: its client ID, which ends in
   `.apps.googleusercontent.com`, and its client secret if it has one. Coffret
-  ships no client of its own, and Google shows the Library only to the client
-  that made it. The [Clients page](https://console.cloud.google.com/auth/clients)
-  of the Google Cloud project it was registered in lists the client. Google shows
-  a client secret in full only as it is made; if you did not keep it, add another
-  there with *Add Secret*.
+  ships no client of its own, and Google shows the Library only to clients of the
+  Google Cloud project it was created through. In that project, the
+  [Clients page](https://console.cloud.google.com/auth/clients) lists the clients
+  there are and makes new ones. Which to use is up to you:
+  - *One made for this device*, of the type *Desktop app*. No secret has to be
+    carried between devices, and if the device is lost its client can be deleted
+    without touching the others.
+  - *The one another device uses.* Google shows a client secret in full only as
+    it is made; if you did not keep it, add another with *Add Secret*, and leave
+    the old one in place for the devices that use it.
 - **The Recovery Code**, which `coffret init` printed as the Library was
   created, and which `coffret recovery-code` prints again on a device that holds
   the Library.
