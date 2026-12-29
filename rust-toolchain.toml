@@ -23,5 +23,5 @@
 # end. `rustup show active-toolchain` says which one is in force and why.
 # The drift workflow sets it deliberately, and is the only place that should.
 [toolchain]
-channel = "1.98.0"
+channel = "1.101.0"
 components = ["clippy", "rustfmt"]

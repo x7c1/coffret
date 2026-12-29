@@ -17,12 +17,10 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
-coffret-cli = { path = "crates/apps/coffret-cli" }
 coffret-desktop-core = { path = "crates/apps/coffret-desktop-core" }
 coffret-device = { path = "crates/apps/coffret-device" }
 coffret-explorer-host = { path = "crates/apps/coffret-explorer-host" }
 coffret-format = { path = "crates/domain/coffret-format" }
-coffret-interop = { path = "crates/apps/coffret-interop" }
 coffret-local-fs = { path = "crates/gateway/coffret-local-fs" }
 coffret-logging = { path = "crates/libs/coffret-logging" }
 coffret-model = { path = "crates/domain/coffret-model" }
