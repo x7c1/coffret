@@ -50,8 +50,8 @@ pub(super) fn refused_line(refused: &Error) -> &'static str {
         }
         JoinRefusal::NoLibraryInAccount => {
             "This OAuth client sees no Library in this Google account. The client has to be \
-             the one the Library was created with. Check the client ID, and the account you \
-             choose in the browser. If both are right, fill in the Library's folder."
+             of the Google Cloud project the Library was created through. Check the client ID, \
+             and the account you choose in the browser. If both are right, fill in the Library's folder."
         }
         JoinRefusal::LibraryUnread => {
             "A Library in this Google account could not be read from Google Drive, so it is not \

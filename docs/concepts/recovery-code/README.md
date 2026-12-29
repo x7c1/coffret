@@ -28,8 +28,9 @@ has the Master Key it carries and does not need a device's Passphrase.
         --s3 --bucket example --prefix archive/coffret-0123456789abcdef/
   ```
 
-- Joining a Library in Google Drive with the code and the OAuth client it was
-  created with, and no folder: the code finds the Library in the account.
+- Joining a Library in Google Drive with the code and an OAuth client of the
+  Cloud project it was created through, and no folder: the code finds the Library
+  in the account.
 
   ```console
   $ coffret join --drive --client-id "$CLIENT_ID"
