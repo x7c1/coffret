@@ -46,11 +46,15 @@ export function chooseTitle(prefix: string | null): string {
  * A choice is keyed by one top-level folder of the Library, or by the whole of
  * it (spec: EP-9), so a folder chosen while adding to `comics/Foo` is the one
  * everything under `comics` uses — said here, since the person was adding to
- * one folder and is choosing for many.
+ * one folder and is choosing for many. Of the whole Library's it says where the
+ * folders go, and that what is in the folder already is not left out of a sync
+ * (spec: EP-10), since a folder that holds a person's other files is an easy
+ * one to choose for everything.
  */
 export function chooseLine(prefix: string | null): string {
-  const reach = prefix === null ? 'everything in the Library' : `everything under ${named(prefix)}`;
-  return `Files added are kept there as well as in the Library, and ${reach} uses it.`;
+  return prefix === null
+    ? 'The Library’s folders are kept in it under their own names. Other files in it may be added to the Library.'
+    : `Files added are kept there as well as in the Library, and everything under ${named(prefix)} uses it.`;
 }
 
 /**
@@ -61,6 +65,27 @@ export function chooseLine(prefix: string | null): string {
  */
 export function noFolderChosenLine(prefix: string | null): string {
   return `No folder chosen for ${named(prefix)} yet`;
+}
+
+/**
+ * The banner over the Library root where no folder is chosen for the whole of
+ * it and something in it has none of its own, or `null` where there is nothing
+ * to choose one for.
+ *
+ * One choice for the whole Library settles every top-level folder at once, which
+ * is what a device that has just joined one needs. A top-level folder with a
+ * folder of its own keeps it (spec: EP-9), so where there is one, what is
+ * chosen is for the others.
+ */
+export function rootLine(root: Listing): string | null {
+  const without = root.folders.filter((folder) => !folder.mapped).length;
+  if (root.mapped || (without === 0 && root.files.length === 0)) {
+    return null;
+  }
+  const own = root.folders.length - without + root.empty_mapped_prefixes.length;
+  return own === 0
+    ? 'Choose where this device keeps the Library’s files'
+    : 'Choose where this device keeps the Library’s other files';
 }
 
 /**
@@ -160,6 +185,19 @@ export async function browseTo(path: string | null, asking: Asking): Promise<voi
   } catch (refused: unknown) {
     asking.update((picker) => ({ ...picker, busy: false, refused: said(refused) }));
   }
+}
+
+/**
+ * What *Browse…* does: lists the folder in the text field, or the home folder
+ * where the field is empty.
+ *
+ * Where the field holds the folder already listed, listing it again would
+ * change nothing on the screen. Somebody who presses it then is choosing again,
+ * so it starts over at the home folder.
+ */
+export function browse(picker: Picker, asking: Asking): Promise<void> {
+  const typed = chosen(picker);
+  return browseTo(typed === '' || typed === picker.browsed?.path ? null : typed, asking);
 }
 
 /** Goes into one of the folders listed. */

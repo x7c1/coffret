@@ -80,6 +80,12 @@ you are not asked for the Passphrase again. A join that is refused or cancelled,
 window you close, leaves nothing on the device; the form keeps the client, and
 asks for the Recovery Code and the Passphrase again.
 
+The files themselves stay in Google Drive until you open them, and this device
+needs a folder to keep them in. Press *Choose a folder…* over the list, which
+asks for one for the whole Library: a folder `books` of the Library is then kept
+as `books` in it. To keep one folder of the Library somewhere else, open it before
+that and choose a folder for it alone.
+
 The window may have something to tell you before it opens the Library, which it
 does once you press *Open the Library*. The Library is on the device by then:
 close the window instead, and the app asks for its Passphrase the next time it
