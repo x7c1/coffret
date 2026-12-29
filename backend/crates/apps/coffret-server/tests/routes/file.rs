@@ -871,14 +871,21 @@ async fn the_totals_count_the_library_and_the_parcels_it_holds() {
         "a file this device does not have takes nothing of its disk: {totals}",
     );
 
-    for path in ["scans/vol2/000.jpg", "albums/cover.png"] {
+    // Each fetch goes on behind its answer, letting go of parcels the count
+    // below is about, so each is waited for by itself. The second arms no fill,
+    // whose own fetches would be counted for it.
+    for asked in ["scans/vol2/000.jpg", "albums/cover.png&fill=false"] {
+        let before = finished_strokes(&logs);
         assert_eq!(
-            served.get(&format!("/api/file?path={path}")).await.status(),
+            served
+                .get(&format!("/api/file?path={asked}"))
+                .await
+                .status(),
             200
         );
+        strokes_finished(&logs, before + 1).await;
+        served.fill_idle().await;
     }
-    strokes_finished(&logs, 1).await;
-    served.fill_idle().await;
     let held = served.held_parcels().await;
     assert!(!held.is_empty(), "the fetch left a parcel behind");
     let bytes: u64 = held
@@ -905,8 +912,8 @@ async fn the_totals_count_the_library_and_the_parcels_it_holds() {
         "some files are still only on Storage: {totals}",
     );
     // The files a fetch placed — a page of the Pack and a loose file, and
-    // whatever the fills they armed brought with them — counted as the root's
-    // listing counts its folders.
+    // whatever came with them — counted as the root's listing counts its
+    // folders.
     let root = root_counts(&served).await;
     assert!(root.present >= 2, "both fetched files are here");
     assert_eq!(totals["files_present"], json!(root.present), "{totals}");
