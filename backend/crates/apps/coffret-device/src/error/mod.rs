@@ -295,12 +295,14 @@ pub enum Error {
         /// stop.
         by: Option<u32>,
     },
-    /// Another join is running on this device, in this process or another
-    /// (spec: LA-50).
+    /// Another join, or the creation of a Library, is running on this device,
+    /// in this process or another (spec: LA-50).
     ///
-    /// Two at once would delete the directories each other builds in, so one runs
-    /// at a time. The refusal comes before either secret is read and touches
-    /// nothing of the join that is running.
+    /// Both build in directories the other discards, and two at once would
+    /// delete each other's, so one runs at a time. The refusal comes before a
+    /// secret is read and touches nothing of the flow that is running. Named
+    /// for the join alone, and kept so, as is the command line's answer kind
+    /// for it.
     AnotherJoinRunning {
         /// The process running it, where it wrote its number down; see
         /// [`LibraryAlreadyServed`](Self::LibraryAlreadyServed).

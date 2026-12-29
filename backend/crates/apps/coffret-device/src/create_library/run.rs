@@ -21,6 +21,7 @@ use crate::library_dir::LibraryDir;
 use crate::library_ref::{library_name, LibraryRef};
 use crate::reach::Reach;
 use crate::staging::{Flow, Staging};
+use crate::staging_lock::StagingLock;
 use crate::stored_master_key_file::StoredMasterKeyFile;
 use crate::{drive, library_files, s3};
 
@@ -55,6 +56,13 @@ const OPERATION: &str = "create_library";
 /// way back may have created a folder whose id never arrived. The refusal says
 /// so, because a second `init` that does not look first leaves two `coffret-`
 /// folders where discovery by enumeration expects one (spec: FM-18).
+///
+/// One creation or join of a Library runs on a device at a time: a creation
+/// started while another, or a [`join_library`], runs is refused with
+/// [`Error::AnotherJoinRunning`] once the name is read, before the Passphrase
+/// is asked for and before anything of the other is touched (spec: LA-50).
+///
+/// [`join_library`]: fn@crate::join_library
 pub async fn create_library<P, F>(
     request: CreateLibraryRequest,
     enter_passphrase: P,
@@ -86,6 +94,10 @@ where
     // is drawn here because the S3 prefix is a function of it, and so is the
     // directory, and nothing about it comes from the Master Key (spec: FM-18).
     let name = library_name(&request.name)?;
+    // Before the accounts, where a join may be building one, are looked at,
+    // and declared before the staging, so that it is let go of after it
+    // however this ends (spec: LA-50).
+    let _one_at_a_time = StagingLock::take()?;
     let account = account_of(&request)?;
     let library_id = generate_library_id().map_err(|cause| Error::KeyMaterial { cause })?;
     let dir = LibraryDir::of(library_id)?.called(name.as_str());

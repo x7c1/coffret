@@ -292,9 +292,13 @@ pub fn state_directory() -> Result<PathBuf> {
     state_root()
 }
 
-/// The file the one join a device runs at a time holds its lock on, beside
-/// the directories that join builds in rather than inside either.
-pub(crate) fn join_lock_file() -> Result<PathBuf> {
+/// The file the one join or creation of a Library a device runs at a time
+/// holds its lock on, beside the directories it builds in rather than inside
+/// either.
+///
+/// The file is named for the join alone, and kept so: a build that locked a
+/// file of another name would run beside an earlier build, which locks this one.
+pub(crate) fn staging_lock_file() -> Result<PathBuf> {
     Ok(state_root()?.join("join.lock"))
 }
 
