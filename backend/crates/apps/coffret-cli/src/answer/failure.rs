@@ -300,6 +300,8 @@ fn device_kind(error: &Error, storage_below: bool) -> &'static str {
         Error::KeyMaterial { .. } => "key_material",
         Error::ServerKeyNotDrawn { .. } => "server_key_not_drawn",
         Error::LibraryAlreadyServed { .. } => "library_already_served",
+        // Also a creation refused while a join or another creation runs: the
+        // kind is named for the join alone, and kept so for what branches on it.
         Error::AnotherJoinRunning { .. } => "another_join_running",
         Error::LibraryBeingMoved { .. } => "library_being_moved",
         Error::MalformedStoragePrefix { .. } => "malformed_storage_prefix",

@@ -50,7 +50,7 @@ pub enum JoinRefusal {
     KeyringDamaged,
     /// The Library is on this device already.
     LibraryHere,
-    /// Another join is running on this device.
+    /// Another join, or the creation of a Library, is running on this device.
     AnotherJoin,
     /// Anything else, which the log says more about.
     Other,

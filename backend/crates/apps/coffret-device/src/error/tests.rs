@@ -67,15 +67,15 @@ fn a_library_already_being_served_is_recorded_without_its_name() {
     );
 }
 
-// LA-50: the person is told what is in the way and what to do about it, and of
-// no path.
+// LA-50: the person is told what is in the way — a join or a creation, either
+// of which holds the one lock — and what to do about it, and of no path.
 #[test]
-fn a_join_refused_for_another_says_to_wait_or_end_it() {
+fn a_join_or_creation_refused_for_another_says_to_wait_or_end_it() {
     let refused = Error::AnotherJoinRunning { by: Some(4213) };
     assert_eq!(
         refused.to_string(),
-        "another join is running on this device as process 4213; wait for it to finish, or end \
-         it, and run this again"
+        "another join, or another Library being created, is running on this device as process \
+         4213; wait for it to finish, or end it, and run this again"
     );
     assert_eq!(refused.redacted(), "Device::AnotherJoinRunning(by=4213)");
     let anonymous = Error::AnotherJoinRunning { by: None };

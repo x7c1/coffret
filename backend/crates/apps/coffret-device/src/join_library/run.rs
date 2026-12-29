@@ -5,7 +5,6 @@ use tracing::info;
 use zeroize::Zeroizing;
 
 use super::drive_library::drive_library;
-use super::join_lock::JoinLock;
 use super::library_of_place::library_of_prefix;
 use super::located::Located;
 use super::name_from_catalog::{name_from_catalog, ReadFromCatalog};
@@ -20,6 +19,7 @@ use crate::library_dir::LibraryDir;
 use crate::library_files;
 use crate::reach::Reach;
 use crate::staging::{Flow, Staging};
+use crate::staging_lock::StagingLock;
 use crate::stored_master_key_file::StoredMasterKeyFile;
 
 /// What this call is recorded as.
@@ -103,9 +103,12 @@ pub(super) const OPERATION: &str = "join_library";
 /// somebody where the join stands can tell the wait from the work after it. A
 /// caller with nothing to tell hands back `()`.
 ///
-/// One join runs on a device at a time, whatever each was given: another started
-/// meanwhile is refused with [`Error::AnotherJoinRunning`], before either secret
-/// is asked for.
+/// One join or creation of a Library runs on a device at a time, whatever each
+/// was given: a join started while another join or a [`create_library`] runs is
+/// refused with [`Error::AnotherJoinRunning`], before either secret is asked
+/// for.
+///
+/// [`create_library`]: fn@crate::create_library
 ///
 /// A caller that lets go of the future ends the join where it stands, and
 /// nothing of it is left on the device: the Library takes its name, and the
@@ -153,9 +156,10 @@ where
     // a malformed S3 prefix leaves both lines of a script's stdin unread, and
     // so does a Library already here.
     let named = validate_provider(&request.provider)?;
-    // Before anything another join may be building is looked at, and declared
-    // before the staging, so that it is let go of after it however this ends.
-    let _one_at_a_time = JoinLock::take()?;
+    // Before anything another join or creation may be building is looked at,
+    // and declared before the staging, so that it is let go of after it however
+    // this ends.
+    let _one_at_a_time = StagingLock::take()?;
     let dir = match named {
         Some(library_id) => Staging::vacant(library_id)?.called(location(&request.provider)),
         None => joining_folder(&request.provider)?,
