@@ -149,7 +149,8 @@ fails if any of it does not hold:
   [Re-running a failed release](#re-running-a-failed-release).
 - **Pull requests build the Linux bundle.** A pull request that changes how the
   bundle is made — the desktop app's package, the addon's crates
-  (`coffret-napi`, `coffret-desktop-core`), the lockfiles, the `Makefile`, the
+  (`coffret-napi`, `coffret-desktop-core`, and `coffret-shell`, which
+  `coffret-desktop-core` depends on), the lockfiles, the `Makefile`, the
   scripts that build and check the bundle, or `bundle.yml` (the `changes` job
   in `bundle.yml` decides) — builds it and uploads it as the workflow artifact
   `coffret-linux-x86_64`, so a broken bundle is caught before it lands, and
@@ -160,9 +161,14 @@ fails if any of it does not hold:
 - **`main` builds the macOS bundle.** GitHub often has no macOS runner to give,
   and cancels the job after 15 minutes without starting it, so pull requests do
   not wait for one. The same changes build the macOS bundle
-  (`coffret-macos-aarch64`) once they have landed on `main` instead. Nothing
-  waits for that run: a build that breaks only on macOS shows up as a failed
-  `Bundle` run on `main`, so look at the latest one before releasing. To build
+  (`coffret-macos-aarch64`) once they have landed on `main` instead. Before it
+  builds, that run also runs `coffret-shell`'s terminal prompt tests
+  (`cargo test -p coffret-shell terminal_prompts`), which check at a
+  pseudo-terminal that the Passphrase and Recovery Code prompts do not echo.
+  Elsewhere CI runs them only on Linux, and neither the Release workflow's
+  call nor a manual run runs them. Nothing waits for that run: a build or a test
+  that breaks only on macOS shows up as a failed `Bundle` run on `main`, so
+  look at the latest one before releasing. To build
   it before merging, run the workflow by hand on the branch.
 - **Manual runs.** The `Bundle` workflow can be run by hand
   (`workflow_dispatch`) with any branch, tag or SHA as `ref`; it uploads
