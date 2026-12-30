@@ -38,6 +38,10 @@ pub enum Error {
     PassphrasesDiffer,
     /// The Passphrase being chosen was empty.
     EmptyPassphrase,
+    /// A reading of the Passphrase being chosen at a terminal was not text:
+    /// the terminal sent bytes that are not valid UTF-8, which the prompt
+    /// replaced with U+FFFD REPLACEMENT CHARACTER rather than refusing.
+    PassphraseNotText,
     /// What was entered for a Recovery Code was empty.
     EmptyRecoveryCode {
         /// Where it was read from, which is what the sentence calls it by.
@@ -119,6 +123,10 @@ impl fmt::Display for Error {
             Self::EmptyPassphrase => {
                 f.write_str("an empty Passphrase protects nothing; nothing was written")
             }
+            Self::PassphraseNotText => f.write_str(
+                "the Passphrase could not be read as text (check that the terminal's \
+                 encoding is UTF-8); nothing was written",
+            ),
             Self::EmptyRecoveryCode {
                 from: Source::Terminal,
             } => f.write_str("an empty entry is not a Recovery Code"),
@@ -165,6 +173,7 @@ impl error::Error for Error {
             Self::InputEnded { .. }
             | Self::PassphrasesDiffer
             | Self::EmptyPassphrase
+            | Self::PassphraseNotText
             | Self::EmptyRecoveryCode { .. }
             | Self::RecoveryCodeTooLong { .. } => None,
         }
@@ -223,6 +232,11 @@ mod tests {
         assert_eq!(
             said(Error::EmptyPassphrase),
             "an empty Passphrase protects nothing; nothing was written",
+        );
+        assert_eq!(
+            said(Error::PassphraseNotText),
+            "the Passphrase could not be read as text (check that the terminal's encoding \
+             is UTF-8); nothing was written",
         );
     }
 
