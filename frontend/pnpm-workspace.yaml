@@ -62,7 +62,9 @@ auditConfig:
     # symlink and path containment bypasses, PAX and ustar header parsing
     # differentials, and hangs, crashes or exhaustion on an archive crafted for
     # them. Only tar 8 clears them. Each needs tar to extract (or parse) an
-    # archive crafted by an attacker. electron-builder runs only in
+    # archive crafted by an attacker, except GHSA-q375-c72j-q2hj, which needs
+    # tar to create one on Windows from a file name crafted by an attacker.
+    # electron-builder runs only in
     # `make desktop-build` and the Bundle workflow; there app-builder-lib
     # extracts nothing but its own toolsets (7-Zip, the icon tools and the
     # like), fetched from electron-builder's binaries releases and checked
@@ -107,6 +109,7 @@ auditConfig:
     - GHSA-844h-fxvq-x544
     - GHSA-p4w4-63wp-74wq
     - GHSA-fv35-hr65-fh5c
+    - GHSA-q375-c72j-q2hj
 
 # global-agent 3, which the Electron download inside electron-builder asks for
 # (and calls only behind a proxy, ELECTRON_GET_USE_PROXY), carries roarr 2 and

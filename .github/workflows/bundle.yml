@@ -65,7 +65,7 @@ jobs:
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         with:
           fetch-depth: 0
@@ -123,7 +123,7 @@ jobs:
     steps:
       # A pull request builds the event's merge ref and a push the commit that
       # landed; the other two build the ref they were given.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -137,7 +137,7 @@ jobs:
       # in ci.yml's backend job: the cache holds what this Cargo.lock builds
       # and nothing an older one left behind.
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -152,12 +152,12 @@ jobs:
         run: scripts/forget-workspace-builds.sh backend
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: frontend/package.json
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -203,7 +203,7 @@ jobs:
 
       # The Release workflow publishes these by name (release.yml, `assets`).
       - name: Upload the bundles
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: coffret-${{ matrix.name }}
           path: ${{ env.OUT_DIR }}
