@@ -148,15 +148,16 @@ mod tests {
     #[test]
     fn the_terminal_prompt_does_not_echo_the_recovery_code() {
         let secret = "coffret1the-recovery-code-is-secret";
-        let output = Captured::default();
+        let mut output = Captured::default();
+        let captured = Arc::clone(&output.0);
         let config = ConfigBuilder::new()
             .input_data(format!("{secret}\n"))
-            .output_writer(output.clone())
+            .output_writer(&mut output)
             .build();
 
         let entered = prompt(config).expect("the configured terminal input is readable");
         assert_eq!(entered.as_str(), secret);
-        let shown = String::from_utf8(output.0.lock().expect("capture lock is available").clone())
+        let shown = String::from_utf8(captured.lock().expect("capture lock is available").clone())
             .expect("the prompt is UTF-8");
         assert_eq!(shown, "Enter the Recovery Code: ");
         assert!(!shown.contains(secret));
