@@ -6,7 +6,8 @@ name: Bundle
 # workflow artifacts. The Release workflow calls it before it publishes
 # anything. A pull request builds only the Linux bundle and a push to main only
 # the macOS one: see the `changes` job, and docs/guides/release.md ("Desktop
-# bundles").
+# bundles"). The macOS run on main also runs coffret-shell's terminal prompt
+# tests, before it builds the bundle.
 
 on:
   workflow_call:
@@ -43,9 +44,11 @@ jobs:
   # A pull request builds the Linux bundle and a push to main the macOS one, and
   # only when the change is to how the bundle is made: the app's package and its
   # packaging config, the addon it runs the server in and the crates that make
-  # that addon, the lockfiles, and the scripts that build and check it. A change
-  # to the explorer or the server is built and tested by CI, and the Release
-  # workflow bundles everything on the way to a release. Called by the Release
+  # that addon (coffret-shell among them: coffret-desktop-core depends on it,
+  # and the macOS run also runs its terminal prompt tests), the lockfiles, and
+  # the scripts that build and check it. A change to the explorer or the server
+  # is built and tested by CI, and the Release workflow bundles everything on
+  # the way to a release. Called by the Release
   # workflow or run by hand, both bundles are always built.
   #
   # macOS is kept off pull requests because GitHub often has no macOS runner to
@@ -93,7 +96,7 @@ jobs:
             # Apart from the test below, so that a failed diff fails the job
             # instead of reading as "nothing changed".
             changed="$(git diff --name-only "$BASE...$HEAD")"
-            if ! grep -qE '^(frontend/packages/apps/desktop/|frontend/pnpm-lock\.yaml$|frontend/pnpm-workspace\.yaml$|backend/crates/apps/coffret-napi/|backend/crates/apps/coffret-desktop-core/|backend/Cargo\.lock$|Makefile$|scripts/desktop\.sh$|scripts/check-desktop-bundle\.sh$|scripts/workspace-version\.sh$|\.github/workflows/bundle\.yml$)' <<<"$changed"; then
+            if ! grep -qE '^(frontend/packages/apps/desktop/|frontend/pnpm-lock\.yaml$|frontend/pnpm-workspace\.yaml$|backend/crates/apps/coffret-napi/|backend/crates/apps/coffret-desktop-core/|backend/crates/apps/coffret-shell/|backend/Cargo\.lock$|Makefile$|scripts/desktop\.sh$|scripts/check-desktop-bundle\.sh$|scripts/workspace-version\.sh$|\.github/workflows/bundle\.yml$)' <<<"$changed"; then
               targets='[]'
             fi
           fi
@@ -167,6 +170,19 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
         working-directory: frontend
+
+      # The tests that the Passphrase and Recovery Code prompts do not echo at
+      # a pseudo-terminal (spec: DK-10). CI runs them on Linux; macOS opens
+      # a pseudo-terminal and makes it the controlling terminal its own way
+      # (`openpt`, `TIOCSCTTY`, `termios`), so they run here too, but only in
+      # the macOS run of a push to main:
+      # pull requests have no macOS runner to wait for (see `changes`), and
+      # the Release workflow's call and a manual run build the bundle alone.
+      # Before the bundle, so that a failure is reported as the tests'.
+      - name: Run the terminal prompt tests
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS' }}
+        working-directory: backend
+        run: cargo test -p coffret-shell terminal_prompts
 
       # What `make desktop-build` runs: the explorer, the addon with the
       # explorer compiled in (`make napi-addon`), the app's code, and the
