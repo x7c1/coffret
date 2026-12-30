@@ -48,4 +48,6 @@ pub mod parser_refusal;
 pub mod passphrase;
 pub mod recovery_code;
 pub mod stdin_flags;
+#[cfg(test)]
+mod terminal_prompts;
 pub mod which_library;
