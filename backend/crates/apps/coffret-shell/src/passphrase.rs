@@ -56,11 +56,15 @@ pub fn referencing(from_stdin: bool) -> coffret_device::ReferencingPassphrase {
         return coffret_device::ReferencingPassphrase::unasked();
     }
     coffret_device::ReferencingPassphrase::asking(|library| {
-        rpassword::prompt_password(referencing_prompt(library))
-            .map(taken)
-            .map_err(Error::unread(Secret::Passphrase, Source::Terminal))
-            .map_err(not_given)
+        ask_referencing(library).map_err(not_given)
     })
+}
+
+/// Asks at the terminal for the Passphrase of `library`.
+pub(crate) fn ask_referencing(library: &coffret_device::LibraryRef) -> Result<Passphrase> {
+    rpassword::prompt_password(referencing_prompt(library))
+        .map(taken)
+        .map_err(Error::unread(Secret::Passphrase, Source::Terminal))
 }
 
 /// What a person is asked for the Passphrase of `library`: named by its name,

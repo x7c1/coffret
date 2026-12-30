@@ -52,11 +52,7 @@ fn enter(from_stdin: bool) -> Result<Zeroizing<String>> {
         return read_line(&mut std::io::stdin().lock());
     }
 
-    prompt(rpassword::ConfigBuilder::new().build())
-}
-
-fn prompt(config: rpassword::Config) -> Result<Zeroizing<String>> {
-    let entered = rpassword::prompt_password_with_config("Enter the Recovery Code: ", config)
+    let entered = rpassword::prompt_password("Enter the Recovery Code: ")
         .map_err(Error::unread(Secret::RecoveryCode, Source::Terminal))?;
     bounded(entered)
 }
@@ -120,48 +116,9 @@ fn bounded(mut entered: String) -> Result<Zeroizing<String>> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{self, Cursor, Write};
-    use std::sync::{Arc, Mutex};
-
-    use rpassword::ConfigBuilder;
+    use std::io::Cursor;
 
     use super::*;
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0
-                .lock()
-                .expect("capture lock is available")
-                .write(bytes)
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    // DK-10: the prompt does not echo. All the terminal was shown is the
-    // question, and none of the answer.
-    #[test]
-    fn the_terminal_prompt_does_not_echo_the_recovery_code() {
-        let secret = "coffret1the-recovery-code-is-secret";
-        let mut output = Captured::default();
-        let captured = Arc::clone(&output.0);
-        let config = ConfigBuilder::new()
-            .input_data(format!("{secret}\n"))
-            .output_writer(&mut output)
-            .build();
-
-        let entered = prompt(config).expect("the configured terminal input is readable");
-        assert_eq!(entered.as_str(), secret);
-        let shown = String::from_utf8(captured.lock().expect("capture lock is available").clone())
-            .expect("the prompt is UTF-8");
-        assert_eq!(shown, "Enter the Recovery Code: ");
-        assert!(!shown.contains(secret));
-    }
 
     // DK-10: the reader of the first line takes exactly one line, so the
     // Passphrase on the next one is still there for the reader after it.

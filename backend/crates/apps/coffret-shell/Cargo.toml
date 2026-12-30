@@ -30,3 +30,8 @@ clap = { workspace = true }
 # it there. A shell should not have to reach past the crate it calls to spell a
 # type that crate asked it for.
 zeroize = { workspace = true }
+
+[dev-dependencies]
+# The pseudo-terminal the prompts are tested at: opening one, making it a
+# process's own, and seeing whether it echoes.
+rustix = { workspace = true, features = ["process", "pty", "termios"] }

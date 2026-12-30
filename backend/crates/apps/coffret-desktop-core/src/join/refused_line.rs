@@ -51,8 +51,9 @@ pub(super) fn refused_line(refused: &Error) -> &'static str {
             "That Library is already on this device. Open it with its Passphrase."
         }
         JoinRefusal::AnotherJoin => {
-            "Coffret is already joining a Library on this device, in another window or from the \
-             command line. Wait for that to finish, or cancel it there, and try again."
+            "Coffret is already joining a Library, or creating one, on this device, in another \
+             window or from the command line. Wait for that to finish, or cancel it there, and \
+             try again."
         }
         // The first three are of a folder that was given, and this window asks for
         // none.

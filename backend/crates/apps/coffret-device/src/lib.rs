@@ -32,7 +32,8 @@
 //!   token-cache.cftc   the account's sealed OAuth grant (spec: KD-10)
 //!   settings.json      the OAuth client that grant was issued to
 //!
-//! coffret/join.lock    the lock a running join holds, so that one runs at a time
+//! coffret/join.lock    the lock a running join or creation of a Library holds,
+//!                      so that one runs at a time
 //! ```
 //!
 //! `<library id>` is the Library's ID (spec: FM-18), so nothing a person chose
@@ -385,7 +386,8 @@ mod s3;
 mod server_key;
 pub use server_key::ServerKey;
 
-// The operating system's lock on a file, shared by `server_lock` and the join.
+// The operating system's lock on a file, shared by `server_lock` and
+// `staging_lock`.
 mod lock_file;
 
 mod server_lock;
@@ -394,6 +396,9 @@ pub use server_lock::ServerLock;
 // Where a Library directory is built before it takes the name it is known by,
 // shared by the two flows that build one.
 mod staging;
+
+// The hold that keeps a device to one of those two flows at a time.
+mod staging_lock;
 
 mod stored_master_key_file;
 pub use stored_master_key_file::StoredMasterKeyFile;

@@ -172,7 +172,9 @@ impl fmt::Display for Error {
                 )
             }
             Self::AnotherJoinRunning { by } => {
-                f.write_str("another join is running on this device")?;
+                f.write_str(
+                    "another join, or another Library being created, is running on this device",
+                )?;
                 if let Some(by) = by {
                     write!(f, " as process {by}")?;
                 }
