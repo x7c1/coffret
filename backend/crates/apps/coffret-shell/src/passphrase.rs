@@ -97,9 +97,21 @@ fn enter(from_stdin: bool) -> Result<Passphrase> {
     if from_stdin {
         return read_line();
     }
-    let passphrase = rpassword::prompt_password("Enter the Passphrase: ")
-        .map_err(Error::unread(Secret::Passphrase, Source::Terminal))?;
-    Ok(taken(passphrase))
+    enter_with(|prompt| {
+        rpassword::prompt_password(prompt)
+            .map_err(Error::unread(Secret::Passphrase, Source::Terminal))
+    })
+}
+
+/// Reads the terminal entry of a Passphrase being entered, behind the same
+/// boundary as [`choose_with`].
+///
+/// What the terminal produced is taken as it is, U+FFFD included: a Library
+/// created before a Passphrase holding it was refused, or under a terminal
+/// that mangled the same keys the same way, must stay openable, and the stored
+/// form is what decides whether this reading opens it.
+fn enter_with(prompt: impl FnOnce(&str) -> Result<String>) -> Result<Passphrase> {
+    Ok(taken(prompt("Enter the Passphrase: ")?))
 }
 
 /// Reads the Passphrase a Library is about to be created under.
@@ -135,12 +147,47 @@ fn choose_with(mut prompt: impl FnMut(&str) -> Result<String>) -> Result<Passphr
     // wiped whatever happens next: the second is only ever compared against
     // the first, and the first is returned rather than copied into the value
     // that is.
+    //
+    // Each reading is checked for text as soon as it is read, before the two
+    // are compared. A terminal whose encoding is not UTF-8 has its bytes
+    // replaced with U+FFFD by the prompt, so two readings of the same keys
+    // could be told "not the same" when what differs is only how they were
+    // mangled, and two different inputs could compare equal once both
+    // collapsed into U+FFFD — either way the comparison would answer about
+    // something other than what was typed. Checking the first before asking
+    // again also spares the person a second prompt that cannot succeed.
     let chosen = taken(prompt("Choose a Passphrase: ")?);
+    refuse_replacement(&chosen)?;
     let again = taken(prompt("Enter it again: ")?);
+    refuse_replacement(&again)?;
     if chosen != again {
         return Err(Error::PassphrasesDiffer);
     }
     Ok(chosen)
+}
+
+/// Refuses a Passphrase being chosen that holds U+FFFD REPLACEMENT CHARACTER.
+///
+/// The terminal prompt does not fail on bytes that are not valid UTF-8: it
+/// replaces them with U+FFFD. Stored as it is, such a Passphrase is not what
+/// the person typed, and the same keys typed later under a UTF-8 terminal
+/// would not open the Library. A person who meant to type U+FFFD itself is
+/// refused too; nothing tells the two apart, and the cost of a Passphrase that
+/// cannot be typed again is the Library.
+///
+/// Only a Passphrase being chosen is checked (see [`enter_with`]). Standard
+/// input needs no such check, since reading a line there already refuses bytes
+/// that are not UTF-8.
+fn refuse_replacement(reading: &Passphrase) -> Result<()> {
+    const REPLACEMENT: &[u8] = "\u{FFFD}".as_bytes();
+    if reading
+        .as_bytes()
+        .windows(REPLACEMENT.len())
+        .any(|window| window == REPLACEMENT)
+    {
+        return Err(Error::PassphraseNotText);
+    }
+    Ok(())
 }
 
 /// Reads one line of standard input, without the line ending.
@@ -242,6 +289,66 @@ mod tests {
             .expect_err("two different answers choose no Passphrase");
 
         assert!(matches!(refused, Error::PassphrasesDiffer), "{refused:?}");
+    }
+
+    // DK-10: a reading the terminal could not decode, where the prompt put U+FFFD in
+    // place of the bytes, is refused in either reading — and before the two
+    // are compared, so it is not told apart as "not the same".
+    #[test]
+    fn a_reading_holding_a_replacement_character_chooses_nothing() {
+        for readings in [
+            ["pass\u{FFFD}word", "pass\u{FFFD}word"],
+            ["\u{FFFD}\u{FFFD}", "password"],
+            ["password", "pass\u{FFFD}word"],
+        ] {
+            let mut answers = VecDeque::from(readings.map(str::to_owned));
+            let refused =
+                choose_with(|_| Ok(answers.pop_front().expect("one answer for each prompt")))
+                    .expect_err("a reading holding U+FFFD chooses no Passphrase");
+
+            assert!(
+                matches!(refused, Error::PassphraseNotText),
+                "{readings:?}: {refused:?}"
+            );
+        }
+    }
+
+    // The first reading is refused before the second is asked for: a second
+    // prompt could not make it a Passphrase.
+    #[test]
+    fn a_first_reading_holding_a_replacement_character_is_not_asked_again() {
+        let mut prompts = Vec::new();
+        let refused = choose_with(|prompt| {
+            prompts.push(prompt.to_owned());
+            Ok("\u{FFFD}".to_owned())
+        })
+        .expect_err("a reading holding U+FFFD chooses no Passphrase");
+
+        assert!(matches!(refused, Error::PassphraseNotText), "{refused:?}");
+        assert_eq!(prompts, ["Choose a Passphrase: "]);
+    }
+
+    // DK-10: text that is not ASCII but is valid UTF-8 is a Passphrase like any other.
+    #[test]
+    fn a_passphrase_of_non_ascii_text_is_chosen() {
+        let mut answers = VecDeque::from(["合言葉は珈琲".to_owned(), "合言葉は珈琲".to_owned()]);
+        let chosen = choose_with(|_| Ok(answers.pop_front().expect("one answer for each prompt")))
+            .expect("a non-ASCII Passphrase typed twice is chosen");
+
+        assert_eq!(chosen.as_bytes(), "合言葉は珈琲".as_bytes());
+    }
+
+    // DK-10: a Passphrase entered to open a Library is not refused for U+FFFD: one
+    // created under it must stay openable.
+    #[test]
+    fn entering_takes_a_replacement_character_as_it_is() {
+        let entered = enter_with(|prompt| {
+            assert_eq!(prompt, "Enter the Passphrase: ");
+            Ok("pass\u{FFFD}word\n".to_owned())
+        })
+        .expect("an entered Passphrase is not checked for text");
+
+        assert_eq!(entered.as_bytes(), "pass\u{FFFD}word".as_bytes());
     }
 
     // What the device layer is handed is this crate's own refusal, whole: the

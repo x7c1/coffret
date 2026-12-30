@@ -1089,6 +1089,21 @@ fn two_differing_new_passphrases_answer_passphrases_differ() {
     );
 }
 
+// A Passphrase chosen at a terminal that sent bytes that are not UTF-8: named
+// after the shell's refusal, as two differing readings are.
+#[test]
+fn a_chosen_passphrase_that_is_not_text_answers_passphrase_not_text() {
+    let error = Error::PassphraseNotGiven {
+        cause: Box::new(coffret_shell::Error::PassphraseNotText),
+    };
+
+    let answered = failed("init", error);
+    assert_eq!(
+        answered["error"]["kind"], "passphrase_not_text",
+        "{answered}"
+    );
+}
+
 // An empty Recovery Code, as `join` meets it: named after the shell's refusal
 // rather than the device layer's wrapper over it, as a refused Passphrase is.
 #[test]

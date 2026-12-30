@@ -153,6 +153,13 @@ Concept background: [Passphrase](../../concepts/passphrase/),
     A Passphrase has no form to be checked against and so no such bound; what
     ends it is the line it was read from, or, from the app's window, the bound
     on the whole submission (LA-22).
+  - A Passphrase being chosen is text: one whose bytes from the terminal were
+    not valid UTF-8, which the prompt replaces with U+FFFD REPLACEMENT
+    CHARACTER, is refused in either reading, before the two are compared, and
+    the refusal says to check the terminal's encoding; a line of standard
+    input that is not UTF-8 is refused as unreadable. A Passphrase entered to
+    open a Library is not checked this way, so a Library created under one
+    holding U+FFFD stays openable.
   - Where both are given on standard input, the Recovery Code is the first
     line and this device's Passphrase the next, and the reader of the first
     takes exactly one line so the second is still there for the reader of the
