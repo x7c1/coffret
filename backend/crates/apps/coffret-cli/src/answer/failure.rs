@@ -380,6 +380,7 @@ fn shell_kind(error: &coffret_shell::Error) -> &'static str {
         coffret_shell::Error::InputEnded { .. } => "input_ended",
         coffret_shell::Error::PassphrasesDiffer => "passphrases_differ",
         coffret_shell::Error::EmptyPassphrase => "empty_passphrase",
+        coffret_shell::Error::PassphraseNotText => "passphrase_not_text",
         coffret_shell::Error::EmptyRecoveryCode { .. } => "empty_recovery_code",
         coffret_shell::Error::RecoveryCodeTooLong { .. } => "recovery_code_too_long",
         coffret_shell::Error::RecoveryCodeNotUtf8 { .. } => "recovery_code_not_utf8",
